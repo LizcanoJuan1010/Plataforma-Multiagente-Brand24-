@@ -54,7 +54,7 @@ export const authOptions = {
           
           if (userRow) {
             console.log("[Auth] User row found for:", userRow[1]);
-            const isValid = await bcrypt.compare(credentials.password, userRow[2]);
+            const isValid = await bcrypt.compare(credentials.password, userRow[2]?.trim());
             if (isValid) {
               console.log("[Auth] Password valid for:", userRow[1]);
               return {
