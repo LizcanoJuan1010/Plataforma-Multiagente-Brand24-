@@ -1,0 +1,33 @@
+TOPES DE GASTOS DE CAMPANA PRESIDENCIAL - REFERENCIA
+=====================================================
+
+NOTA IMPORTANTE: Los topes son definidos por el CNE para cada proceso electoral.
+Los valores aqui indicados son de referencia y deben ser actualizados con la
+resolucion vigente del CNE para las elecciones de 2026.
+
+PRIMERA VUELTA:
+- Tope de gastos: ~$30,000 millones COP (referencia 2022)
+- Financiacion estatal (anticipo): hasta 80% del tope para candidatos de partidos
+- Reposicion de votos: aplica si se obtiene mas del 4% de los votos validos
+
+SEGUNDA VUELTA:
+- Tope de gastos: ~$15,000 millones COP adicionales (referencia 2022)
+- Financiacion estatal al 100% para los dos candidatos
+
+RESTRICCIONES CLAVE:
+1. No se pueden recibir donaciones de personas juridicas extranjeras
+2. Donaciones de personas naturales: maximo 2% del tope
+3. Donaciones de personas juridicas: maximo 4% del tope
+4. Toda donacion superior a 1 SMLV debe quedar documentada
+5. Prohibido recibir recursos de origen ilicito
+
+RENDICION DE CUENTAS:
+- Presentar informe de ingresos y gastos dentro de los 2 meses siguientes a la eleccion
+- Contabilidad detallada con soportes documentales
+- Auditoria por parte del CNE
+- Publicacion en pagina web de la campana
+
+SANCIONES POR EXCEDER TOPES:
+- Multas equivalentes al exceso
+- Perdida del derecho a reposicion de gastos
+- Posible investigacion penal al gerente de campana

@@ -1,0 +1,32 @@
+import { withAuth } from "next-auth/middleware";
+import { NextResponse } from "next/server";
+
+export default withAuth(
+  function middleware(req) {
+    const token = req.nextauth.token;
+    const path = req.nextUrl.pathname;
+
+    // Redirigir a los que no son Jefes de Campaña si intentan algo exclusivo
+    // if (path.startsWith("/admin") && token?.role !== "Jefe_Campana") {
+    //   return NextResponse.redirect(new URL("/dashboard", req.url));
+    // }
+    
+    return NextResponse.next();
+  },
+  {
+    callbacks: {
+      authorized: ({ token, req }) => {
+        // Allow embed through without auth — it's loaded in an iframe from an authenticated page
+        if (req.nextUrl.pathname === "/paloma-os/embed") return true;
+        return !!token;
+      },
+    },
+    pages: {
+      signIn: "/login",
+    },
+  }
+);
+
+export const config = {
+  matcher: ["/dashboard/:path*", "/territorio/:path*", "/actores/:path*", "/comentarios/:path*", "/paloma-os/:path*", "/whatsapp/:path*"],
+};
