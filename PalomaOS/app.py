@@ -87,6 +87,12 @@ async def index(request: Request):
     return response
 
 
+@app.get("/health")
+async def health():
+    agents_loaded = len(orchestrator._agents) if orchestrator else 0
+    return {"status": "ok", "agents_loaded": agents_loaded}
+
+
 @app.get("/territorial", response_class=HTMLResponse)
 async def territorial(request: Request):
     return templates.TemplateResponse("territorial.html", {"request": request})
