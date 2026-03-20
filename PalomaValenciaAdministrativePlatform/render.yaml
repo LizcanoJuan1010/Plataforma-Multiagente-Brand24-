@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: paloma-os
+    runtime: python
+    plan: free
+    rootDir: services/paloma-os
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11"
+
+  - type: web
+    name: baileys-bridge
+    runtime: node
+    plan: free
+    rootDir: services/baileys-bridge
+    buildCommand: npm install --omit=dev
+    startCommand: node index.js
+    healthCheckPath: /health
+    envVars:
+      - key: AUTH_DIR
+        value: "/tmp/instances"
+      - key: LOG_LEVEL
+        value: "warn"
