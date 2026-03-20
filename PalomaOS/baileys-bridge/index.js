@@ -32,6 +32,11 @@ function getInstanceState(name) {
   return instances.get(name) || null;
 }
 
+// ---- Health check (public, before auth) ----
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", instances: instances.size });
+});
+
 // ---- Auth middleware ----
 app.use((req, res, next) => {
   if (API_KEY) {
