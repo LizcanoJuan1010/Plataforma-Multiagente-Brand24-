@@ -139,17 +139,21 @@ cd PlataformaPolitica/PalomaValenciaAdministrativePlatform
 
 En el dashboard de Render, ir al servicio **paloma-os** > **Environment**:
 
-| Variable | Valor |
-|---|---|
-| `MONGODB_URI` | `mongodb+srv://paloma_admin:PASSWORD@cluster.xxxxx.mongodb.net/paloma_os?retryWrites=true&w=majority` |
-| `OPENAI_API_KEY` | `sk-...` (tu key de DeepSeek) |
-| `OPENAI_API_BASE` | `https://api.deepseek.com/v1` |
-| `MODEL_NAME` | `deepseek-chat` |
-| `PALOMA_KEY` | La private key del service account (formato: `-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n`) |
-| `PALOMA_MAIL` | El client_email del service account |
-| `GOOGLE_SHEET_ID_MAIN` | El ID de tu Google Sheet principal |
-| `ALLOWED_ORIGINS` | `https://TU-PROYECTO.vercel.app` (lo actualizaras despues del paso 6) |
-| `EVOLUTION_API_URL` | `https://baileys-bridge.onrender.com` |
+| Variable | Valor | Descripcion |
+|---|---|---|
+| `MONGODB_URI` | `mongodb+srv://user:pass@cluster.mongodb.net/paloma_os?retryWrites=true&w=majority` | Connection string de Atlas (Paso 2) |
+| `MONGODB_DB_NAME` | `paloma_os` | Nombre de la base de datos |
+| `OPENAI_API_KEY` | `sk-...` | API key de DeepSeek (Paso 3) |
+| `OPENAI_API_BASE` | `https://api.deepseek.com/v1` | Endpoint de DeepSeek |
+| `MODEL_NAME` | `deepseek-chat` | Modelo a usar |
+| `PALOMA_KEY` | `-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n` | Private key del service account (Paso 4) |
+| `PALOMA_MAIL` | `tu-sa@proyecto.iam.gserviceaccount.com` | Email del service account |
+| `GOOGLE_SHEET_ID_MAIN` | El ID de tu Google Sheet principal | Esta en la URL del sheet |
+| `TERRITORIAL_SHEETS_ID` | ID del sheet territorial | Sheet de analisis territorial |
+| `TERRITORIAL_SHEET_GID` | GID de la pestana | Numero despues de `#gid=` en la URL |
+| `ALLOWED_ORIGINS` | `https://TU-PROYECTO.vercel.app` | URL del frontend (actualizar despues del Paso 6) |
+| `EVOLUTION_API_URL` | `https://baileys-bridge.onrender.com` | URL del bridge WhatsApp en Render |
+| `EVOLUTION_API_KEY` | Tu API key de Evolution | Para autenticar con el bridge |
 
 ### 5.3 Verificar deploy
 
@@ -178,24 +182,25 @@ En el dashboard de Render, ir al servicio **paloma-os** > **Environment**:
 
 En Vercel > tu proyecto > **Settings > Environment Variables**:
 
-| Variable | Valor |
-|---|---|
-| `PALOMA_OS_URL` | `https://paloma-os.onrender.com` |
-| `NEXT_PUBLIC_PALOMA_OS_URL` | `https://paloma-os.onrender.com` |
-| `PALOMA_KEY` | La private key del service account |
-| `PALOMA_MAIL` | El client_email del service account |
-| `GOOGLE_SHEET_ID_MAIN` | ID del sheet principal |
-| `GOOGLE_SHEET_ID_COMMENTS` | ID del sheet de comentarios |
-| `GOOGLE_SHEET_ID_NOTES` | ID del sheet de notas |
-| `ENCRYPTION_KEY` | Generar con: `openssl rand -hex 32` |
-| `NEXTAUTH_SECRET` | Generar con: `openssl rand -base64 32` |
-| `NEXTAUTH_URL` | `https://TU-PROYECTO.vercel.app` |
-| `EVOLUTION_API_URL` | `https://baileys-bridge.onrender.com` |
-| `ELECTION_DATE` | `2026-05-31` |
-| `EMERGENCY_EMAIL` | Email de acceso de emergencia |
-| `EMERGENCY_PASSWORD` | Password de acceso de emergencia |
-| `TERRITORIAL_SHEETS_ID` | ID del sheet territorial |
-| `TERRITORIAL_SHEET_GID` | GID de la pestana territorial |
+| Variable | Valor | Descripcion |
+|---|---|---|
+| `PALOMA_OS_URL` | `https://paloma-os.onrender.com` | URL del backend en Render |
+| `NEXT_PUBLIC_PALOMA_OS_URL` | `https://paloma-os.onrender.com` | Misma URL (accesible desde el browser) |
+| `PALOMA_KEY` | `-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n` | Misma key del Paso 4 |
+| `PALOMA_MAIL` | `tu-sa@proyecto.iam.gserviceaccount.com` | Mismo email del Paso 4 |
+| `GOOGLE_SHEET_ID_MAIN` | ID del sheet principal | Sheet con usuarios y actores |
+| `GOOGLE_SHEET_ID_COMMENTS` | ID del sheet de comentarios | Sheet para comentarios del equipo |
+| `GOOGLE_SHEET_ID_NOTES` | ID del sheet de notas | Sheet para notas internas |
+| `ENCRYPTION_KEY` | Generar: `openssl rand -hex 32` | 64 caracteres hex para encriptar datos |
+| `NEXTAUTH_SECRET` | Generar: `openssl rand -base64 32` | Secret para sesiones de NextAuth |
+| `NEXTAUTH_URL` | `https://TU-PROYECTO.vercel.app` | URL publica del frontend |
+| `EVOLUTION_API_URL` | `https://baileys-bridge.onrender.com` | URL del bridge WhatsApp |
+| `EVOLUTION_API_KEY` | Tu API key de Evolution | Para autenticar con el bridge |
+| `ELECTION_DATE` | `2026-05-31` | Fecha de elecciones (para countdown) |
+| `EMERGENCY_EMAIL` | Tu email de emergencia | Login de backup si Sheets falla |
+| `EMERGENCY_PASSWORD` | Password segura | Password del login de emergencia |
+| `TERRITORIAL_SHEETS_ID` | ID del sheet territorial | Sheet con datos de puestos de votacion |
+| `TERRITORIAL_SHEET_GID` | GID numerico | Numero de la pestana en el sheet |
 
 ### 6.3 Deploy
 
@@ -347,3 +352,65 @@ Si Google Sheets no responde, existe un login de emergencia configurado con `EME
 - El bridge necesita escanear un QR code la primera vez
 - Acceder al endpoint `/api/whatsapp/qr/{instance_name}` para obtener el QR
 - La sesion se guarda en `/tmp/instances` (efimero en Render — requiere re-escaneo tras deploy)
+
+---
+
+## Referencia rapida: todas las variables de entorno
+
+### Backend (`services/paloma-os/.env`)
+
+```bash
+# MongoDB Atlas
+MONGODB_URI="mongodb+srv://user:pass@cluster.mongodb.net/paloma_os?retryWrites=true&w=majority"
+MONGODB_DB_NAME="paloma_os"
+
+# DeepSeek LLM
+OPENAI_API_KEY="sk-tu-api-key-de-deepseek"
+OPENAI_API_BASE="https://api.deepseek.com/v1"
+MODEL_NAME="deepseek-chat"
+
+# Evolution API (WhatsApp)
+EVOLUTION_API_URL="https://baileys-bridge.onrender.com"
+EVOLUTION_API_KEY="tu-evolution-api-key"
+
+# CORS
+ALLOWED_ORIGINS="https://tu-proyecto.vercel.app"
+
+# Google Sheets
+PALOMA_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+PALOMA_MAIL="tu-sa@proyecto.iam.gserviceaccount.com"
+GOOGLE_SHEET_ID_MAIN="id-del-sheet-principal"
+TERRITORIAL_SHEETS_ID="id-del-sheet-territorial"
+TERRITORIAL_SHEET_GID="gid-numerico"
+```
+
+### Frontend (`.env`)
+
+```bash
+# Backend
+PALOMA_OS_URL="https://paloma-os.onrender.com"
+NEXT_PUBLIC_PALOMA_OS_URL="https://paloma-os.onrender.com"
+
+# Google Sheets
+PALOMA_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
+PALOMA_MAIL="tu-sa@proyecto.iam.gserviceaccount.com"
+GOOGLE_SHEET_ID_MAIN="id-del-sheet-principal"
+GOOGLE_SHEET_ID_COMMENTS="id-del-sheet-comentarios"
+GOOGLE_SHEET_ID_NOTES="id-del-sheet-notas"
+
+# Auth y seguridad
+ENCRYPTION_KEY="64-caracteres-hex"
+NEXTAUTH_SECRET="secret-base64"
+NEXTAUTH_URL="https://tu-proyecto.vercel.app"
+
+# WhatsApp
+EVOLUTION_API_URL="https://baileys-bridge.onrender.com"
+EVOLUTION_API_KEY="tu-evolution-api-key"
+
+# Otros
+ELECTION_DATE="2026-05-31"
+EMERGENCY_EMAIL="email-de-emergencia"
+EMERGENCY_PASSWORD="password-de-emergencia"
+TERRITORIAL_SHEETS_ID="id-del-sheet-territorial"
+TERRITORIAL_SHEET_GID="gid-numerico"
+```
