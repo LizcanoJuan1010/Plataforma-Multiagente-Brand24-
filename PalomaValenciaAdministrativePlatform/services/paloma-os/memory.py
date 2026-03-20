@@ -1,14 +1,16 @@
 """
-PalomaOS - Sistema de memoria persistente (JSON file-based).
-Cada agente tiene su propio archivo de memoria en memory/.
-Ligero: sin dependencias externas, solo JSON en disco.
+PalomaOS - Sistema de memoria persistente.
+Cada agente tiene su propio archivo de memoria.
 Incluye: deduplicacion por hash, filtrado por categoria, scores de uso.
 Cache write-through: evita lectura de disco en hot paths.
+MongoDB primary, JSON fallback si no hay conexion.
 """
 import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+
+from db import get_db
 
 MEMORY_DIR = Path(__file__).resolve().parent / "memory"
 MAX_MEMORIES_PER_AGENT = 50
@@ -19,11 +21,13 @@ _cache: dict[str, list[dict]] = {}
 _hash_sets: dict[str, set[str]] = {}
 
 
+# ---- JSON fallback helpers ----
+
 def _agent_file(agent_id: str) -> Path:
     return MEMORY_DIR / f"{agent_id}.json"
 
 
-def _load(agent_id: str) -> list[dict]:
+def _load_json(agent_id: str) -> list[dict]:
     if agent_id in _cache:
         return _cache[agent_id]
     path = _agent_file(agent_id)
@@ -40,7 +44,7 @@ def _load(agent_id: str) -> list[dict]:
     return data
 
 
-def _save(agent_id: str, memories: list[dict]) -> None:
+def _save_json(agent_id: str, memories: list[dict]) -> None:
     MEMORY_DIR.mkdir(exist_ok=True)
     path = _agent_file(agent_id)
     trimmed = memories[-MAX_MEMORIES_PER_AGENT:]
@@ -55,38 +59,69 @@ def _content_hash(content: str) -> str:
     return hashlib.md5(normalized.encode("utf-8")).hexdigest()[:12]
 
 
-def add_memory(agent_id: str, content: str, category: str = "general") -> bool:
+# ---- Public API (async, MongoDB primary, JSON fallback) ----
+
+async def add_memory(agent_id: str, content: str, category: str = "general") -> bool:
     """
     Agrega un recuerdo para un agente.
     Returns False if duplicate detected, True if saved.
     """
-    memories = _load(agent_id)
     new_hash = _content_hash(content)
+    now = datetime.now(timezone.utc).isoformat()
 
-    # O(1) dedup via hash set instead of O(n) loop
+    db = get_db()
+    if db is not None:
+        col = db["memories"]
+        # Check dedup
+        existing = await col.find_one({"agent_id": agent_id, "hash": new_hash})
+        if existing:
+            await col.update_one(
+                {"_id": existing["_id"]},
+                {"$set": {"timestamp": now}, "$inc": {"score": 1}},
+            )
+            return False
+        await col.insert_one({
+            "agent_id": agent_id,
+            "content": content,
+            "category": category,
+            "timestamp": now,
+            "hash": new_hash,
+            "score": 1,
+        })
+        # Trim: mantener solo las MAX mas recientes por agente
+        count = await col.count_documents({"agent_id": agent_id})
+        if count > MAX_MEMORIES_PER_AGENT:
+            oldest = await col.find(
+                {"agent_id": agent_id}, {"_id": 1}
+            ).sort([("score", 1), ("timestamp", 1)]).limit(count - MAX_MEMORIES_PER_AGENT).to_list(None)
+            if oldest:
+                await col.delete_many({"_id": {"$in": [d["_id"] for d in oldest]}})
+        return True
+
+    # JSON fallback
+    memories = _load_json(agent_id)
     existing_hashes = _hash_sets.get(agent_id, set())
     if new_hash in existing_hashes:
-        # Find and bump the existing entry
         for m in memories:
             if m.get("hash") == new_hash:
-                m["timestamp"] = datetime.now(timezone.utc).isoformat()
+                m["timestamp"] = now
                 m["score"] = m.get("score", 1) + 1
-                _save(agent_id, memories)
+                _save_json(agent_id, memories)
                 return False
 
     memories = memories.copy()
     memories.append({
         "content": content,
         "category": category,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now,
         "hash": new_hash,
         "score": 1,
     })
-    _save(agent_id, memories)
+    _save_json(agent_id, memories)
     return True
 
 
-def get_memories(
+async def get_memories(
     agent_id: str,
     limit: int = 20,
     category: str | None = None,
@@ -95,23 +130,30 @@ def get_memories(
     Obtiene recuerdos de un agente, opcionalmente filtrados por categoria.
     Ordenados por score (descendente) y luego por fecha (mas reciente primero).
     """
-    memories = _load(agent_id)
+    db = get_db()
+    if db is not None:
+        query: dict = {"agent_id": agent_id}
+        if category:
+            query["category"] = category
+        cursor = db["memories"].find(
+            query, {"_id": 0, "agent_id": 0}
+        ).sort([("score", -1), ("timestamp", -1)]).limit(limit)
+        return await cursor.to_list(length=limit)
 
+    # JSON fallback
+    memories = _load_json(agent_id)
     if category:
         memories = [m for m in memories if m.get("category") == category]
-
-    # Sort by score (higher first), then by timestamp (newer first)
     memories.sort(
         key=lambda m: (m.get("score", 1), m.get("timestamp", "")),
         reverse=True,
     )
-
     return memories[:limit]
 
 
-def get_memory_context(agent_id: str) -> str:
+async def get_memory_context(agent_id: str) -> str:
     """Genera un bloque de texto con las memorias para inyectar en el prompt."""
-    memories = get_memories(agent_id, limit=30)
+    memories = await get_memories(agent_id, limit=30)
     if not memories:
         return ""
     lines = ["MEMORIA DE SESIONES ANTERIORES:"]
@@ -121,8 +163,14 @@ def get_memory_context(agent_id: str) -> str:
     return "\n".join(lines)
 
 
-def clear_memories(agent_id: str) -> None:
+async def clear_memories(agent_id: str) -> None:
     """Limpia todas las memorias de un agente."""
+    db = get_db()
+    if db is not None:
+        await db["memories"].delete_many({"agent_id": agent_id})
+        return
+
+    # JSON fallback
     path = _agent_file(agent_id)
     if path.exists():
         path.unlink()

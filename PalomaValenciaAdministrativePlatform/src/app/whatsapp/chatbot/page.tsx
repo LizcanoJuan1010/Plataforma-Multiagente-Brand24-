@@ -1,22 +1,50 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Bot, User, Clock, ToggleLeft, ToggleRight, MessageSquare } from "lucide-react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { Bot, User, Clock, ToggleLeft, ToggleRight, MessageSquare, Radio } from "lucide-react";
 import { getInboundMessagesAction, takeOverConversationAction, releaseConversationAction } from "@/lib/whatsappActions";
 import { useSession } from "next-auth/react";
 import type { ChatbotConversation } from "@/types/whatsapp";
+import { getSSEBaseUrl } from "@/lib/sseUrl";
 
 export default function ChatbotPage() {
   const { data: session } = useSession();
   const [conversations, setConversations] = useState<Record<string, ChatbotConversation>>({});
   const [selectedPhone, setSelectedPhone] = useState("");
   const [messages, setMessages] = useState<Array<{ timestamp: string; direction: string; content: string; agent_id?: string; human_override?: boolean }>>([]);
+  const [connected, setConnected] = useState(false);
   const isJefe = session?.user?.role === "Jefe_Campana";
+  const selectedPhoneRef = useRef(selectedPhone);
+  selectedPhoneRef.current = selectedPhone;
 
+  // Initial load + SSE for real-time updates
   useEffect(() => {
     loadConversations();
-    const interval = setInterval(loadConversations, 10000);
-    return () => clearInterval(interval);
+
+    const es = new EventSource(`${getSSEBaseUrl()}/api/whatsapp/inbound`);
+
+    es.addEventListener("message", (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        // Refresh conversation list on any new message
+        loadConversations();
+        // If the message belongs to the selected conversation, append it
+        const phone = msg.sender || msg.phone || "";
+        if (phone && phone === selectedPhoneRef.current) {
+          setMessages((prev) => [...prev, {
+            timestamp: msg.timestamp || new Date().toISOString(),
+            direction: msg.direction || "inbound",
+            content: msg.content || msg.body || "",
+            agent_id: msg.agent_id,
+          }]);
+        }
+      } catch { /* ignore parse errors */ }
+    });
+
+    es.onopen = () => setConnected(true);
+    es.onerror = () => setConnected(false);
+
+    return () => es.close();
   }, []);
 
   const loadConversations = async () => {
@@ -54,14 +82,22 @@ export default function ChatbotPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-xl font-black text-campaign-text dark:text-white flex items-center gap-2">
-          <Bot size={20} className="text-[#25D366]" />
-          Chatbot Ciudadano
-        </h1>
-        <p className="text-xs text-campaign-text-sec dark:text-slate-400 mt-1">
-          Conversaciones automaticas con ciudadanos via WhatsApp
-        </p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-black text-campaign-text dark:text-white flex items-center gap-2">
+            <Bot size={20} className="text-[#25D366]" />
+            Chatbot Ciudadano
+          </h1>
+          <p className="text-xs text-campaign-text-sec dark:text-slate-400 mt-1">
+            Conversaciones automaticas con ciudadanos via WhatsApp
+          </p>
+        </div>
+        <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold ${
+          connected ? "bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400" : "bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400"
+        }`}>
+          <Radio size={12} className={connected ? "animate-pulse" : ""} />
+          {connected ? "En vivo" : "Desconectado"}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">

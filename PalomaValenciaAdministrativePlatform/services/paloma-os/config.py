@@ -27,6 +27,10 @@ EVOLUTION_API_KEY: str = os.getenv("EVOLUTION_API_KEY", "")
 # CORS
 ALLOWED_ORIGINS: list[str] = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
 
+# MongoDB Atlas (persistencia real para free-tier deploy)
+MONGODB_URI: str = os.getenv("MONGODB_URI", "")
+MONGODB_DB_NAME: str = os.getenv("MONGODB_DB_NAME", "paloma_os")
+
 # DeepSeek via OpenAI SDK
 OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
 OPENAI_API_BASE: str = os.getenv("OPENAI_API_BASE", "https://api.deepseek.com/v1")

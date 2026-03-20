@@ -1040,7 +1040,7 @@ def _generate_chart(arguments: dict) -> str:
     return f"```chart-json\n{json.dumps(chart_config)}\n```"
 
 
-def _save_memory(arguments: dict, agent_id: str) -> str:
+async def _save_memory(arguments: dict, agent_id: str) -> str:
     """Guarda un recuerdo persistente para el agente."""
     if not agent_id:
         return "Error: no se pudo identificar el agente."
@@ -1048,7 +1048,7 @@ def _save_memory(arguments: dict, agent_id: str) -> str:
     category = arguments.get("category", "general")
     if not content:
         return "Error: se requiere contenido para guardar."
-    add_memory(agent_id, content, category)
+    await add_memory(agent_id, content, category)
     return f"Memoria guardada exitosamente: [{category}] {content}"
 
 
@@ -1140,7 +1140,7 @@ def _generate_report(arguments: dict) -> str:
 
 # ---- Create Alert ----
 
-def _create_alert(arguments: dict, agent_id: str) -> str:
+async def _create_alert(arguments: dict, agent_id: str) -> str:
     """Crea una alerta/notificacion en la plataforma."""
     if _create_alert_fn is None:
         return "Error: modulo de alertas no disponible"
@@ -1156,7 +1156,7 @@ def _create_alert(arguments: dict, agent_id: str) -> str:
     # Get agent name from orchestrator context
     agent_name = agent_id.replace("_", " ").title()
 
-    alert = _create_alert_fn(
+    alert = await _create_alert_fn(
         agent_id=agent_id,
         agent_name=agent_name,
         title=title[:80],
@@ -1204,7 +1204,7 @@ async def _whatsapp_send_text(arguments: dict) -> str:
     try:
         await evolution_client.send_text(instance_name, phone, message)
         if save_audit_entry:
-            save_audit_entry(
+            await save_audit_entry(
                 user_id="agent", instance=instance_name, recipient=phone,
                 message_type="text", message_content=message,
                 compliance_verdict="APROBADO", compliance_reason="",
@@ -1236,7 +1236,7 @@ async def _whatsapp_send_poll(arguments: dict) -> str:
         result = await evolution_client.send_poll(instance_name, recipient, question, options)
         poll_id = result.get("key", {}).get("id", str(uuid.uuid4())[:8])
         if create_poll_record:
-            create_poll_record(poll_id, question, options, [recipient], "agent")
+            await create_poll_record(poll_id, question, options, [recipient], "agent")
         return f"Encuesta enviada exitosamente a {recipient}. ID: {poll_id}"
     except Exception as e:
         return f"Error enviando encuesta: {str(e)}"

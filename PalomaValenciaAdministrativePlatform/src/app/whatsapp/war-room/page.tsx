@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { AlertTriangle, Shield, Clock, Radio } from "lucide-react";
 import type { CrisisAlert } from "@/types/whatsapp";
+import { getSSEBaseUrl } from "@/lib/sseUrl";
 
 const severityColors: Record<number, { bg: string; border: string; text: string; label: string }> = {
   1: { bg: "bg-green-50 dark:bg-green-900/20", border: "border-green-200 dark:border-green-900/30", text: "text-green-700 dark:text-green-400", label: "Menor" },
@@ -29,8 +30,8 @@ export default function WarRoomPage() {
       })
       .catch(() => {});
 
-    // Connect to SSE stream (proxied to PalomaOS via next.config rewrites)
-    const es = new EventSource("/api/whatsapp/alerts");
+    // Connect to SSE stream (direct to PalomaOS in production to avoid proxy timeouts)
+    const es = new EventSource(`${getSSEBaseUrl()}/api/whatsapp/alerts`);
     eventSourceRef.current = es;
 
     es.addEventListener("alert", (e) => {

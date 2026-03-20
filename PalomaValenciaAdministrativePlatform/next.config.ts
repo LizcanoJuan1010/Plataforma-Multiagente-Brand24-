@@ -19,12 +19,10 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  compress: true,
+  compress: false,
   async rewrites() {
     const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
     return [
-      // PalomaOS iframe page
-      { source: "/paloma-os/embed", destination: `${palomaOsUrl}/` },
       // PalomaOS API routes (Next.js route handlers like /api/auth take priority over rewrites)
       { source: "/api/agents", destination: `${palomaOsUrl}/api/agents` },
       { source: "/api/chat", destination: `${palomaOsUrl}/api/chat` },
@@ -56,8 +54,6 @@ const nextConfig: NextConfig = {
       { source: "/api/territorial/data", destination: `${palomaOsUrl}/api/territorial/data` },
       // Health check
       { source: "/health", destination: `${palomaOsUrl}/health` },
-      // Static files (CSS, JS) referenced as absolute paths inside the iframe
-      { source: "/static/:path*", destination: `${palomaOsUrl}/static/:path*` },
     ];
   },
 };

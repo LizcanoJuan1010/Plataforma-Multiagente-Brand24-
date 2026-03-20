@@ -1,24 +1,49 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import type { Agent, Division, SelectedAgent } from "@/types/paloma-os";
+import { useAgents } from "@/hooks/useAgents";
+import { AgentSidebar } from "@/components/paloma-os/AgentSidebar";
+import { ChatView } from "@/components/paloma-os/ChatView";
 
-function PalomaOSEmbed() {
+function PalomaOSApp() {
   const searchParams = useSearchParams();
-  const agent = searchParams.get("agent");
-  const cacheBust = Date.now();
-  const src = agent
-    ? `/paloma-os/embed?agent=${agent}&_t=${cacheBust}`
-    : `/paloma-os/embed?_t=${cacheBust}`;
-  const [backendReady, setBackendReady] = useState<boolean | null>(null);
+  const agentParam = searchParams.get("agent");
 
+  const { divisions, isLoading, error, totalAgents } = useAgents();
+  const [selectedAgent, setSelectedAgent] = useState<SelectedAgent | null>(null);
+  const [expandedDivisions, setExpandedDivisions] = useState<Record<string, boolean>>({});
+
+  // Expand first division on load
   useEffect(() => {
-    fetch("/api/agents")
-      .then((res) => setBackendReady(res.ok))
-      .catch(() => setBackendReady(false));
+    if (divisions.length > 0 && Object.keys(expandedDivisions).length === 0) {
+      setExpandedDivisions({ [divisions[0].id]: true });
+    }
+  }, [divisions]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-select agent from URL param
+  useEffect(() => {
+    if (!agentParam || divisions.length === 0 || selectedAgent) return;
+    for (const div of divisions) {
+      const agent = div.agents.find((a) => a.id === agentParam);
+      if (agent) {
+        setExpandedDivisions((prev) => ({ ...prev, [div.id]: true }));
+        setSelectedAgent({ ...agent, divisionName: div.name });
+        break;
+      }
+    }
+  }, [agentParam, divisions]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleSelectAgent = useCallback((agent: Agent, division: Division) => {
+    setSelectedAgent({ ...agent, divisionName: division.name });
   }, []);
 
-  if (backendReady === null) {
+  const handleToggleDivision = useCallback((divId: string) => {
+    setExpandedDivisions((prev) => ({ ...prev, [divId]: !prev[divId] }));
+  }, []);
+
+  if (isLoading) {
     return (
       <div className="w-full h-screen bg-[#080E1A] flex items-center justify-center">
         <div className="text-center">
@@ -29,7 +54,7 @@ function PalomaOSEmbed() {
     );
   }
 
-  if (!backendReady) {
+  if (error) {
     return (
       <div className="w-full h-screen bg-[#080E1A] flex items-center justify-center">
         <div className="text-center max-w-md">
@@ -54,19 +79,24 @@ function PalomaOSEmbed() {
   }
 
   return (
-    <iframe
-      src={src}
-      className="w-full h-screen border-0"
-      allow="clipboard-write"
-      title="PalomaOS - Agentes IA"
-    />
+    <div className="flex h-screen bg-[#080E1A] overflow-hidden">
+      <AgentSidebar
+        divisions={divisions}
+        selectedAgent={selectedAgent}
+        onSelectAgent={handleSelectAgent}
+        expandedDivisions={expandedDivisions}
+        onToggleDivision={handleToggleDivision}
+        totalAgents={totalAgents}
+      />
+      <ChatView selectedAgent={selectedAgent} />
+    </div>
   );
 }
 
 export default function PalomaOSPage() {
   return (
     <Suspense fallback={<div className="w-full h-screen bg-[#080E1A]" />}>
-      <PalomaOSEmbed />
+      <PalomaOSApp />
     </Suspense>
   );
 }

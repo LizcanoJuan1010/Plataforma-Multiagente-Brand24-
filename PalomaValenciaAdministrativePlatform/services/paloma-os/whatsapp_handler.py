@@ -93,7 +93,7 @@ async def handle_incoming_message(instance: str, data: dict):
         # Route based on context
         is_group = remote_jid.endswith("@g.us")
 
-        if is_group and is_monitored_group(remote_jid):
+        if is_group and await is_monitored_group(remote_jid):
             await _handle_group_message(instance, remote_jid, msg, message_content)
         elif not is_group:
             await _handle_direct_message(instance, remote_jid, msg, message_content)
@@ -102,7 +102,7 @@ async def handle_incoming_message(instance: str, data: dict):
 async def _handle_group_message(instance: str, group_jid: str, msg: dict, text: str):
     # Save to storage
     sender = msg.get("key", {}).get("participant", "")
-    save_group_message(group_jid, {
+    await save_group_message(group_jid, {
         "sender": sender,
         "pushName": msg.get("pushName", ""),
         "body": text,
@@ -131,7 +131,7 @@ async def _handle_direct_message(instance: str, remote_jid: str, msg: dict, text
     phone = remote_jid.replace("@s.whatsapp.net", "")
 
     # Save chatbot message
-    save_chatbot_message(phone, {
+    await save_chatbot_message(phone, {
         "body": text,
         "id": msg.get("key", {}).get("id", ""),
     }, direction="inbound")
@@ -165,7 +165,7 @@ async def _chatbot_respond(instance: str, phone: str, user_message: str):
         return
 
     # Build conversation history from storage
-    history = get_chatbot_conversation(phone)
+    history = await get_chatbot_conversation(phone)
     chat_history = []
     for entry in history[-10:]:  # Last 10 messages for context
         role = "user" if entry.get("direction") == "inbound" else "assistant"
@@ -185,11 +185,11 @@ async def _chatbot_respond(instance: str, phone: str, user_message: str):
 
             if compliance.get("verdict") == "APROBADO":
                 await evolution_client.send_text(instance, phone, response)
-                save_chatbot_message(phone, {
+                await save_chatbot_message(phone, {
                     "content": response,
                     "agent_id": "whatsapp_chatbot",
                 }, direction="outbound")
-                save_audit_entry(
+                await save_audit_entry(
                     user_id="chatbot_auto",
                     instance=instance,
                     recipient=phone,
@@ -201,7 +201,7 @@ async def _chatbot_respond(instance: str, phone: str, user_message: str):
                 )
             else:
                 # Queue for human review - save but don't send
-                save_chatbot_message(phone, {
+                await save_chatbot_message(phone, {
                     "content": f"[BLOCKED] {response}",
                     "agent_id": "whatsapp_chatbot",
                     "compliance_verdict": compliance.get("verdict"),
@@ -247,7 +247,7 @@ async def _trigger_crisis_pipeline(instance: str, group_jid: str, text: str,
                 severity = int(sev_match.group(1))
 
         # Save alert
-        save_alert(
+        await save_alert(
             severity=severity,
             source_group=group_jid,
             trigger_message=text,
@@ -366,7 +366,7 @@ async def handle_message_update(instance: str, data: dict):
                 )
                 selected = vote.get("selectedOptions", vote.get("vote", {}).get("selectedOptions", []))
                 if poll_msg_id and voter:
-                    save_poll_result(poll_msg_id, voter, selected)
+                    await save_poll_result(poll_msg_id, voter, selected)
 
 
 # ---- SSE Broadcasting ----

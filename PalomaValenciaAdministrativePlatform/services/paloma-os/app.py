@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from config import TEMPLATES_DIR, STATIC_DIR, REPORTS_DIR, ALLOWED_ORIGINS
+from db import connect_db, close_db, ensure_indexes
 from agents import AgentOrchestrator, DIVISIONS
 from memory import add_memory, get_memories, clear_memories
 from conversations import (
@@ -54,7 +55,11 @@ orchestrator: AgentOrchestrator | None = None
 async def lifespan(app: FastAPI):
     global orchestrator
 
-    # Ensure required data directories exist (ephemeral on Render free tier)
+    # MongoDB Atlas (persistencia real) — no-op si MONGODB_URI no esta configurado
+    await connect_db()
+    await ensure_indexes()
+
+    # Ensure required data directories exist (fallback JSON en local / sin MongoDB)
     for dirname in ("memory", "conversations", "alerts", "reports", "whatsapp_data"):
         (Path(__file__).resolve().parent / dirname).mkdir(exist_ok=True)
 
@@ -67,6 +72,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # Cleanup persistent connections
+    await close_db()
     await evolution_client.close()
 
 
@@ -160,7 +166,10 @@ async def chat_stream(
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(
+        event_generator(),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 # ---- Memory API ----
@@ -174,21 +183,21 @@ class MemoryRequest(BaseModel):
 @app.post("/api/memory")
 async def save_memory(req: MemoryRequest):
     """Guarda un recuerdo para un agente."""
-    add_memory(req.agent_id, req.content, req.category)
+    await add_memory(req.agent_id, req.content, req.category)
     return JSONResponse(content={"status": "ok"})
 
 
 @app.get("/api/memory/{agent_id}")
 async def get_agent_memories(agent_id: str):
     """Obtiene las memorias de un agente."""
-    memories = get_memories(agent_id)
+    memories = await get_memories(agent_id)
     return JSONResponse(content=memories)
 
 
 @app.delete("/api/memory/{agent_id}")
 async def delete_agent_memories(agent_id: str):
     """Limpia las memorias de un agente."""
-    clear_memories(agent_id)
+    await clear_memories(agent_id)
     return JSONResponse(content={"status": "cleared"})
 
 
@@ -203,21 +212,21 @@ class ConversationSaveRequest(BaseModel):
 @app.post("/api/conversations")
 async def save_conv(req: ConversationSaveRequest):
     """Guarda una conversacion."""
-    conv_id = save_conversation(req.agent_id, req.messages, req.title)
+    conv_id = await save_conversation(req.agent_id, req.messages, req.title)
     return JSONResponse(content={"id": conv_id, "status": "saved"})
 
 
 @app.get("/api/conversations/{agent_id}")
 async def list_convs(agent_id: str):
     """Lista conversaciones de un agente."""
-    convs = list_conversations(agent_id)
+    convs = await list_conversations(agent_id)
     return JSONResponse(content=convs)
 
 
 @app.get("/api/conversations/{agent_id}/{conv_id}")
 async def get_conv(agent_id: str, conv_id: str):
     """Obtiene una conversacion especifica."""
-    conv = get_conversation(agent_id, conv_id)
+    conv = await get_conversation(agent_id, conv_id)
     if not conv:
         return JSONResponse(content={"error": "Conversacion no encontrada"}, status_code=404)
     return JSONResponse(content=conv)
@@ -226,7 +235,7 @@ async def get_conv(agent_id: str, conv_id: str):
 @app.delete("/api/conversations/{agent_id}/{conv_id}")
 async def delete_conv(agent_id: str, conv_id: str):
     """Elimina una conversacion."""
-    deleted = delete_conversation(agent_id, conv_id)
+    deleted = await delete_conversation(agent_id, conv_id)
     return JSONResponse(content={"status": "deleted" if deleted else "not_found"})
 
 
@@ -277,7 +286,7 @@ class AlertCreateRequest(BaseModel):
 @app.post("/api/alerts")
 async def create_new_alert(req: AlertCreateRequest):
     """Crea una nueva alerta desde un agente."""
-    alert = create_alert(
+    alert = await create_alert(
         agent_id=req.agent_id,
         agent_name=req.agent_name,
         title=req.title,
@@ -291,28 +300,28 @@ async def create_new_alert(req: AlertCreateRequest):
 @app.get("/api/alerts")
 async def list_alerts(limit: int = 20, unread_only: bool = False):
     """Lista alertas, mas recientes primero."""
-    alerts = get_alerts(limit=limit, unread_only=unread_only)
-    return JSONResponse(content={"alerts": alerts, "unread_count": get_unread_count()})
+    alerts = await get_alerts(limit=limit, unread_only=unread_only)
+    return JSONResponse(content={"alerts": alerts, "unread_count": await get_unread_count()})
 
 
 @app.patch("/api/alerts/{alert_id}/read")
 async def read_alert(alert_id: str):
     """Marca una alerta como leida."""
-    ok = mark_alert_read(alert_id)
+    ok = await mark_alert_read(alert_id)
     return JSONResponse(content={"status": "ok" if ok else "not_found"})
 
 
 @app.post("/api/alerts/read-all")
 async def read_all_alerts():
     """Marca todas las alertas como leidas."""
-    count = mark_all_read()
+    count = await mark_all_read()
     return JSONResponse(content={"marked": count})
 
 
 @app.delete("/api/alerts/{alert_id}")
 async def remove_alert(alert_id: str):
     """Elimina una alerta."""
-    ok = delete_alert(alert_id)
+    ok = await delete_alert(alert_id)
     return JSONResponse(content={"status": "deleted" if ok else "not_found"})
 
 
@@ -362,7 +371,10 @@ async def whatsapp_alerts_stream():
             if queue in alert_subscribers:
                 alert_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(
+        event_generator(),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/whatsapp/inbound")
@@ -382,34 +394,37 @@ async def whatsapp_inbound_stream():
             if queue in inbound_subscribers:
                 inbound_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return EventSourceResponse(
+        event_generator(),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/whatsapp/monitor/{group_jid:path}")
 async def whatsapp_monitor_group(group_jid: str, days: int = Query(7)):
     """Obtiene mensajes de un grupo monitoreado."""
-    messages = get_group_messages_range(group_jid, days)
+    messages = await get_group_messages_range(group_jid, days)
     return JSONResponse(content=messages)
 
 
 @app.get("/api/whatsapp/monitor")
 async def whatsapp_monitor_list():
     """Lista todos los grupos monitoreados."""
-    groups = get_monitored_groups()
+    groups = await get_monitored_groups()
     return JSONResponse(content=groups)
 
 
 @app.get("/api/whatsapp/chatbot/conversations")
 async def whatsapp_chatbot_conversations():
     """Lista todas las conversaciones del chatbot."""
-    conversations = get_all_chatbot_conversations()
+    conversations = await get_all_chatbot_conversations()
     return JSONResponse(content=conversations)
 
 
 @app.get("/api/whatsapp/chatbot/conversation/{phone}")
 async def whatsapp_chatbot_conversation_detail(phone: str):
     """Obtiene el historial de una conversacion del chatbot."""
-    messages = get_chatbot_conversation(phone)
+    messages = await get_chatbot_conversation(phone)
     return JSONResponse(content=messages)
 
 
@@ -432,14 +447,14 @@ async def whatsapp_chatbot_takeover(req: TakeoverRequest):
 @app.get("/api/whatsapp/polls/results/{poll_id}")
 async def whatsapp_poll_results(poll_id: str):
     """Obtiene los resultados de una encuesta."""
-    results = get_poll_results(poll_id)
+    results = await get_poll_results(poll_id)
     return JSONResponse(content=results)
 
 
 @app.get("/api/whatsapp/polls")
 async def whatsapp_polls_list():
     """Lista todas las encuestas activas."""
-    polls = get_active_polls()
+    polls = await get_active_polls()
     return JSONResponse(content=polls)
 
 
@@ -458,14 +473,14 @@ async def whatsapp_compliance_check(req: ComplianceCheckRequest):
 @app.get("/api/whatsapp/alerts/history")
 async def whatsapp_alerts_history(days: int = Query(3)):
     """Obtiene el historial de alertas de crisis."""
-    alerts = get_wa_alerts(days)
+    alerts = await get_wa_alerts(days)
     return JSONResponse(content=alerts)
 
 
 @app.get("/api/whatsapp/audit")
 async def whatsapp_audit_log(days: int = Query(7)):
     """Obtiene el audit log de mensajes enviados."""
-    log = get_audit_log(days)
+    log = await get_audit_log(days)
     return JSONResponse(content=log)
 
 

@@ -3,11 +3,14 @@ PalomaOS - Sistema de alertas proactivas.
 Los agentes pueden crear alertas que aparecen como notificaciones
 en la plataforma Next.js via el proxy de rewrites.
 Optimizado: cache en memoria, orden descendente pre-computado, O(1) lookups por ID.
+MongoDB primary, JSON fallback si no hay conexion.
 """
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
+
+from db import get_db
 
 ALERTS_DIR = Path(__file__).resolve().parent / "alerts"
 MAX_ALERTS = 100
@@ -17,12 +20,14 @@ _alerts_cache: list[dict] | None = None
 _unread_count: int = 0
 
 
+# ---- JSON fallback helpers (sin cambios) ----
+
 def _alerts_file() -> Path:
     ALERTS_DIR.mkdir(exist_ok=True)
     return ALERTS_DIR / "alerts.json"
 
 
-def _load_alerts() -> list[dict]:
+def _load_alerts_json() -> list[dict]:
     global _alerts_cache, _unread_count
     if _alerts_cache is not None:
         return _alerts_cache
@@ -40,7 +45,7 @@ def _load_alerts() -> list[dict]:
     return data
 
 
-def _save_alerts(alerts: list[dict]) -> None:
+def _save_alerts_json(alerts: list[dict]) -> None:
     global _alerts_cache, _unread_count
     trimmed = alerts[:MAX_ALERTS]
     path = _alerts_file()
@@ -53,7 +58,9 @@ def _build_index(alerts: list[dict]) -> dict[str, int]:
     return {a["id"]: i for i, a in enumerate(alerts)}
 
 
-def create_alert(
+# ---- Public API (async, MongoDB primary, JSON fallback) ----
+
+async def create_alert(
     agent_id: str,
     agent_name: str,
     title: str,
@@ -61,10 +68,7 @@ def create_alert(
     severity: str = "info",
     category: str = "general",
 ) -> dict:
-    """
-    Crea una nueva alerta.
-    severity: info | warning | critical
-    """
+    """Crea una nueva alerta. severity: info | warning | critical"""
     alert = {
         "id": uuid4().hex[:12],
         "agent_id": agent_id,
@@ -76,60 +80,102 @@ def create_alert(
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "read": False,
     }
-    alerts = _load_alerts()
-    # Prepend: newest first, already sorted
-    alerts = [alert] + alerts
-    _save_alerts(alerts)
+
+    db = get_db()
+    if db is not None:
+        await db["alerts"].insert_one({**alert, "_id": alert["id"]})
+        # Trim: mantener solo las MAX_ALERTS mas recientes
+        count = await db["alerts"].count_documents({})
+        if count > MAX_ALERTS:
+            oldest = await db["alerts"].find(
+                {}, {"_id": 1}
+            ).sort("timestamp", 1).limit(count - MAX_ALERTS).to_list(None)
+            if oldest:
+                await db["alerts"].delete_many({"_id": {"$in": [d["_id"] for d in oldest]}})
+    else:
+        alerts = _load_alerts_json()
+        alerts = [alert] + alerts
+        _save_alerts_json(alerts)
+
     return alert
 
 
-def get_alerts(
+async def get_alerts(
     limit: int = 20,
     unread_only: bool = False,
 ) -> list[dict]:
-    """Obtiene alertas, mas recientes primero (ya pre-ordenadas)."""
-    alerts = _load_alerts()
+    """Obtiene alertas, mas recientes primero."""
+    db = get_db()
+    if db is not None:
+        query = {"read": False} if unread_only else {}
+        cursor = db["alerts"].find(query, {"_id": 0}).sort("timestamp", -1).limit(limit)
+        return await cursor.to_list(length=limit)
+
+    alerts = _load_alerts_json()
     if unread_only:
         return [a for a in alerts if not a.get("read")][:limit]
     return alerts[:limit]
 
 
-def mark_alert_read(alert_id: str) -> bool:
+async def mark_alert_read(alert_id: str) -> bool:
     """Marca una alerta como leida."""
-    alerts = _load_alerts()
+    db = get_db()
+    if db is not None:
+        result = await db["alerts"].update_one(
+            {"id": alert_id}, {"$set": {"read": True}}
+        )
+        return result.modified_count > 0
+
+    alerts = _load_alerts_json()
     idx = _build_index(alerts).get(alert_id)
     if idx is not None:
         alerts[idx]["read"] = True
-        _save_alerts(alerts)
+        _save_alerts_json(alerts)
         return True
     return False
 
 
-def mark_all_read() -> int:
+async def mark_all_read() -> int:
     """Marca todas las alertas como leidas. Retorna el conteo."""
-    alerts = _load_alerts()
+    db = get_db()
+    if db is not None:
+        result = await db["alerts"].update_many(
+            {"read": False}, {"$set": {"read": True}}
+        )
+        return result.modified_count
+
+    alerts = _load_alerts_json()
     count = 0
     for a in alerts:
         if not a.get("read"):
             a["read"] = True
             count += 1
     if count > 0:
-        _save_alerts(alerts)
+        _save_alerts_json(alerts)
     return count
 
 
-def delete_alert(alert_id: str) -> bool:
+async def delete_alert(alert_id: str) -> bool:
     """Elimina una alerta."""
-    alerts = _load_alerts()
+    db = get_db()
+    if db is not None:
+        result = await db["alerts"].delete_one({"id": alert_id})
+        return result.deleted_count > 0
+
+    alerts = _load_alerts_json()
     idx = _build_index(alerts).get(alert_id)
     if idx is not None:
         del alerts[idx]
-        _save_alerts(alerts)
+        _save_alerts_json(alerts)
         return True
     return False
 
 
-def get_unread_count() -> int:
-    """Conteo rapido de alertas no leidas (cached)."""
-    _load_alerts()
+async def get_unread_count() -> int:
+    """Conteo de alertas no leidas."""
+    db = get_db()
+    if db is not None:
+        return await db["alerts"].count_documents({"read": False})
+
+    _load_alerts_json()
     return _unread_count

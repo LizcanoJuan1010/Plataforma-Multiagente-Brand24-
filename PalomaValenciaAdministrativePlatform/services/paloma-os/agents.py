@@ -133,7 +133,7 @@ class AgentOrchestrator:
                 ordered[div_id] = grouped[div_id]
         return ordered
 
-    def _build_system_prompt(self, agent: AgentDefinition) -> str:
+    async def _build_system_prompt(self, agent: AgentDefinition) -> str:
         """
         Construye el system prompt completo:
         KB de Paloma Valencia + prompt del agente + memorias del agente.
@@ -151,7 +151,7 @@ class AgentOrchestrator:
         parts.append(agent.system_prompt)
 
         # 3. Memorias persistentes del agente
-        mem_ctx = get_memory_context(agent.id)
+        mem_ctx = await get_memory_context(agent.id)
         if mem_ctx:
             parts.append(mem_ctx)
 
@@ -167,14 +167,14 @@ class AgentOrchestrator:
 
         return "\n\n---\n\n".join(parts)
 
-    def _build_messages(
+    async def _build_messages(
         self,
         agent: AgentDefinition,
         history: list[dict],
         user_message: str,
     ) -> list[ChatCompletionMessageParam]:
         """Construye el array de mensajes: [system, ...history, user]."""
-        system_prompt = self._build_system_prompt(agent)
+        system_prompt = await self._build_system_prompt(agent)
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system_prompt}
         ]
@@ -254,7 +254,7 @@ class AgentOrchestrator:
         if not agent:
             return f"Error: agente '{agent_id}' no encontrado."
 
-        messages = self._build_messages(agent, history or [], user_message)
+        messages = await self._build_messages(agent, history or [], user_message)
 
         # Resolver tools si el agente las tiene
         messages = await self._resolve_tools(agent, messages)
@@ -283,7 +283,7 @@ class AgentOrchestrator:
             yield {"event": "token", "data": "Error: agente no encontrado."}
             return
 
-        messages = self._build_messages(agent, history or [], user_message)
+        messages = await self._build_messages(agent, history or [], user_message)
 
         # Resolver tools (non-streaming, up to 3 rounds)
         tools_schema = get_tools_schema(agent.tools) if agent.tools else None

@@ -10,6 +10,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11"
+      - key: MONGODB_URI
+        sync: false
 
   - type: web
     name: baileys-bridge
