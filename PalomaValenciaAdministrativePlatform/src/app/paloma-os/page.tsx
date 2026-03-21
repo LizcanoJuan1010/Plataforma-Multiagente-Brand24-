@@ -11,7 +11,7 @@ function PalomaOSApp() {
   const searchParams = useSearchParams();
   const agentParam = searchParams.get("agent");
 
-  const { divisions, isLoading, error, totalAgents } = useAgents();
+  const { divisions, isLoading, isWakingUp, error, totalAgents } = useAgents();
   const [selectedAgent, setSelectedAgent] = useState<SelectedAgent | null>(null);
   const [expandedDivisions, setExpandedDivisions] = useState<Record<string, boolean>>({});
 
@@ -48,7 +48,12 @@ function PalomaOSApp() {
       <div className="w-full h-screen bg-[#080E1A] flex items-center justify-center">
         <div className="text-center">
           <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-sm text-slate-400">Conectando con PalomaOS...</p>
+          <p className="text-sm text-slate-400">
+            {isWakingUp ? "Despertando servidor de agentes..." : "Conectando con PalomaOS..."}
+          </p>
+          {isWakingUp && (
+            <p className="text-xs text-slate-600 mt-2">Esto puede tardar hasta 60 segundos</p>
+          )}
         </div>
       </div>
     );

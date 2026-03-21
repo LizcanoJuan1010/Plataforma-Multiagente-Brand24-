@@ -1,0 +1,19 @@
+{
+  "score_influencia": 30,
+  "gremio_principal": "Sin información suficiente",
+  "tendencia_politica": "Sin información suficiente",
+  "viabilidad_contacto": false,
+  "razon_viabilidad": "No hay evidencia suficiente sobre el actor político 'Test Person' para evaluar su alineación con posturas conservadoras moderadas o su viabilidad de contacto. Los resultados de búsqueda web no proporcionan datos específicos sobre su perfil, y las noticias recientes no lo mencionan directamente, lo que sugiere baja relevancia o presencia mediática actual.",
+  "riesgo_reputacional": "bajo",
+  "temas_clave": [
+    "Sin información suficiente"
+  ],
+  "noticias_recopiladas": [],
+  "conexiones_detectadas": [
+    "Sin información suficiente"
+  ],
+  "recomendacion_acercamiento": "No se recomienda un acercamiento directo debido a la falta de información sobre el actor político. Se sugiere realizar una investigación más profunda para identificar su gremio, tendencia política y conexiones antes de considerar cualquier estrategia de contacto.",
+  "record_id": "test_123",
+  "updated_at": "2026-03-20T17:04:49.136104+00:00",
+  "created_at": "2026-03-20T17:04:49.136104+00:00"
+}

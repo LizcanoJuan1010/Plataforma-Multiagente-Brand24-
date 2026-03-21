@@ -1,0 +1,398 @@
+[
+  {
+    "created_at": "2026-03-21T03:01:53.692991+00:00",
+    "item_hashes": [
+      "71504cc673ac8f7b"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 3,
+          "cat": "oportunidad",
+          "summary": "Paloma Valencia gana consulta interna del Centro Democrático con más de 2.5 millones de votos.",
+          "action": "Monitorear consolidación de su base electoral."
+        }
+      ],
+      "overall": "La victoria de Paloma Valencia en la consulta interna del Centro Democrático la posiciona como la candidata oficial del partido, demostrando una capacidad significativa de movilización de votos. Este resultado consolida el escenario electoral y establece a Valencia como una contendiente fuerte, requiriendo un análisis de su perfil, propuestas y el potencial apoyo que puede capitalizar de su partido."
+    },
+    "tokens": {
+      "input": 186,
+      "output": 181
+    },
+    "alerts_created": [
+      "0bf809b0dd27"
+    ]
+  },
+  {
+    "created_at": "2026-03-21T02:01:46.260121+00:00",
+    "item_hashes": [
+      "df63c1c23346e36c"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 4,
+          "cat": "oportunidad",
+          "summary": "Uribe instruye a su partido Centro Democrático para apoyar la candidatura presidencial, consolidando respaldo clave.",
+          "action": "Monitorear impacto en electorado uribista y alianzas."
+        }
+      ],
+      "overall": "El anuncio de Álvaro Uribe de instruir a su militancia del Centro Democrático para respaldar la candidatura presidencial representa un desarrollo significativo. Este movimiento consolida un apoyo institucional crucial del principal partido de derecha en el país, potencialmente unificando a un electorado fragmentado y fortaleciendo la base de la campaña. Sin embargo, también polariza el escenario, atando la candidatura a la figura de Uribe y su legado, lo que podría movilizar tanto a seguidores como a opositores. Es un momento estratégico que define claramente el eje de la campaña."
+    },
+    "tokens": {
+      "input": 180,
+      "output": 240
+    },
+    "alerts_created": [
+      "b942ab527614"
+    ]
+  },
+  {
+    "created_at": "2026-03-20T21:12:54.970121+00:00",
+    "item_hashes": [
+      "ddbd3db930894ffe",
+      "014fb23a13ee0e0d"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 4,
+          "cat": "crisis",
+          "summary": "Investigación en EE.UU. sobre Petro por narcotráfico amenaza relaciones bilaterales y genera incertidumbre política.",
+          "action": "Monitorear declaraciones oficiales y preparar comunicado de contingencia."
+        },
+        {
+          "id": 2,
+          "severity": 2,
+          "cat": "oportunidad",
+          "summary": "Uribe y Vallejo movilizan al Centro Democrático para difundir propuestas de su candidata presidencial.",
+          "action": "Analizar estrategia de comunicación opositora y ajustar mensajes propios."
+        }
+      ],
+      "overall": "El escenario político enfrenta una crisis potencial por las investigaciones internacionales sobre el presidente Petro, lo que podría afectar la estabilidad gubernamental y las relaciones con EE.UU. Paralelamente, la oposición se organiza para fortalecer su campaña, presentando una oportunidad para evaluar y contrarrestar sus estrategias. Se recomienda vigilancia continua de ambos frentes."
+    },
+    "tokens": {
+      "input": 275,
+      "output": 269
+    },
+    "alerts_created": [
+      "027c2489f140"
+    ]
+  },
+  {
+    "created_at": "2026-03-20T20:47:39.170753+00:00",
+    "item_hashes": [
+      "dbb92a393d607b19",
+      "5ec7bfb768edd96a"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 1,
+          "cat": "mencion",
+          "summary": "Nota sobre la hija privada de Paloma Valencia, con mención positiva de Álvaro Uribe.",
+          "action": "Monitorear cobertura familiar del candidato."
+        },
+        {
+          "id": 2,
+          "severity": 3,
+          "cat": "oportunidad",
+          "summary": "Uribe respalda públicamente a Valencia y define agenda de seguridad y economía.",
+          "action": "Reforzar mensaje de seguridad y empleo."
+        }
+      ],
+      "overall": "La cobertura de Paloma Valencia combina una nota humana sobre su familia, que proyecta una imagen personal, con un respaldo político significativo del expresidente Álvaro Uribe. Este último item es el más relevante, ya que Uribe no solo la respalda, sino que enmarca explícitamente los temas centrales de su campaña (seguridad, crecimiento económico y empleo), otorgando legitimidad y definiendo la agenda. La mención familiar es neutral y de bajo impacto, mientras que el respaldo de Uribe representa una oportunidad para consolidar el mensaje central de la candidata."
+    },
+    "tokens": {
+      "input": 298,
+      "output": 287
+    },
+    "alerts_created": [
+      "3991ec1579b4"
+    ]
+  },
+  {
+    "created_at": "2026-03-20T20:18:27.876517+00:00",
+    "item_hashes": [
+      "c6f6c1272a6f53f0"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 2,
+          "cat": "mencion",
+          "summary": "Paloma Valencia responde a críticas sobre apoyo de partidos tradicionales y niega negociación de cargos.",
+          "action": "Monitorear narrativa sobre alianzas partidistas."
+        }
+      ],
+      "overall": "La nota reporta una respuesta de Paloma Valencia a críticas sobre el apoyo de partidos tradicionales, negando negociaciones de cargos. El sentimiento es negativo, pero se trata de una réplica a una declaración específica, no de una crisis para la campaña. Se debe monitorear que esta narrativa no gane tracción mediática."
+    },
+    "tokens": {
+      "input": 195,
+      "output": 170
+    },
+    "alerts_created": []
+  },
+  {
+    "created_at": "2026-03-20T19:18:22.573266+00:00",
+    "item_hashes": [
+      "196ac92199da6680",
+      "edfc73970d955777",
+      "e9a94113472484e8",
+      "8bcb86d027aa6c48"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 4,
+          "cat": "crisis",
+          "summary": "Cepeda identifica a Uribe como rival principal, descalificando a Valencia como ultraderecha.",
+          "action": "Monitorear respuesta de Uribe y reacción de electorado."
+        },
+        {
+          "id": 2,
+          "severity": 3,
+          "cat": "crisis",
+          "summary": "Choque público entre Valencia y De la Espriella fractura alianzas de derecha.",
+          "action": "Evaluar impacto en unidad del bloque opositor."
+        },
+        {
+          "id": 3,
+          "severity": 2,
+          "cat": "neutral",
+          "summary": "De la Espriella pide cese de ataques contra Valencia, buscando apaciguar tensiones.",
+          "action": "Seguir evolución del conflicto interno."
+        },
+        {
+          "id": 4,
+          "severity": 1,
+          "cat": "oportunidad",
+          "summary": "Valencia propone aumento salarial para fuerza pública vinculado al mínimo.",
+          "action": "Analizar recepción de propuesta en sectores militares."
+        }
+      ],
+      "overall": "Se observa una derecha fragmentada, con choques públicos entre Paloma Valencia y figuras como Abelardo De la Espriella, lo que debilita su unidad frente a la izquierda. Simultáneamente, el candidato Iván Cepeda (Pacto Histórico) busca redefinir el eje del debate señalando a Álvaro Uribe como su principal rival, intentando desmarcar a Valencia. Esta dinámica presenta una oportunidad para la izquierda, ya que la oposición aparece dividida y enfocada en conflictos internos, mientras Valencia intenta ganar terreno con propuestas concretas como el aumento salarial para la fuerza pública."
+    },
+    "tokens": {
+      "input": 516,
+      "output": 447
+    },
+    "alerts_created": [
+      "b01d1e734def",
+      "939c78fe94d2"
+    ]
+  },
+  {
+    "created_at": "2026-03-20T18:58:10.959505+00:00",
+    "item_hashes": [
+      "0afd78715a047468"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 4,
+          "cat": "crisis",
+          "summary": "Paloma Valencia denuncia crisis humanitaria por liquidación de EPS intervenidas y acusa manejos oscuros del gobierno.",
+          "action": "Monitorear impacto mediático y preparar respuesta técnica."
+        }
+      ],
+      "overall": "La candidata Paloma Valencia del Centro Democrático genera un marco de crisis humanitaria en torno a la liquidación de EPS intervenidas, acusando directamente al gobierno nacional de manejos oscuros. Esto representa un ataque directo a la gestión sanitaria del gobierno saliente, buscando capitalizar el descontento en un tema sensible para la opinión pública. La severidad es alta (4) por el potencial de resonar en el electorado afectado por el sistema de salud."
+    },
+    "tokens": {
+      "input": 199,
+      "output": 199
+    },
+    "alerts_created": [
+      "0a3c5c651cb8"
+    ]
+  },
+  {
+    "created_at": "2026-03-20T18:38:03.562819+00:00",
+    "item_hashes": [
+      "a0ac52e4b424bd5b"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 2,
+          "cat": "mencion",
+          "summary": "Encuesta GAD3 muestra empate técnico entre Paloma Valencia e Iván Cepeda en segunda vuelta hipotética.",
+          "action": "Monitorear tendencia de opinión sobre candidatos."
+        }
+      ],
+      "overall": "Un sondeo de la firma GAD3, publicado por El Colombiano, revela un escenario electoral hipotético donde Paloma Valencia e Iván Cepeda tendrían un empate técnico en una eventual segunda vuelta. Esta mención es de interés para el monitoreo, pero su relevancia táctica inmediata es limitada, ya que se trata de una proyección especulativa que no refleja la contienda actual. Se recomienda observar si este dato genera eco en otros medios o redes sociales."
+    },
+    "tokens": {
+      "input": 202,
+      "output": 208
+    },
+    "alerts_created": []
+  },
+  {
+    "created_at": "2026-03-20T17:57:55.852688+00:00",
+    "item_hashes": [
+      "b45029f57babee18",
+      "49fabf23a5e7df68",
+      "58e7b3a8016cb2b1",
+      "0ea68f80f544ecd2"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 2,
+          "cat": "crisis",
+          "summary": "Abelardo minimiza críticas a Paloma Valencia, afirma no controlar seguidores, generando tensión.",
+          "action": "Monitorear reacciones y preparar declaración de unidad."
+        },
+        {
+          "id": 2,
+          "severity": 3,
+          "cat": "oportunidad",
+          "summary": "Uribe y el Centro Democrático cierran filas públicamente en apoyo a Paloma Valencia.",
+          "action": "Destacar unidad interna en comunicados oficiales."
+        },
+        {
+          "id": 3,
+          "severity": 2,
+          "cat": "neutral",
+          "summary": "Abelardo aclara postura, pide cero ataques a Paloma Valencia y hace promesa electoral.",
+          "action": "Verificar contenido de la promesa y su alineación."
+        },
+        {
+          "id": 4,
+          "severity": 4,
+          "cat": "oportunidad",
+          "summary": "Encuesta posiciona a Paloma Valencia como principal rival de Cepeda en segunda vuelta.",
+          "action": "Capitalizar dato en estrategia de comunicación y alianzas."
+        }
+      ],
+      "overall": "El panorama muestra una tensión interna gestionada entre Abelardo y Paloma Valencia, donde Abelardo intenta deslindarse de críticas hacia ella mientras el uribismo consolida su apoyo. Sin embargo, surge una oportunidad significativa: una encuesta posiciona a Valencia como la candidata con mayor potencial para enfrentar a Cepeda en una segunda vuelta. Esto podría redefinir la dinámica de la campaña, fortaleciendo su imagen como la opción competitiva del sector y requiriendo una estrategia que capitalice este dato mientras se mitigan fricciones internas."
+    },
+    "tokens": {
+      "input": 484,
+      "output": 440
+    },
+    "alerts_created": [
+      "2aade712d334",
+      "96969390efde"
+    ]
+  },
+  {
+    "created_at": "2026-03-20T17:37:41.648089+00:00",
+    "item_hashes": [
+      "b5051cc4c7d5d301"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 2,
+          "cat": "mencion",
+          "summary": "Abelardo de la Espriella pide cero ataques contra la candidata Paloma Valencia.",
+          "action": "Monitorear declaraciones de aliados y adversarios."
+        }
+      ],
+      "overall": "Un aliado o figura cercana al entorno de la candidata hace un llamado público a evitar ataques en su contra, lo que sugiere una posible coordinación para proteger su imagen o responder a críticas internas. Es un evento de baja severidad que requiere seguimiento para identificar si es una postura aislada o parte de una estrategia de campaña."
+    },
+    "tokens": {
+      "input": 203,
+      "output": 163
+    },
+    "alerts_created": []
+  },
+  {
+    "created_at": "2026-03-20T17:17:34.613962+00:00",
+    "item_hashes": [
+      "18da660b0c507dd4",
+      "115336546925c0a6",
+      "49394c3ee4e5eb97",
+      "0c3e18f04cc83472",
+      "89f70d3bc13107a6",
+      "d865b9e86d2e84af",
+      "61813f9494a975bf",
+      "3072833c529e5b79"
+    ],
+    "llm_response": {
+      "items": [
+        {
+          "id": 1,
+          "severity": 2,
+          "cat": "neutral",
+          "summary": "De la Espriella pide cero ataques contra Paloma Valencia, mostrando una postura conciliadora.",
+          "action": "Monitorear cumplimiento del llamado a la unidad."
+        },
+        {
+          "id": 2,
+          "severity": 3,
+          "cat": "crisis",
+          "summary": "Partidos tradicionales evalúan apoyo entre Valencia y De la Espriella, con riesgo de división.",
+          "action": "Evaluar lealtad de bases partidistas."
+        },
+        {
+          "id": 3,
+          "severity": 4,
+          "cat": "crisis",
+          "summary": "Encuesta GAD3 muestra a Cepeda liderando (35%), con De la Espriella (21%) y Valencia (16%) atrás.",
+          "action": "Analizar estrategia para cerrar brecha en intención de voto."
+        },
+        {
+          "id": 4,
+          "severity": 3,
+          "cat": "crisis",
+          "summary": "Intercambio público de mensajes entre Valencia y De la Espriella por apoyo partidista.",
+          "action": "Mediar para evitar desgaste por disputas públicas."
+        },
+        {
+          "id": 5,
+          "severity": 4,
+          "cat": "crisis",
+          "summary": "Álvaro Uribe habla de unidad entre Valencia y De la Espriella; Petro interviene en el debate.",
+          "action": "Calibrar impacto de la intervención de Uribe y la respuesta de Petro."
+        },
+        {
+          "id": 6,
+          "severity": 3,
+          "cat": "oportunidad",
+          "summary": "Paloma Valencia gana la Gran Consulta por Colombia con más de 2 millones de votos.",
+          "action": "Capitalizar legitimidad del proceso interno como candidata."
+        },
+        {
+          "id": 7,
+          "severity": 2,
+          "cat": "oportunidad",
+          "summary": "Valencia confirma a Juan Daniel Oviedo como su fórmula vicepresidencial.",
+          "action": "Promover la fórmula para ampliar atractivo electoral."
+        },
+        {
+          "id": 8,
+          "severity": 4,
+          "cat": "oportunidad",
+          "summary": "Uribe acusa a Petro de 'fraude electoral' y de violar la ley, polarizando el debate.",
+          "action": "Utilizar narrativa para movilizar al electorado opositor."
+        }
+      ],
+      "overall": "El panorama muestra una competencia interna significativa dentro del espectro opositor, con Paloma Valencia emergiendo formalmente como candidata tras ganar la Gran Consulta y definiendo su fórmula con Juan Daniel Oviedo. Sin embargo, persiste una crisis de unidad, evidenciada por la disputa pública por apoyos partidistas entre Valencia y Abelardo de la Espriella, quien se mantiene en la contienda. Las encuestas sitúan a ambos por detrás de Iván Cepeda, señalando un desafío mayor para consolidar una alternativa única y competitiva. La intervención de figuras como Álvaro Uribe, pidiendo unidad, y la respuesta del presidente Petro, añaden una capa de polarización nacional que la oposición podría intentar capitalizar, pero el riesgo principal es la fragmentación del voto."
+    },
+    "tokens": {
+      "input": 949,
+      "output": 790
+    },
+    "alerts_created": [
+      "cf2d943b7e5f",
+      "862e822c717d",
+      "b009a91746ea",
+      "2f5f4ae3a56a",
+      "b454663e1e7a",
+      "904d7027a48b"
+    ]
+  }
+]

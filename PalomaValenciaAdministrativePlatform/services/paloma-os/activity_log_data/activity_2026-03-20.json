@@ -1,0 +1,1017 @@
+[
+  {
+    "id": "bdff5fd1ba32",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T20:46:00.782471+00:00",
+    "completed_at": "2026-03-20T20:46:17.286538+00:00",
+    "duration_ms": 16504,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 120,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "6e75e440c997",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T20:46:30.781996+00:00",
+    "completed_at": "2026-03-20T20:46:33.848320+00:00",
+    "duration_ms": 3066,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 10,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "3d5b85e952ad",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T20:47:00.782229+00:00",
+    "completed_at": "2026-03-20T20:47:05.549564+00:00",
+    "duration_ms": 4767,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 15,
+      "items_saved": 2
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "77cfaa00e5c0",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "llm_digest",
+    "status": "success",
+    "started_at": "2026-03-20T20:47:30.784955+00:00",
+    "completed_at": "2026-03-20T20:47:39.172120+00:00",
+    "duration_ms": 8387,
+    "metadata": {
+      "batch_size": 2
+    },
+    "result": {
+      "items_analyzed": 2,
+      "alerts_created": 1
+    },
+    "error": null,
+    "tokens_used": 585
+  },
+  {
+    "id": "551eb9753a24",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:09:42.349990+00:00",
+    "completed_at": "2026-03-20T21:09:42.473185+00:00",
+    "duration_ms": 123,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "25d576bca418",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:10:12.350197+00:00",
+    "completed_at": "2026-03-20T21:10:12.394289+00:00",
+    "duration_ms": 44,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "5771c2f0a718",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:10:42.350563+00:00",
+    "completed_at": "2026-03-20T21:10:42.354347+00:00",
+    "duration_ms": 3,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "719acc47193d",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:11:16.964184+00:00",
+    "completed_at": "2026-03-20T21:12:14.888673+00:00",
+    "duration_ms": 57924,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 120,
+      "items_saved": 3
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "d1581180caf7",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:11:46.964531+00:00",
+    "completed_at": "2026-03-20T21:11:49.954249+00:00",
+    "duration_ms": 2989,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 10,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "e124327f7389",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:12:16.963822+00:00",
+    "completed_at": "2026-03-20T21:12:21.878868+00:00",
+    "duration_ms": 4915,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 15,
+      "items_saved": 6
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "bd775c99a811",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "llm_digest",
+    "status": "success",
+    "started_at": "2026-03-20T21:12:46.967294+00:00",
+    "completed_at": "2026-03-20T21:12:54.972484+00:00",
+    "duration_ms": 8005,
+    "metadata": {
+      "batch_size": 2
+    },
+    "result": {
+      "items_analyzed": 2,
+      "alerts_created": 1
+    },
+    "error": null,
+    "tokens_used": 544
+  },
+  {
+    "id": "3db1f09a50ab",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:22:14.889650+00:00",
+    "completed_at": "2026-03-20T21:22:21.300711+00:00",
+    "duration_ms": 6411,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "5268a8e1f927",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:26:49.954761+00:00",
+    "completed_at": "2026-03-20T21:26:53.273511+00:00",
+    "duration_ms": 3318,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 2,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "0ca3553c0579",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:32:21.301332+00:00",
+    "completed_at": "2026-03-20T21:32:28.554686+00:00",
+    "duration_ms": 7253,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 3,
+      "items_saved": 2
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "9d83e0d8c758",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:32:21.879253+00:00",
+    "completed_at": "2026-03-20T21:32:25.862490+00:00",
+    "duration_ms": 3983,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 2,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "a308c5d54dd5",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:38:46.717961+00:00",
+    "completed_at": "2026-03-20T21:39:09.492519+00:00",
+    "duration_ms": 22774,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 120,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "9f261fe809b1",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:39:16.718085+00:00",
+    "completed_at": "2026-03-20T21:39:20.308213+00:00",
+    "duration_ms": 3590,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 10,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "28455266697f",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:39:46.718639+00:00",
+    "completed_at": "2026-03-20T21:39:51.387574+00:00",
+    "duration_ms": 4668,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 15,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "80760efeb014",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:49:09.493258+00:00",
+    "completed_at": "2026-03-20T21:49:17.237048+00:00",
+    "duration_ms": 7743,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 11,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "18ed15fdd420",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:53:19.211096+00:00",
+    "completed_at": "2026-03-20T21:53:40.699662+00:00",
+    "duration_ms": 21488,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 120,
+      "items_saved": 2
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "fa4632d8c61d",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:53:49.211635+00:00",
+    "completed_at": "2026-03-20T21:53:52.794464+00:00",
+    "duration_ms": 3582,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 10,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "ba85ab33b6d5",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:54:19.211338+00:00",
+    "completed_at": "2026-03-20T21:54:24.494884+00:00",
+    "duration_ms": 5283,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 15,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "6746fca972f6",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:55:06.486095+00:00",
+    "completed_at": "2026-03-20T21:55:24.994502+00:00",
+    "duration_ms": 18508,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 120,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "f2b69eace304",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:55:36.486354+00:00",
+    "completed_at": "2026-03-20T21:55:40.317352+00:00",
+    "duration_ms": 3830,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 10,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "3eb2346974c6",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T21:56:06.485811+00:00",
+    "completed_at": "2026-03-20T21:56:11.355442+00:00",
+    "duration_ms": 4869,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 15,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "3640fd8ed268",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:05:24.996747+00:00",
+    "completed_at": "2026-03-20T22:05:32.371023+00:00",
+    "duration_ms": 7374,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 1,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "6550e73e8a3a",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:10:40.319491+00:00",
+    "completed_at": "2026-03-20T22:10:43.410011+00:00",
+    "duration_ms": 3090,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "2f97763b9694",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:15:32.371807+00:00",
+    "completed_at": "2026-03-20T22:15:40.157750+00:00",
+    "duration_ms": 7785,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 11,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "15447a5f7a45",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:16:11.356656+00:00",
+    "completed_at": "2026-03-20T22:16:15.756254+00:00",
+    "duration_ms": 4399,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 4,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "7261f9d692a4",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:25:40.158839+00:00",
+    "completed_at": "2026-03-20T22:25:47.257788+00:00",
+    "duration_ms": 7098,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 1,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "adcea7b0dfc4",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:25:43.414651+00:00",
+    "completed_at": "2026-03-20T22:25:46.441076+00:00",
+    "duration_ms": 3026,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 1,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "eefdc85a7768",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:35:47.259557+00:00",
+    "completed_at": "2026-03-20T22:35:53.461991+00:00",
+    "duration_ms": 6202,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 3,
+      "items_saved": 3
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "e3fb08876097",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:36:15.757675+00:00",
+    "completed_at": "2026-03-20T22:36:20.064856+00:00",
+    "duration_ms": 4307,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 5,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "cfb5b020d9b5",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:40:46.441060+00:00",
+    "completed_at": "2026-03-20T22:40:49.414761+00:00",
+    "duration_ms": 2973,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 3,
+      "items_saved": 2
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "c4258a2d5ca5",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:45:53.463406+00:00",
+    "completed_at": "2026-03-20T22:45:59.869985+00:00",
+    "duration_ms": 6406,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 1,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "70bca4802b3d",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:55:49.416426+00:00",
+    "completed_at": "2026-03-20T22:55:52.540811+00:00",
+    "duration_ms": 3124,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "4e36995aed93",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:55:59.870848+00:00",
+    "completed_at": "2026-03-20T22:56:07.157903+00:00",
+    "duration_ms": 7287,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "6f223495b39d",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T22:56:20.064810+00:00",
+    "completed_at": "2026-03-20T22:56:23.230407+00:00",
+    "duration_ms": 3165,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 6,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "81bb727e8fdc",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:06:07.158746+00:00",
+    "completed_at": "2026-03-20T23:06:13.124307+00:00",
+    "duration_ms": 5965,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "3ebaa7b50900",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:10:52.541770+00:00",
+    "completed_at": "2026-03-20T23:10:55.118806+00:00",
+    "duration_ms": 2577,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "174b1bf4dffd",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:16:13.125772+00:00",
+    "completed_at": "2026-03-20T23:16:20.807717+00:00",
+    "duration_ms": 7681,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 3,
+      "items_saved": 3
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "e31bdb74b0ed",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:16:23.232495+00:00",
+    "completed_at": "2026-03-20T23:16:26.933504+00:00",
+    "duration_ms": 3700,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "2d7256a835e1",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:25:55.120684+00:00",
+    "completed_at": "2026-03-20T23:25:57.916220+00:00",
+    "duration_ms": 2795,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "5e8036b6dcfc",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:26:20.812216+00:00",
+    "completed_at": "2026-03-20T23:26:26.846785+00:00",
+    "duration_ms": 6034,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "7b24e971f5f0",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:36:26.848234+00:00",
+    "completed_at": "2026-03-20T23:36:34.053253+00:00",
+    "duration_ms": 7204,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "9236537548b1",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:36:26.935095+00:00",
+    "completed_at": "2026-03-20T23:36:30.043418+00:00",
+    "duration_ms": 3108,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 2,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "c8e502b68e18",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:40:57.917625+00:00",
+    "completed_at": "2026-03-20T23:41:00.729582+00:00",
+    "duration_ms": 2811,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "0338baf16023",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:46:34.054416+00:00",
+    "completed_at": "2026-03-20T23:46:41.123369+00:00",
+    "duration_ms": 7068,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 1,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "759aab89d1ae",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "trends_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:56:00.731347+00:00",
+    "completed_at": "2026-03-20T23:56:03.043318+00:00",
+    "duration_ms": 2311,
+    "metadata": {
+      "source": "trends"
+    },
+    "result": {
+      "items_raw": 10,
+      "items_processed": 1,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "d2feb3a23cb0",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "search_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:56:30.043840+00:00",
+    "completed_at": "2026-03-20T23:56:33.656375+00:00",
+    "duration_ms": 3612,
+    "metadata": {
+      "source": "search"
+    },
+    "result": {
+      "items_raw": 15,
+      "items_processed": 0,
+      "items_saved": 0
+    },
+    "error": null,
+    "tokens_used": 0
+  },
+  {
+    "id": "893cd4db088c",
+    "agent_id": "monitor",
+    "agent_name": "Monitor Proactivo",
+    "action": "rss_collect",
+    "status": "success",
+    "started_at": "2026-03-20T23:56:41.125639+00:00",
+    "completed_at": "2026-03-20T23:56:47.800492+00:00",
+    "duration_ms": 6674,
+    "metadata": {
+      "source": "rss"
+    },
+    "result": {
+      "items_raw": 120,
+      "items_processed": 2,
+      "items_saved": 1
+    },
+    "error": null,
+    "tokens_used": 0
+  }
+]

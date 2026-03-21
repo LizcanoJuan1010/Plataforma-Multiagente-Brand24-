@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { UserPlus, Key, Mail, Shield, Loader2 } from "lucide-react";
+import { UserPlus, Key, Mail, Shield, Loader2, Eye, EyeOff } from "lucide-react";
 import { createNewUserAction } from "@/lib/actions";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ export function UserManagementClient() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("Admin");
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,13 +81,21 @@ export function UserManagementClient() {
              <div className="relative">
                <Key size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-300 dark:text-slate-500" />
                <input
-                 type="password"
+                 type={showPassword ? "text" : "password"}
                  value={password}
                  onChange={(e) => setPassword(e.target.value)}
-                 className="w-full bg-gray-50 dark:bg-[#0f1729] border border-gray-100 dark:border-[#1e3054] rounded-2xl px-12 py-3.5 text-sm font-bold text-campaign-dark dark:text-foreground focus:bg-white dark:focus:bg-[#162036] focus:ring-2 focus:ring-campaign-primary/20 dark:focus:ring-[#4A7AE5]/20 focus:border-campaign-primary/30 dark:focus:border-[#4A7AE5]/30 transition-all outline-none tabular-nums"
+                 className="w-full bg-gray-50 dark:bg-[#0f1729] border border-gray-100 dark:border-[#1e3054] rounded-2xl px-12 py-3.5 pr-12 text-sm font-bold text-campaign-dark dark:text-foreground focus:bg-white dark:focus:bg-[#162036] focus:ring-2 focus:ring-campaign-primary/20 dark:focus:ring-[#4A7AE5]/20 focus:border-campaign-primary/30 dark:focus:border-[#4A7AE5]/30 transition-all outline-none tabular-nums"
                  placeholder="••••••••••••"
                  required
                />
+               <button
+                 type="button"
+                 onClick={() => setShowPassword((v) => !v)}
+                 className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-300 dark:text-slate-500 hover:text-campaign-primary dark:hover:text-[#4A7AE5] transition-colors"
+                 tabIndex={-1}
+               >
+                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+               </button>
              </div>
            </div>
 

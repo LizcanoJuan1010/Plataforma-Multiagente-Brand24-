@@ -1,0 +1,422 @@
+[
+  {
+    "id": "0bf809b0dd27",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] Paloma Valencia gana La Gran Consulta por Colombia: Biografía, familia y propues",
+    "message": "Paloma Valencia gana consulta interna del Centro Democrático con más de 2.5 millones de votos.\n\n**Accion recomendada:** Monitorear consolidación de su base electoral.\n**Fuente:** Caracol Radio\n**Sentimiento:** positive\n**URL:** https://caracol.com.co/2026/03/08/paloma-valencia-gana-la-gran-consulta-por-colombia-biografia-familia-y-propuestas-presidenciales/\n",
+    "severity": "warning",
+    "category": "oportunidad",
+    "timestamp": "2026-03-21T03:01:53.693124+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "Caracol Radio",
+    "source_url": "https://caracol.com.co/2026/03/08/paloma-valencia-gana-la-gran-consulta-por-colombia-biografia-familia-y-propuestas-presidenciales/",
+    "sentiment": "positive",
+    "sentiment_score": 0.539,
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "propuestas presidenciales",
+      "Valencia gana",
+      "Biografía",
+      "Centro Democrático"
+    ],
+    "monitor_score": 7.8
+  },
+  {
+    "id": "b942ab527614",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] Álvaro Uribe instruyó a su militancia del Centro Democrático para apoyar la cand",
+    "message": "Uribe instruye a su partido Centro Democrático para apoyar la candidatura presidencial, consolidando respaldo clave.\n\n**Accion recomendada:** Monitorear impacto en electorado uribista y alianzas.\n**Fuente:** Infobae\n**Sentimiento:** neutral\n**URL:** https://www.infobae.com/colombia/2026/03/20/alvaro-uribe-instruyo-a-su-militancia-del-centro-democratico-para-apoyar-la-candidatura-presidencial-de-paloma-valencia-con-estas-cinco-acciones/\n",
+    "severity": "critical",
+    "category": "oportunidad",
+    "timestamp": "2026-03-21T02:01:46.260541+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "Infobae",
+    "source_url": "https://www.infobae.com/colombia/2026/03/20/alvaro-uribe-instruyo-a-su-militancia-del-centro-democratico-para-apoyar-la-candidatura-presidencial-de-paloma-valencia-con-estas-cinco-acciones/",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "monitor_keywords": [
+      "Centro Democrático",
+      "Paloma Valencia",
+      "Álvaro Uribe",
+      "Uribe instruyó",
+      "candidatura presidencial"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "027c2489f140",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] ¿Indagaciones en EE. UU. sobre Gustavo Petro ponen en riesgo la normalización de",
+    "message": "Investigación en EE.UU. sobre Petro por narcotráfico amenaza relaciones bilaterales y genera incertidumbre política.\n\n**Accion recomendada:** Monitorear declaraciones oficiales y preparar comunicado de contingencia.\n**Fuente:** El Tiempo - Politica\n**Sentimiento:** negative\n**URL:** https://www.eltiempo.com/politica/gobierno/indagaciones-en-ee-uu-sobre-gustavo-petro-ponen-en-riesgo-la-normalizacion-de-la-relacion-con-la-casa-blanca-3541918\n",
+    "severity": "critical",
+    "category": "crisis",
+    "timestamp": "2026-03-20T21:12:54.970202+00:00",
+    "read": false,
+    "source_type": "rss",
+    "source_name": "El Tiempo - Politica",
+    "source_url": "https://www.eltiempo.com/politica/gobierno/indagaciones-en-ee-uu-sobre-gustavo-petro-ponen-en-riesgo-la-normalizacion-de-la-relacion-con-la-casa-blanca-3541918",
+    "sentiment": "negative",
+    "sentiment_score": -0.882,
+    "monitor_keywords": [
+      "Indagaciones",
+      "Casa Blanca",
+      "Gustavo Petro",
+      "New York",
+      "York Times"
+    ],
+    "monitor_score": 6.75
+  },
+  {
+    "id": "3991ec1579b4",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] “No es el que diga Uribe. Aquí hay un partido serio”: el expresidente respalda a",
+    "message": "Uribe respalda públicamente a Valencia y define agenda de seguridad y economía.\n\n**Accion recomendada:** Reforzar mensaje de seguridad y empleo.\n**Fuente:** El Heraldo\n**Sentimiento:** neutral\n**URL:** https://www.elheraldo.co/politica/2026/03/20/no-es-el-que-diga-uribe-aqui-hay-un-partido-serio-el-expresidente-respalda-a-paloma-valencia-en-medio-de-la-disputa-en-la-oposicion/\n**Entidades:** Uribe, Aquí, Paloma Valencia\n",
+    "severity": "warning",
+    "category": "oportunidad",
+    "timestamp": "2026-03-20T20:47:39.170829+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "El Heraldo",
+    "source_url": "https://www.elheraldo.co/politica/2026/03/20/no-es-el-que-diga-uribe-aqui-hay-un-partido-serio-el-expresidente-respalda-a-paloma-valencia-en-medio-de-la-disputa-en-la-oposicion/",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Uribe",
+      "Aquí",
+      "Paloma Valencia"
+    ],
+    "monitor_keywords": [
+      "diga Uribe",
+      "Paloma Valencia",
+      "Uribe",
+      "partido serio",
+      "diga"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "939c78fe94d2",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] Choque entre Paloma Valencia y Abelardo De la Espriella sacude la derecha",
+    "message": "Choque público entre Valencia y De la Espriella fractura alianzas de derecha.\n\n**Accion recomendada:** Evaluar impacto en unidad del bloque opositor.\n**Fuente:** El Universal\n**Sentimiento:** negative\n**URL:** https://www.eluniversal.com.co/colombia/2026/03/19/choque-entre-paloma-valencia-y-abelardo-de-la-espriella-sacude-la-derecha/\n**Entidades:** Paloma Valencia, Abelardo De la Espriella\n",
+    "severity": "warning",
+    "category": "crisis",
+    "timestamp": "2026-03-20T19:18:22.574108+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "El Universal",
+    "source_url": "https://www.eluniversal.com.co/colombia/2026/03/19/choque-entre-paloma-valencia-y-abelardo-de-la-espriella-sacude-la-derecha/",
+    "sentiment": "negative",
+    "sentiment_score": -0.515,
+    "entities": [
+      "Paloma Valencia",
+      "Abelardo De la Espriella"
+    ],
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "Espriella sacude",
+      "Paloma",
+      "Valencia",
+      "Abelardo"
+    ],
+    "monitor_score": 9.0
+  },
+  {
+    "id": "b01d1e734def",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] Iván Cepeda asegura que su principal rival en campaña es Álvaro Uribe: “Paloma V",
+    "message": "Cepeda identifica a Uribe como rival principal, descalificando a Valencia como ultraderecha.\n\n**Accion recomendada:** Monitorear respuesta de Uribe y reacción de electorado.\n**Fuente:** Diario El País\n**Sentimiento:** negative\n**URL:** https://www.elpais.com.co/politica/ivan-cepeda-asegura-que-su-principal-rival-en-campana-es-alvaro-uribe-paloma-valencia-es-ultraderecha-2042.html\n**Entidades:** Paloma Valencia, Iván Cepeda, Álvaro Uribe\n",
+    "severity": "critical",
+    "category": "crisis",
+    "timestamp": "2026-03-20T19:18:22.573357+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "Diario El País",
+    "source_url": "https://www.elpais.com.co/politica/ivan-cepeda-asegura-que-su-principal-rival-en-campana-es-alvaro-uribe-paloma-valencia-es-ultraderecha-2042.html",
+    "sentiment": "negative",
+    "sentiment_score": -0.568,
+    "entities": [
+      "Paloma Valencia",
+      "Iván Cepeda",
+      "Álvaro Uribe"
+    ],
+    "monitor_keywords": [
+      "Álvaro Uribe",
+      "Paloma Valencia",
+      "Iván Cepeda",
+      "Cepeda asegura",
+      "principal rival"
+    ],
+    "monitor_score": 9.0
+  },
+  {
+    "id": "0a3c5c651cb8",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] Paloma Valencia: 'liquidar las EPS intervenidas es una crisis humanitaria' y pro",
+    "message": "Paloma Valencia denuncia crisis humanitaria por liquidación de EPS intervenidas y acusa manejos oscuros del gobierno.\n\n**Accion recomendada:** Monitorear impacto mediático y preparar respuesta técnica.\n**Fuente:** El Tiempo\n**Sentimiento:** negative\n**URL:** https://www.eltiempo.com/politica/partidos-politicos/paloma-valencia-critica-la-orden-del-presidente-gustavo-petro-sobre-liquidar-las-eps-que-estan-en-quiebra-en-colombia-crisis-humanitaria-3541233\n**Entidades:** Centro Democrático, Paloma Valencia\n",
+    "severity": "critical",
+    "category": "crisis",
+    "timestamp": "2026-03-20T18:58:10.959607+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "El Tiempo",
+    "source_url": "https://www.eltiempo.com/politica/partidos-politicos/paloma-valencia-critica-la-orden-del-presidente-gustavo-petro-sobre-liquidar-las-eps-que-estan-en-quiebra-en-colombia-crisis-humanitaria-3541233",
+    "sentiment": "negative",
+    "sentiment_score": -0.816,
+    "entities": [
+      "Centro Democrático",
+      "Paloma Valencia"
+    ],
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "alternativas urgentes",
+      "EPS intervenidas",
+      "crisis humanitaria",
+      "Centro Democrático"
+    ],
+    "monitor_score": 9.0
+  },
+  {
+    "id": "96969390efde",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] “Quien tiene más opciones de ganarle a Cepeda en segunda vuelta es Paloma Valenc",
+    "message": "Encuesta posiciona a Paloma Valencia como principal rival de Cepeda en segunda vuelta.\n\n**Accion recomendada:** Capitalizar dato en estrategia de comunicación y alianzas.\n**Fuente:** La FM\n**Sentimiento:** neutral\n**URL:** https://www.lafm.com.co/politica/elecciones-2026-paloma-valencia-opciones-ganar-ivan-cepeda-segunda-vuelta-393996\n**Entidades:** Paloma Valencia, Cepeda\n",
+    "severity": "critical",
+    "category": "oportunidad",
+    "timestamp": "2026-03-20T17:57:55.853479+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "La FM",
+    "source_url": "https://www.lafm.com.co/politica/elecciones-2026-paloma-valencia-opciones-ganar-ivan-cepeda-segunda-vuelta-393996",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Paloma Valencia",
+      "Cepeda"
+    ],
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "Valencia",
+      "Cepeda",
+      "Paloma",
+      "opciones"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "2aade712d334",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] Álvaro Uribe publica los cinco mantras a seguir por los miembros del Centro Demo",
+    "message": "Uribe y el Centro Democrático cierran filas públicamente en apoyo a Paloma Valencia.\n\n**Accion recomendada:** Destacar unidad interna en comunicados oficiales.\n**Fuente:** Semana on MSN\n**Sentimiento:** neutral\n**URL:** https://www.msn.com/es-co/noticias/nacional/álvaro-uribe-publica-los-cinco-mantras-a-seguir-por-los-miembros-del-centro-democrático-en-la-campaña-por-paloma-valencia/ar-AA1Z3t5b?ocid=BingNewsVerp\n**Entidades:** Centro Democrático, Paloma Valencia, Álvaro Uribe\n",
+    "severity": "warning",
+    "category": "oportunidad",
+    "timestamp": "2026-03-20T17:57:55.852776+00:00",
+    "read": false,
+    "source_type": "web_search",
+    "source_name": "Semana on MSN",
+    "source_url": "https://www.msn.com/es-co/noticias/nacional/álvaro-uribe-publica-los-cinco-mantras-a-seguir-por-los-miembros-del-centro-democrático-en-la-campaña-por-paloma-valencia/ar-AA1Z3t5b?ocid=BingNewsVerp",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Centro Democrático",
+      "Paloma Valencia",
+      "Álvaro Uribe"
+    ],
+    "monitor_keywords": [
+      "Centro Democrático",
+      "Álvaro Uribe",
+      "Paloma Valencia",
+      "Uribe publica",
+      "Paloma"
+    ],
+    "monitor_score": 10.4
+  },
+  {
+    "id": "904d7027a48b",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] \"Petro no tiene reparos para violar la ley\": Álvaro Uribe sobre \"fraude electora",
+    "message": "Uribe acusa a Petro de 'fraude electoral' y de violar la ley, polarizando el debate.\n\n**Accion recomendada:** Utilizar narrativa para movilizar al electorado opositor.\n**Fuente:** Google News Colombia\n**Sentimiento:** neutral\n**URL:** https://news.google.com/rss/articles/CBMiyAFBVV95cUxQOUtLQ0NHSWRUdEF3b1JRdnMxeUtQeFhfYXlUSXF3VUJHZnk2SmxNNkRSSnZCd3ZIMklZS0JxOENTcW5BNmZ0SFowU0V6cG9vWUk5NWVveUtWQ0U1dDhSYzdQTTJDcjE5X3VnSE96Y3ZVNURLcEtwak1rZWVTTkQxTS1LdFJIMVN3RjI1RFlvUTJQcUQ4WHRfaTFVbk9HMkg3czc1bm12Ykd4Q3U2R0VyZHpoRThjUEd1MkF4aWNYUk5mTmI3NFlzRNIB1gFBVV95cUxNS1l5TWhQQm80RnVSUXY0dEFvS21XQVB3OXhZSGxOV3NDeUFlNlQ2R0VVM01BcXZXX1ZydmpCM09sbmQ2a0g2Y29peXh0czBQQm04cng0UEl5R0JJN2ZVcGJIbUVRN1VDek1IMU5scFNHTmZOdWpaSHpJdkM2dEdYemVtQkdmSk5NUkJJVGRaQTBoaF9rUjQ1TDV2OWFSV193OTYxT083T3lyaVJwTVZRanZOZkJpdHYtMmhZb0d1NlBwenc4anpLVG5vVU5oT3ppUGpweFJB?oc=5\n**Entidades:** Gobierno - Blu Radio, Álvaro Uribe\n",
+    "severity": "critical",
+    "category": "oportunidad",
+    "timestamp": "2026-03-20T17:17:34.615860+00:00",
+    "read": false,
+    "source_type": "rss",
+    "source_name": "Google News Colombia",
+    "source_url": "https://news.google.com/rss/articles/CBMiyAFBVV95cUxQOUtLQ0NHSWRUdEF3b1JRdnMxeUtQeFhfYXlUSXF3VUJHZnk2SmxNNkRSSnZCd3ZIMklZS0JxOENTcW5BNmZ0SFowU0V6cG9vWUk5NWVveUtWQ0U1dDhSYzdQTTJDcjE5X3VnSE96Y3ZVNURLcEtwak1rZWVTTkQxTS1LdFJIMVN3RjI1RFlvUTJQcUQ4WHRfaTFVbk9HMkg3czc1bm12Ykd4Q3U2R0VyZHpoRThjUEd1MkF4aWNYUk5mTmI3NFlzRNIB1gFBVV95cUxNS1l5TWhQQm80RnVSUXY0dEFvS21XQVB3OXhZSGxOV3NDeUFlNlQ2R0VVM01BcXZXX1ZydmpCM09sbmQ2a0g2Y29peXh0czBQQm04cng0UEl5R0JJN2ZVcGJIbUVRN1VDek1IMU5scFNHTmZOdWpaSHpJdkM2dEdYemVtQkdmSk5NUkJJVGRaQTBoaF9rUjQ1TDV2OWFSV193OTYxT083T3lyaVJwTVZRanZOZkJpdHYtMmhZb0d1NlBwenc4anpLVG5vVU5oT3ppUGpweFJB?oc=5",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Gobierno - Blu Radio",
+      "Álvaro Uribe"
+    ],
+    "monitor_keywords": [
+      "Álvaro Uribe",
+      "Blu Radio",
+      "fraude electoral",
+      "Gobierno Blu",
+      "Petro"
+    ],
+    "monitor_score": 5.0
+  },
+  {
+    "id": "b454663e1e7a",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[OPORTUNIDAD] Paloma Valencia gana la Gran Consulta por Colombia y será candidata presidencial",
+    "message": "Paloma Valencia gana la Gran Consulta por Colombia con más de 2 millones de votos.\n\n**Accion recomendada:** Capitalizar legitimidad del proceso interno como candidata.\n**Fuente:** Noticiero del Llano\n**Sentimiento:** neutral\n**URL:** https://www.noticierodelllano.com/2026/03/paloma-valencia-gana-la-gran-consulta.html\n**Entidades:** Colombia, Paloma Valencia, Gran Consulta\n",
+    "severity": "warning",
+    "category": "oportunidad",
+    "timestamp": "2026-03-20T17:17:34.615598+00:00",
+    "read": false,
+    "source_type": "trends",
+    "source_name": "Noticiero del Llano",
+    "source_url": "https://www.noticierodelllano.com/2026/03/paloma-valencia-gana-la-gran-consulta.html",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Colombia",
+      "Paloma Valencia",
+      "Gran Consulta"
+    ],
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "candidata presidencial",
+      "Valencia gana",
+      "Consulta",
+      "Paloma"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "2f5f4ae3a56a",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] Álvaro Uribe habla sobre unidad de Paloma Valencia y Abelardo de la Espriella: p",
+    "message": "Álvaro Uribe habla de unidad entre Valencia y De la Espriella; Petro interviene en el debate.\n\n**Accion recomendada:** Calibrar impacto de la intervención de Uribe y la respuesta de Petro.\n**Fuente:** Google News Colombia\n**Sentimiento:** neutral\n**URL:** https://news.google.com/rss/articles/CBMiugJBVV95cUxQUzhlNnhrRTVhY0pWYm9ScU9zNVowRExkdE93MlRCaTlLZGFVQnM1QWZReFdXRjVubG1GZmpkYUhheUxLWlVWZWJBM09EWHZsbXRtQnlZVEJhMjV3ZVBURXYzRUFBMnVLWFBBUk1iT2s0dGRpMURSV2NrTFV2dVZvV0FBRjR1MnM3VVdBXzVaMVNkdjlPbzctckxQZVVsX2pDckMtWVFtaDE1OE43YWVPLWhYd0FTV2NMeHd3QmF6V2xza19xQUdBTEVNcml1c1NjaXc5Y1lyRjEzR0NSRTVPT3dab2s5eHpjSGpCNi1mSnlmTnB6XzBPWmZGZWI5Z1lvbXBzTWwtZUpwamRneGcxOUVFeFdmazl5WnNZT1JXQnVEVVFwQmRxc3VCUmRrdjg3ZjlIUTd1T2lEQdIBvwJBVV95cUxQc1FMZFM5dnRua1RadERyTGt4bXRXNGtHaFd3ZzgzZEowV0pQS2RHQ0I3UjZxM3BzcE1zVWVka0FJYXAxRUtES0ZZYmFFczlVYzRWdUxKekp4dk85YjJ2SkVuMjUwQW4xdjU3My1pMFdrRDJvdVJLT2NudTdzNzMtc0RpRUFzRnFhYWpZVkVVMG1qVVE4RHoxaHgtRVhfeFNzZmpmaGs0RmlLOG9vWTNJdlhxNlRSSkdIRHdBTU1rRHA2QWkzeExQcVZUNlZydmxxcEZkTm5RcENEY3ZfbGVQalFfRkhFVTNmMERnVHpuempYZmctQzNONlk2d1hEZE9KbkJVZjJPRnBLdU5GdVRpTFQzdkxXOXNxMlZGX1J4VjgxVHpjSmd0NTRxUUV3MXF0elRod3l0dFJfSnI0YTZ3?oc=5\n**Entidades:** Abelardo de la Espriella, Paloma Valencia, ELTIEMPO.com, Álvaro Uribe, Petro\n",
+    "severity": "critical",
+    "category": "crisis",
+    "timestamp": "2026-03-20T17:17:34.615338+00:00",
+    "read": false,
+    "source_type": "rss",
+    "source_name": "Google News Colombia",
+    "source_url": "https://news.google.com/rss/articles/CBMiugJBVV95cUxQUzhlNnhrRTVhY0pWYm9ScU9zNVowRExkdE93MlRCaTlLZGFVQnM1QWZReFdXRjVubG1GZmpkYUhheUxLWlVWZWJBM09EWHZsbXRtQnlZVEJhMjV3ZVBURXYzRUFBMnVLWFBBUk1iT2s0dGRpMURSV2NrTFV2dVZvV0FBRjR1MnM3VVdBXzVaMVNkdjlPbzctckxQZVVsX2pDckMtWVFtaDE1OE43YWVPLWhYd0FTV2NMeHd3QmF6V2xza19xQUdBTEVNcml1c1NjaXc5Y1lyRjEzR0NSRTVPT3dab2s5eHpjSGpCNi1mSnlmTnB6XzBPWmZGZWI5Z1lvbXBzTWwtZUpwamRneGcxOUVFeFdmazl5WnNZT1JXQnVEVVFwQmRxc3VCUmRrdjg3ZjlIUTd1T2lEQdIBvwJBVV95cUxQc1FMZFM5dnRua1RadERyTGt4bXRXNGtHaFd3ZzgzZEowV0pQS2RHQ0I3UjZxM3BzcE1zVWVka0FJYXAxRUtES0ZZYmFFczlVYzRWdUxKekp4dk85YjJ2SkVuMjUwQW4xdjU3My1pMFdrRDJvdVJLT2NudTdzNzMtc0RpRUFzRnFhYWpZVkVVMG1qVVE4RHoxaHgtRVhfeFNzZmpmaGs0RmlLOG9vWTNJdlhxNlRSSkdIRHdBTU1rRHA2QWkzeExQcVZUNlZydmxxcEZkTm5RcENEY3ZfbGVQalFfRkhFVTNmMERnVHpuempYZmctQzNONlk2d1hEZE9KbkJVZjJPRnBLdU5GdVRpTFQzdkxXOXNxMlZGX1J4VjgxVHpjSmd0NTRxUUV3MXF0elRod3l0dFJfSnI0YTZ3?oc=5",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Abelardo de la Espriella",
+      "Paloma Valencia",
+      "ELTIEMPO.com",
+      "Álvaro Uribe",
+      "Petro"
+    ],
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "Álvaro Uribe",
+      "presidente Petro",
+      "Uribe habla",
+      "Petro responde"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "b009a91746ea",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] El intercambio de mensajes entre Paloma Valencia y De la Espriella por apoyo de ",
+    "message": "Intercambio público de mensajes entre Valencia y De la Espriella por apoyo partidista.\n\n**Accion recomendada:** Mediar para evitar desgaste por disputas públicas.\n**Fuente:** Google News Colombia\n**Sentimiento:** neutral\n**URL:** https://news.google.com/rss/articles/CBMimAJBVV95cUxObmtuVmJVR0libVlhZ2FWUFo2RGVhWmhvVHFCUFVPdkdJQk9nR1Jfbk1EZWkwTlFPdjdHWjE3bUZ6T0xUcDVBRERBUlBYUF9GUEdqMTRuTE5UWmZrZV9faUdmU2p1NWpDT2Jib3Z0cHdnNnZhQ2hKV1oxaktaWXVSS2VUYndlMlh3ZjBxSW9wbGRGQTBmZmE3dGI0Y0FIYXgzdElLcF9RNC1JazBpNzZ3b25IX1BZSWpHVTBxYk9MNE1UMkRMbnlGYmkycDFkRzRMeFA1SWJYUFhBWVdxVnRES01tU3RQa3JuZDJiTlNyeXNSYnEzOXJrVWE3WVlDbll2d04xX1R3RUhiUjRBM0Vxcm9XRGZ4RFRu0gGmAkFVX3lxTFBoaHhEc0x5VDNuWV9fcFZDalY3U01jX2FFNTVONXYteDlyQWoxQ1lfU1ZUSXg3Qmk3UjdrWEhRTHJQTDA5c3lCRi1OX2pTODFKNktDbUdmOWkzMWN5b3lZQkNqT0hpSExhdDcyci1hSnJZeHBtQmhMaE42NWthQVB3YUFRRnJ6X0ZOSHhTdm1IU3p3QUtTVnVYR0ZRR3RSTlR2Wk1mNjFhSEhsUXdBcUZ3VTh6Z1U2ZlNqSXpiYjU3d3o5T01Bc0p2Q2p5blNPb0ZOUFlzSVVxd192MGxEOG1qaF9DRm9PLU83WjUtSTVMVTRpZkdvVGtiNGpkVjhIdHJZMFNFeXhhNXU0aTkxRUxiNzRxVjlGV0VrMF9ReTZuZmV2WHE1QQ?oc=5\n**Entidades:** Noticias Caracol, De la Espriella, Paloma Valencia, Caracol\n",
+    "severity": "warning",
+    "category": "crisis",
+    "timestamp": "2026-03-20T17:17:34.615106+00:00",
+    "read": false,
+    "source_type": "rss",
+    "source_name": "Google News Colombia",
+    "source_url": "https://news.google.com/rss/articles/CBMimAJBVV95cUxObmtuVmJVR0libVlhZ2FWUFo2RGVhWmhvVHFCUFVPdkdJQk9nR1Jfbk1EZWkwTlFPdjdHWjE3bUZ6T0xUcDVBRERBUlBYUF9GUEdqMTRuTE5UWmZrZV9faUdmU2p1NWpDT2Jib3Z0cHdnNnZhQ2hKV1oxaktaWXVSS2VUYndlMlh3ZjBxSW9wbGRGQTBmZmE3dGI0Y0FIYXgzdElLcF9RNC1JazBpNzZ3b25IX1BZSWpHVTBxYk9MNE1UMkRMbnlGYmkycDFkRzRMeFA1SWJYUFhBWVdxVnRES01tU3RQa3JuZDJiTlNyeXNSYnEzOXJrVWE3WVlDbll2d04xX1R3RUhiUjRBM0Vxcm9XRGZ4RFRu0gGmAkFVX3lxTFBoaHhEc0x5VDNuWV9fcFZDalY3U01jX2FFNTVONXYteDlyQWoxQ1lfU1ZUSXg3Qmk3UjdrWEhRTHJQTDA5c3lCRi1OX2pTODFKNktDbUdmOWkzMWN5b3lZQkNqT0hpSExhdDcyci1hSnJZeHBtQmhMaE42NWthQVB3YUFRRnJ6X0ZOSHhTdm1IU3p3QUtTVnVYR0ZRR3RSTlR2Wk1mNjFhSEhsUXdBcUZ3VTh6Z1U2ZlNqSXpiYjU3d3o5T01Bc0p2Q2p5blNPb0ZOUFlzSVVxd192MGxEOG1qaF9DRm9PLU83WjUtSTVMVTRpZkdvVGtiNGpkVjhIdHJZMFNFeXhhNXU0aTkxRUxiNzRxVjlGV0VrMF9ReTZuZmV2WHE1QQ?oc=5",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Noticias Caracol",
+      "De la Espriella",
+      "Paloma Valencia",
+      "Caracol"
+    ],
+    "monitor_keywords": [
+      "Noticias Caracol",
+      "Paloma Valencia",
+      "partidos políticos",
+      "políticos Noticias",
+      "Caracol"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "862e822c717d",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] Nueva encuesta de GAD3: Iván Cepeda, 35%; Abelardo de la Espriella, 21%; Paloma ",
+    "message": "Encuesta GAD3 muestra a Cepeda liderando (35%), con De la Espriella (21%) y Valencia (16%) atrás.\n\n**Accion recomendada:** Analizar estrategia para cerrar brecha en intención de voto.\n**Fuente:** Google News Colombia\n**Sentimiento:** neutral\n**URL:** https://news.google.com/rss/articles/CBMi-AFBVV95cUxNMEZQbGo2RHFDRW1tTlBLZjlXQnFyRjBFOG03VjBFa1BDQlMyTDYzWURTUEljM08wWWRfUUtoY0p4alZMcnk1MVJBb3pFMF9uSldHRTlaOWtsbHA0ckRhVkFRbjI1S0Z4b2tBeWxwZGNaT3VYOUtGdjhlVmpLa21GQVIxRUF0aG5TN0FEWTdhRGgwRXFnVm1VOHZDYmFodjNUUnJiYXF3NkxHLVpxME1kMXFPNDZWSVBMRmV3emhtaE4tOGY4b00yRHM4Y0dDcFFvWTZLNlk2OHl0RTBIcWlENlFmVmZWWTVkZjV0MUlIb0RaclNLeldRVNIB_gFBVV95cUxNUG1TNmhhbnMtbUV0eEFCNHFTRmdFamoyM1Rsdkh4VlFqVExoRHJaM1ltMTI4RzA2OGZxRHJRZ21BcWE4ZmpoQjFaM21UUWZWVFZiaC1iN0dGdmFYQXFXMFU4NnRNdU9hOXpXRl9KUjVnV0N4cndXOVZVcFBBeFlITkZQWkFrNVN3Tk9oSmppN2tSVmpVc1JtWE5nNkNaZTdOdG4wcmxfS3RUTXNoRkdQVFF1VU5iVGFQcG9zZjZTRUpUam15OVZVemppTGpOSlBmZEEzRUpmaEdpa1czSHdNRGZPUDdGWTViTUQ1cHdIbUpHMlRfZHk3cFhHbmhzQQ?oc=5\n**Entidades:** Claudia López, Abelardo de la Espriella, Paloma Valencia, Iván Cepeda, ELTIEMPO.com\n",
+    "severity": "critical",
+    "category": "crisis",
+    "timestamp": "2026-03-20T17:17:34.614866+00:00",
+    "read": false,
+    "source_type": "rss",
+    "source_name": "Google News Colombia",
+    "source_url": "https://news.google.com/rss/articles/CBMi-AFBVV95cUxNMEZQbGo2RHFDRW1tTlBLZjlXQnFyRjBFOG03VjBFa1BDQlMyTDYzWURTUEljM08wWWRfUUtoY0p4alZMcnk1MVJBb3pFMF9uSldHRTlaOWtsbHA0ckRhVkFRbjI1S0Z4b2tBeWxwZGNaT3VYOUtGdjhlVmpLa21GQVIxRUF0aG5TN0FEWTdhRGgwRXFnVm1VOHZDYmFodjNUUnJiYXF3NkxHLVpxME1kMXFPNDZWSVBMRmV3emhtaE4tOGY4b00yRHM4Y0dDcFFvWTZLNlk2OHl0RTBIcWlENlFmVmZWWTVkZjV0MUlIb0RaclNLeldRVNIB_gFBVV95cUxNUG1TNmhhbnMtbUV0eEFCNHFTRmdFamoyM1Rsdkh4VlFqVExoRHJaM1ltMTI4RzA2OGZxRHJRZ21BcWE4ZmpoQjFaM21UUWZWVFZiaC1iN0dGdmFYQXFXMFU4NnRNdU9hOXpXRl9KUjVnV0N4cndXOVZVcFBBeFlITkZQWkFrNVN3Tk9oSmppN2tSVmpVc1JtWE5nNkNaZTdOdG4wcmxfS3RUTXNoRkdQVFF1VU5iVGFQcG9zZjZTRUpUam15OVZVemppTGpOSlBmZEEzRUpmaEdpa1czSHdNRGZPUDdGWTViTUQ1cHdIbUpHMlRfZHk3cFhHbmhzQQ?oc=5",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Claudia López",
+      "Abelardo de la Espriella",
+      "Paloma Valencia",
+      "Iván Cepeda",
+      "ELTIEMPO.com"
+    ],
+    "monitor_keywords": [
+      "Iván Cepeda",
+      "Paloma Valencia",
+      "Claudia López",
+      "Iván",
+      "Cepeda"
+    ],
+    "monitor_score": 6.0
+  },
+  {
+    "id": "cf2d943b7e5f",
+    "agent_id": "proactive_monitor",
+    "agent_name": "Monitor Proactivo",
+    "title": "[CRISIS] Partidos tradicionales, entre Paloma Valencia y Abelardo de la Espriella: así se",
+    "message": "Partidos tradicionales evalúan apoyo entre Valencia y De la Espriella, con riesgo de división.\n\n**Accion recomendada:** Evaluar lealtad de bases partidistas.\n**Fuente:** El Tiempo - Politica\n**Sentimiento:** neutral\n**URL:** https://www.eltiempo.com/politica/elecciones-colombia-2026/partidos-tradicionales-entre-paloma-valencia-y-abelardo-de-la-espriella-asi-se-moverian-las-colectividades-3541703\n**Entidades:** Abelardo de la Espriella, Paloma Valencia\n",
+    "severity": "warning",
+    "category": "crisis",
+    "timestamp": "2026-03-20T17:17:34.614046+00:00",
+    "read": false,
+    "source_type": "rss",
+    "source_name": "El Tiempo - Politica",
+    "source_url": "https://www.eltiempo.com/politica/elecciones-colombia-2026/partidos-tradicionales-entre-paloma-valencia-y-abelardo-de-la-espriella-asi-se-moverian-las-colectividades-3541703",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "entities": [
+      "Abelardo de la Espriella",
+      "Paloma Valencia"
+    ],
+    "monitor_keywords": [
+      "Paloma Valencia",
+      "Partidos tradicionales",
+      "Espriella",
+      "Paloma",
+      "Valencia"
+    ],
+    "monitor_score": 6.0
+  }
+]

@@ -1,0 +1,457 @@
+================================================================================
+GUIA COMPLETA DE LA PLATAFORMA - PalomaOS y Panel Administrativo
+================================================================================
+
+Esta guia describe TODAS las funcionalidades de la plataforma de campana
+presidencial de Paloma Valencia 2026. Usa esta informacion para ayudar a
+cualquier miembro del equipo a entender y usar la plataforma.
+
+================================================================================
+1. QUE ES LA PLATAFORMA?
+================================================================================
+
+La plataforma tiene DOS partes principales que trabajan juntas:
+
+A) PalomaOS (Centro de Comando con IA)
+   - Es el "cerebro" de la campana. Tiene 12 agentes de inteligencia artificial
+     especializados que ayudan con diferentes tareas.
+   - Cada agente es como un asistente virtual experto en un tema especifico.
+   - Se accede desde: la pagina principal de PalomaOS o desde el Panel
+     Administrativo en la seccion "PalomaOS".
+
+B) Panel Administrativo (Dashboard)
+   - Es la pantalla principal donde se ven los datos electorales, estadisticas
+     y se administra la campana.
+   - Tiene secciones para ver candidatos por modulo (Senado, Camara, etc.),
+     comentarios, seguridad y acceso a PalomaOS.
+   - Se accede con usuario y contrasena desde la pagina de login.
+
+================================================================================
+2. COMO USAR PalomaOS (Centro de Comando)
+================================================================================
+
+PASO 1 - Abrir PalomaOS:
+  - Desde el Panel Administrativo: haz clic en "PalomaOS" en el menu lateral.
+  - Directamente: accede a la URL de PalomaOS (normalmente puerto 8000).
+
+PASO 2 - Entender la interfaz:
+  - A la IZQUIERDA hay una barra lateral con iconos. Cada icono representa una
+    "division" (grupo de agentes especializados).
+  - Al hacer clic en un icono de division, se abre un panel con los agentes
+    disponibles en esa division.
+  - Al hacer clic en un agente, se abre el chat donde puedes escribirle.
+
+PASO 3 - Hablar con un agente:
+  - Selecciona el agente que necesitas segun tu tarea.
+  - Escribe tu pregunta o solicitud en el campo de texto inferior.
+  - Presiona Enter para enviar (Shift+Enter para nueva linea).
+  - El agente procesara tu mensaje y te respondera. Si usa herramientas
+    (busqueda web, lectura de archivos, etc.), veras tarjetas que muestran
+    que herramienta esta usando y su resultado.
+
+PASO 4 - Memoria de los agentes:
+  - Los agentes pueden "recordar" cosas importantes entre conversaciones.
+  - Puedes ver y administrar las memorias de un agente haciendo clic en el
+    icono de clipboard (portapapeles) en la barra superior del chat.
+  - Tambien puedes guardar notas manualmente seleccionando una categoria
+    (Decision, Estrategia, Talking Point, Dato Clave, Alerta) y escribiendo.
+
+================================================================================
+3. LAS 5 DIVISIONES Y SUS AGENTES
+================================================================================
+
+La plataforma tiene 5 divisiones, cada una con agentes especializados:
+
+--- DIVISION 1: PRODUCTO Y ESTRATEGIA (color azul) ---
+Enfocada en analizar tendencias, retroalimentacion ciudadana y estrategia
+de mensajes.
+
+  a) Investigador de Tendencias
+     - QUE HACE: Monitorea opinion publica, redes sociales y tendencias.
+     - CUANDO USARLO: Quieres saber que esta diciendo la gente sobre un tema,
+       que es tendencia en Colombia, como se mueve la opinion publica.
+     - EJEMPLO: "Que temas son tendencia hoy en Colombia?" o
+       "Analiza la percepcion publica sobre seguridad ciudadana".
+     - HERRAMIENTAS: Busqueda web, Google Trends, graficos.
+
+  b) Sintetizador de Feedback
+     - QUE HACE: Agrega y analiza la retroalimentacion de ciudadanos.
+     - CUANDO USARLO: Quieres entender que piden o necesitan los ciudadanos,
+       identificar patrones en las quejas o sugerencias.
+     - EJEMPLO: "Resume los temas mas recurrentes en los mensajes ciudadanos"
+       o "Que preocupaciones tienen los jovenes sobre empleo?"
+
+  c) Motor de Nudge Conductual
+     - QUE HACE: Diseña estrategias de mensajes persuasivos usando psicologia
+       del comportamiento.
+     - CUANDO USARLO: Necesitas crear mensajes que motiven a la accion
+       (votar, asistir a eventos, compartir propuestas).
+     - EJEMPLO: "Diseña un mensaje para motivar a jovenes a registrarse
+       como votantes" o "Como podemos enmarcar la propuesta de seguridad
+       para que resuene emocionalmente?"
+
+--- DIVISION 2: CONTEXTO Y RELACIONES PUBLICAS (color verde) ---
+Enfocada en inteligencia cultural, comunicaciones y atencion al ciudadano.
+
+  a) Estratega de Inteligencia Cultural
+     - QUE HACE: Adapta mensajes al contexto regional y cultural de Colombia.
+     - CUANDO USARLO: Necesitas crear contenido para una region especifica,
+       entender sensibilidades culturales.
+     - EJEMPLO: "Como debemos comunicar la propuesta agraria en el Cauca?" o
+       "Que tono usar para mensajes en la costa Caribe?"
+
+  b) Agente de Distribucion de Reportes
+     - QUE HACE: Distribuye informes y analisis a los stakeholders correctos.
+     - CUANDO USARLO: Necesitas enviar un reporte al equipo adecuado.
+
+  c) Chatbot Ciudadano
+     - QUE HACE: Atiende consultas ciudadanas por WhatsApp automaticamente.
+     - CUANDO USARLO: Para configurar o revisar como responde el bot a los
+       ciudadanos que escriben al WhatsApp de campana.
+     - NOTA: Este agente es el que responde automaticamente en WhatsApp.
+       No necesitas interactuar con el directamente a menos que quieras
+       revisar o ajustar su comportamiento.
+
+--- DIVISION 3: PAID MEDIA (color naranja) ---
+Enfocada en publicidad digital y analisis de busquedas.
+
+  a) Estratega Creativo de Publicidad
+     - QUE HACE: Diseña campanas publicitarias digitales, optimiza mensajes.
+     - CUANDO USARLO: Necesitas crear anuncios, copys para redes sociales,
+       estrategias de pauta digital.
+     - EJEMPLO: "Crea 3 variaciones de anuncio para Facebook sobre la
+       propuesta de educacion" o "Diseña una estrategia de pauta para
+       la semana previa a las elecciones".
+     - HERRAMIENTAS: Busqueda web, Google Trends, graficos.
+
+  b) Analista de Consultas de Busqueda
+     - QUE HACE: Analiza que buscan los ciudadanos en internet.
+     - CUANDO USARLO: Quieres saber que preguntas hace la gente sobre la
+       candidata, sobre temas politicos, o detectar temas emergentes.
+     - EJEMPLO: "Que buscan los colombianos sobre reforma pensional?" o
+       "Cuales son las busquedas mas frecuentes sobre Paloma Valencia?"
+     - HERRAMIENTAS: Google Trends, busqueda web, graficos.
+
+--- DIVISION 4: SOPORTE Y WAR ROOM (color morado) ---
+Enfocada en generar informes ejecutivos y verificacion legal.
+
+  a) Generador de Resumen Ejecutivo
+     - QUE HACE: Crea el brief matutino diario para la cupula directiva.
+     - CUANDO USARLO: Necesitas un resumen rapido de la situacion del dia,
+       un reporte ejecutivo para la candidata, o compilar informacion clave.
+     - EJEMPLO: "Genera el brief matutino de hoy" o "Resume la situacion
+       actual de la campana para la reunion de las 8am".
+
+  b) Verificador de Cumplimiento Legal
+     - QUE HACE: Verifica que todo el contenido cumpla con la ley electoral.
+     - CUANDO USARLO: ANTES de publicar cualquier contenido, pauta o
+       comunicado. Siempre verifica con este agente primero.
+     - EJEMPLO: "Revisa si este anuncio cumple con la Ley 996" o
+       "Podemos hacer una valla publicitaria con esta imagen y texto?"
+     - NOTA IMPORTANTE: La ley electoral colombiana (Ley 996 de 2005,
+       Ley 1475 de 2011) tiene reglas estrictas. SIEMPRE consulta este
+       agente antes de publicar.
+
+--- DIVISION 5: MANEJO DE CRISIS Y TESTING (color rojo) ---
+Enfocada en preparacion ante crisis y verificacion de hechos.
+
+  a) Comandante de Respuesta a Incidentes
+     - QUE HACE: Gestiona crisis, detecta fake news, diseña protocolos de
+       respuesta rapida.
+     - CUANDO USARLO: Hay una crisis en redes, una noticia falsa circulando,
+       un ataque mediatico o un escandalo que necesita respuesta rapida.
+     - EJEMPLO: "Hay un video viral que dice X sobre la candidata, como
+       respondemos?" o "Diseña un protocolo de respuesta para ataques
+       en redes sociales".
+     - HERRAMIENTAS: Busqueda web, memoria.
+
+  b) Verificador de Realidad
+     - QUE HACE: Fact-checks de afirmaciones, actua como "abogado del diablo"
+       antes de debates.
+     - CUANDO USARLO: Quieres verificar si un dato es correcto antes de
+       usarlo publicamente, preparar a la candidata para un debate, o
+       verificar afirmaciones de otros candidatos.
+     - EJEMPLO: "Verifica: Colombia tiene la tasa de desempleo juvenil mas
+       alta de Sudamerica?" o "Actua como moderador de debate y hazme
+       preguntas dificiles sobre la propuesta de seguridad".
+     - HERRAMIENTAS: Busqueda web, lectura de documentos, memoria.
+
+================================================================================
+4. INTEGRACION CON WHATSAPP
+================================================================================
+
+La plataforma esta conectada con WhatsApp para comunicacion directa con
+ciudadanos. Estas son las funcionalidades:
+
+A) Chatbot Automatico:
+   - Los ciudadanos que escriben al numero de WhatsApp de campana reciben
+     respuestas automaticas del Chatbot Ciudadano.
+   - El bot responde preguntas sobre propuestas, biografia de la candidata,
+     como ser voluntario, eventos, etc.
+   - Si un tema es sensible (donaciones, quejas legales, reuniones privadas),
+     el bot lo escala a un humano.
+
+B) Control Humano (Takeover):
+   - Un operador humano puede "tomar el control" de una conversacion
+     especifica desactivando el bot para esa persona.
+   - Esto se hace desde la API de conversaciones del chatbot.
+   - Util cuando un ciudadano necesita atencion personalizada.
+
+C) Monitoreo de Grupos:
+   - La plataforma puede monitorear grupos de WhatsApp.
+   - Los mensajes se almacenan por grupo y por dia.
+   - Util para saber que se dice en grupos de opinion o de la campana.
+
+D) Encuestas (Polls):
+   - Se pueden enviar encuestas nativas de WhatsApp.
+   - Los resultados se rastrean en tiempo real.
+   - Se puede ver la lista de encuestas activas y sus resultados.
+
+E) Sistema de Alertas de Crisis:
+   - Los mensajes de grupos se escanean automaticamente buscando palabras
+     clave de crisis (escandalo, fraude, corrupcion, fake news, etc.).
+   - Cuando se detecta una alerta, se envia al "War Room" (sala de crisis)
+     en tiempo real.
+   - Las alertas tienen niveles de severidad: info, warning, critical.
+
+F) Audit Log:
+   - Todos los mensajes enviados desde la plataforma quedan registrados.
+   - Esto es importante para cumplimiento legal y transparencia.
+
+================================================================================
+5. PANEL ADMINISTRATIVO (DASHBOARD)
+================================================================================
+
+El Panel Administrativo es la interfaz web principal para gestionar la campana.
+
+A) Login:
+   - Accede con tu usuario y contrasena.
+   - La autenticacion es segura via NextAuth.
+
+B) Dashboard Principal:
+   - Muestra metricas globales y analiticas de la campana.
+   - Graficos y estadisticas generales.
+
+C) Modulos Electorales:
+   El dashboard tiene secciones para cada nivel electoral:
+
+   - SENADO: Candidatos y datos de la plancha al Senado.
+   - CAMARA: Candidatos a la Camara de Representantes por departamento.
+   - DIPUTADOS: Candidatos a Asambleas Departamentales.
+   - CONCEJALES: Candidatos a Concejos Municipales.
+   - EDILES: Candidatos a Juntas Administradoras Locales (JAL).
+
+   En cada modulo puedes ver:
+   - Lista de candidatos con sus datos
+   - Estadisticas y metricas del modulo
+   - Filtros y busqueda
+
+D) Comentarios:
+   - Seccion para gestionar comentarios y retroalimentacion.
+
+E) Seguridad:
+   - Administracion de usuarios y permisos de acceso.
+
+F) PalomaOS (integrado):
+   - Acceso directo a PalomaOS desde el menu lateral.
+   - Se abre dentro del panel sin necesidad de ir a otra pagina.
+
+================================================================================
+6. HERRAMIENTAS QUE USAN LOS AGENTES
+================================================================================
+
+Los agentes tienen acceso a diferentes herramientas. No todos los agentes
+tienen todas las herramientas. Cuando un agente tiene herramientas, veras
+un indicador "Tools" con un rayo azul junto a su nombre.
+
+Estas son las herramientas disponibles:
+
+  a) Busqueda Web (web_search)
+     - Busca informacion actualizada en internet.
+     - Usa DuckDuckGo para obtener resultados en tiempo real.
+     - Util para noticias del dia, datos actualizados, verificar hechos.
+
+  b) Lector de Archivos (read_file / list_documents)
+     - Lee documentos de la base de conocimiento de la campana.
+     - Incluye: perfil de la candidata, propuestas, normativa del CNE,
+       comunicados de prensa modelo.
+     - Si un agente necesita datos especificos de la campana, los busca aqui.
+
+  c) Google Trends
+     - Analiza el interes de busqueda en Google (escala 0-100).
+     - Compara hasta 5 terminos de busqueda simultaneamente.
+     - Muestra tendencias por region y periodo de tiempo.
+     - Disponible en tres modalidades:
+       * google_trends: Comparacion directa de terminos
+       * google_trends_related: Consultas relacionadas a un termino
+       * google_trending: Tendencias del momento en Colombia
+
+  d) Generador de Graficos (generate_chart)
+     - Crea graficos interactivos dentro del chat.
+     - Tipos: linea, barras, circular (pie), doughnut, radar, area polar.
+     - Los graficos se renderizan directamente en la conversacion.
+
+  e) Memoria (save_memory)
+     - Permite al agente guardar informacion importante para recordarla
+       despues.
+     - Categorias: decision, estrategia, talking_point, dato_clave, alerta.
+     - Maximo 50 memorias por agente.
+
+  f) Herramientas de WhatsApp
+     - Enviar mensajes de texto (whatsapp_send_text)
+     - Enviar encuestas (whatsapp_send_poll)
+     - Verificar numeros (whatsapp_check_number)
+     - Informacion de grupos (whatsapp_group_info)
+
+================================================================================
+7. FLUJOS DE TRABAJO COMUNES
+================================================================================
+
+A continuacion, algunos escenarios tipicos y como resolverlos:
+
+--- Quiero saber que esta pasando hoy en la opinion publica ---
+1. Ve a Division "Producto y Estrategia" (icono azul).
+2. Selecciona "Investigador de Tendencias".
+3. Pregunta: "Que temas politicos son tendencia hoy en Colombia?"
+4. El agente buscara en Google Trends y en la web, y te dara un resumen.
+
+--- Necesito crear contenido para redes sociales ---
+1. Ve a Division "Paid Media" (icono naranja).
+2. Selecciona "Estratega Creativo de Publicidad".
+3. Describe lo que necesitas: "Necesito 3 posts para Instagram sobre la
+   propuesta de educacion, dirigidos a jovenes universitarios".
+4. IMPORTANTE: Antes de publicar, copia el contenido y ve al "Verificador
+   de Cumplimiento Legal" para que lo revise.
+
+--- Hay una crisis en redes sociales ---
+1. Ve a Division "Manejo de Crisis y Testing" (icono rojo).
+2. Selecciona "Comandante de Respuesta a Incidentes".
+3. Describe la situacion: "Esta circulando un video que dice X, necesitamos
+   una estrategia de respuesta".
+4. El agente te dara un protocolo de accion paso a paso.
+
+--- Quiero preparar a la candidata para un debate ---
+1. Ve a Division "Manejo de Crisis y Testing" (icono rojo).
+2. Selecciona "Verificador de Realidad".
+3. Pide: "Actua como moderador y hazme preguntas dificiles sobre seguridad
+   y economia para preparar el debate".
+4. El agente verificara datos y te ayudara a preparar respuestas solidas.
+
+--- Necesito el brief matutino para la reunion ---
+1. Ve a Division "Soporte y War Room" (icono morado).
+2. Selecciona "Generador de Resumen Ejecutivo".
+3. Pide: "Genera el brief matutino de hoy con semaforo, titulares y
+   talking points".
+
+--- Quiero verificar si un contenido cumple la ley ---
+1. Ve a Division "Soporte y War Room" (icono morado).
+2. Selecciona "Verificador de Cumplimiento Legal".
+3. Pega el contenido y pregunta: "Este contenido cumple con la normativa
+   electoral del CNE?"
+
+--- Quiero enviar un mensaje por WhatsApp ---
+1. Los agentes con herramientas de WhatsApp pueden enviar mensajes.
+2. El Chatbot Ciudadano responde automaticamente.
+3. Para enviar mensajes masivos o encuestas, usa los agentes con herramientas
+   de WhatsApp disponibles.
+
+================================================================================
+8. PREGUNTAS FRECUENTES
+================================================================================
+
+P: Necesito ser programador para usar la plataforma?
+R: NO. La plataforma esta disenada para que cualquier miembro del equipo
+   pueda usarla. Solo tienes que escribir lo que necesitas en lenguaje
+   natural, como si le hablaras a un colega.
+
+P: Los agentes se equivocan?
+R: Los agentes de IA son herramientas muy utiles pero NO son infalibles.
+   Siempre revisa la informacion importante, especialmente datos numericos
+   y afirmaciones de hechos. Para datos criticos, usa el Verificador de
+   Realidad.
+
+P: Puedo usar varios agentes para la misma tarea?
+R: SI. De hecho, se recomienda. Por ejemplo, puedes crear contenido con el
+   Estratega Creativo, verificarlo con el Verificador Legal, y luego
+   ajustar el tono con el Estratega Cultural. Cada agente aporta su
+   especialidad.
+
+P: Los agentes recuerdan conversaciones anteriores?
+R: Los agentes tienen un sistema de memoria que les permite guardar
+   informacion clave. Sin embargo, el historial del chat se reinicia
+   cuando seleccionas otro agente. Las memorias guardadas persisten.
+
+P: Que hago si el agente no entiende mi pregunta?
+R: Intenta reformular tu pregunta de forma mas especifica. Por ejemplo,
+   en vez de "dime algo sobre seguridad", prueba "cuales son las 3
+   propuestas principales de Paloma Valencia sobre seguridad ciudadana?"
+
+P: Como se que agente usar?
+R: Usa esta guia rapida:
+   - Tendencias y opinion publica → Investigador de Tendencias
+   - Crear contenido publicitario → Estratega Creativo
+   - Verificar legalidad → Verificador de Cumplimiento Legal
+   - Crisis o fake news → Comandante de Respuesta a Incidentes
+   - Verificar datos → Verificador de Realidad
+   - Resumen ejecutivo → Generador de Resumen Ejecutivo
+   - Mensajes regionales → Estratega de Inteligencia Cultural
+   - Analizar busquedas → Analista de Consultas
+   - Motivar accion → Motor de Nudge Conductual
+   - WhatsApp ciudadano → Chatbot Ciudadano
+
+P: Como accedo al War Room de alertas?
+R: Las alertas de crisis aparecen automaticamente cuando se detectan
+   palabras clave en los grupos de WhatsApp monitoreados. El stream de
+   alertas esta disponible en tiempo real.
+
+P: Que datos electorales puedo ver?
+R: En el Panel Administrativo puedes ver candidatos y datos de 5 niveles:
+   Senado, Camara de Representantes, Diputados (Asambleas), Concejales
+   (Concejos) y Ediles (JAL). Los datos vienen de Google Sheets y se
+   actualizan en tiempo real.
+
+================================================================================
+9. GLOSARIO DE TERMINOS
+================================================================================
+
+- Agente: Un asistente de IA especializado en una tarea especifica.
+- Division: Un grupo de agentes relacionados por funcion.
+- KB (Knowledge Base): La base de conocimiento con documentos de campana.
+- War Room: Sala de crisis virtual donde se monitorean alertas en tiempo real.
+- Takeover: Cuando un humano toma el control de una conversacion de WhatsApp.
+- SSE (Server-Sent Events): Tecnologia que permite ver respuestas en tiempo
+  real mientras el agente las genera.
+- Tool/Herramienta: Una capacidad especial que tiene un agente (buscar en
+  web, leer archivos, crear graficos, etc.).
+- Brief matutino: Resumen ejecutivo diario para la direccion de campana.
+- Nudge: Mensaje diseñado usando principios de psicologia del comportamiento
+  para motivar una accion especifica.
+- CNE: Consejo Nacional Electoral de Colombia.
+- Ley 996: Ley de Garantias Electorales de Colombia (regula campanas).
+- Audit Log: Registro de todos los mensajes enviados desde la plataforma.
+- Polling: Encuestas nativas de WhatsApp.
+
+================================================================================
+10. CONSEJOS PARA SACAR EL MAXIMO PROVECHO
+================================================================================
+
+1. SE ESPECIFICO: En vez de preguntas vagas, da contexto y detalle.
+   Malo: "Dime sobre seguridad"
+   Bueno: "Cuales son los 3 puntos principales de la propuesta de seguridad
+   de Paloma Valencia y como se comparan con lo que propone Petro?"
+
+2. USA VARIOS AGENTES: Combina las fortalezas de diferentes agentes.
+   Un flujo ideal para contenido: Crear → Verificar legalmente → Adaptar
+   culturalmente.
+
+3. VERIFICA SIEMPRE LO LEGAL: Antes de publicar CUALQUIER contenido,
+   pasalo por el Verificador de Cumplimiento Legal.
+
+4. GUARDA MEMORIAS IMPORTANTES: Si un agente descubre algo valioso,
+   guardalo en su memoria para que lo recuerde en futuras conversaciones.
+
+5. REVISA LAS ALERTAS: Manten un ojo en el sistema de alertas de crisis
+   para reaccionar rapidamente a situaciones que lo requieran.
+
+6. PREGUNTAME: Si no sabes como hacer algo, selecciona el Asistente de
+   Ayuda (este agente!) y preguntame. Estoy aqui para guiarte.

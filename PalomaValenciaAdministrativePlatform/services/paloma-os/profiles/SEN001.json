@@ -1,0 +1,53 @@
+{
+  "score_influencia": 85,
+  "gremio_principal": "Salud",
+  "tendencia_politica": "Izquierda",
+  "viabilidad_contacto": false,
+  "razon_viabilidad": "Carolina Corcho es una figura clave del Pacto Histórico, partido de izquierda en el gobierno de Gustavo Petro, con una postura ideológica claramente alineada con reformas estructurales en salud que contrastan con posturas conservadoras moderadas. Su historial como ministra de Salud y defensora férrea de la reforma al sistema de salud la posiciona en un espectro político opuesto a intereses conservadores tradicionales. Además, enfrenta investigaciones por presunta escasez de medicamentos durante su gestión, lo que aumenta la complejidad y riesgo de un acercamiento estratégico desde una perspectiva conservadora moderada.",
+  "riesgo_reputacional": "alto",
+  "temas_clave": [
+    "Reforma a la salud",
+    "Derecho a la salud",
+    "Investigaciones por escasez de medicamentos"
+  ],
+  "noticias_recopiladas": [
+    {
+      "titulo": "Carolina Corcho, la cabeza de lista del Pacto Histórico que encarna la arriesgada apuesta por reformar la salud",
+      "link": "https://elpais.com/america-colombia/elecciones-presidenciales/2026-02-28/carolina-corcho-la-cabeza-de-lista-del-pacto-historico-que-encarna-la-arriesgada-apuesta-por-reformar-la-salud.html",
+      "fuente": "El País",
+      "sentimiento": "neutro",
+      "fecha": "2026-02-28"
+    },
+    {
+      "titulo": "Consulta Pacto Histórico: la derrota de Carolina Corcho con 600 mil votos",
+      "link": "https://www.elespectador.com/politica/elecciones-colombia-2026/consulta-pacto-historico-la-derrota-de-carolina-corcho-con-600-mil-votos-y-a-pelea-por-lista-al-senado-noticias-hoy/",
+      "fuente": "El Espectador",
+      "sentimiento": "negativo",
+      "fecha": "2026-03-20"
+    },
+    {
+      "titulo": "Se abre investigación contra Guillermo Jaramillo y Carolina Corcho por presunta escasez de medicamentos",
+      "link": "https://www.ecosdelcombeima.com/nacional/nota-231402-se-abre-investigacion-contra-guillermo-jaramillo-y-carolina-corcho-por-presunta",
+      "fuente": "Ecos del Combeima",
+      "sentimiento": "negativo",
+      "fecha": "2026-03-20"
+    },
+    {
+      "titulo": "Carolina Corcho confirma que la demanda interpuesta en el CNE contra su aspiración al Senado quedó sin efecto",
+      "link": "https://www.semana.com/politica/articulo/carolina-corcho-confirma-que-la-demanda-interpuesta-en-el-cne-contra-su-aspiracion-al-senado-quedo-sin-efecto-sigo-en-firme/202609/",
+      "fuente": "Semana",
+      "sentimiento": "positivo",
+      "fecha": "2026-03-20"
+    }
+  ],
+  "conexiones_detectadas": [
+    "Gustavo Petro",
+    "Pacto Histórico",
+    "Freddy Hernán Corcho (padre, exdiputado)",
+    "Amparo Mejía (madre, exalcaldesa)"
+  ],
+  "recomendacion_acercamiento": "No se recomienda un acercamiento directo debido a la marcada diferencia ideológica y el alto riesgo reputacional asociado a investigaciones judiciales. En caso de ser necesario, se sugiere un enfoque indirecto a través de canales institucionales como comisiones del Senado relacionadas con salud, donde se pueda interactuar en un marco formal y técnico, evitando temas políticos sensibles. Utilizar referidos de actores neutrales en el sector salud y enfocarse en aspectos técnicos de políticas públicas, sin mencionar su historial en el gobierno Petro o las investigaciones en curso.",
+  "record_id": "SEN001",
+  "updated_at": "2026-03-20T17:24:38.112900+00:00",
+  "created_at": "2026-03-20T17:24:38.112900+00:00"
+}

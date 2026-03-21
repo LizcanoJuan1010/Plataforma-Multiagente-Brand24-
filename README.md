@@ -6,70 +6,63 @@ Plataforma administrativa de campana politica con backend AI (PalomaOS) y dashbo
 
 ```
 PlataformaPolitica/
-└── PalomaValenciaAdministrativePlatform/   # Proyecto principal
-    ├── src/                                 # Frontend - Next.js 16, React 19
-    ├── services/
-    │   ├── paloma-os/                       # Backend - FastAPI + 12 agentes IA
-    │   │   └── docker-compose.yml           # Levanta backend + WhatsApp bridge
-    │   └── baileys-bridge/                  # WhatsApp bridge - Node.js + Baileys
-    ├── render.yaml                          # Blueprint para deploy en Render
-    └── .env.example                         # Variables de entorno del frontend
+├── PalomaOS/                  # Backend - FastAPI + AI agents
+│   ├── docker-compose.yml     # Levanta PalomaOS + Evolution API (WhatsApp)
+│   └── ...
+└── PalomaValenciaAdministrativePlatform/  # Frontend - Next.js
+    └── ...
 ```
 
 ## Requisitos
 
 - Docker y Docker Compose
-- Node.js 20+ y npm
-- Python 3.11+ (solo si corres el backend sin Docker)
+- Node.js 18+
+- npm
 
-## Setup rapido (local)
+## Setup
 
-### 1. Clonar
+### 1. Clonar el repositorio
 
 ```bash
-git clone https://github.com/LizcanoJuan1010/PlataformaPolitica.git
-cd PlataformaPolitica/PalomaValenciaAdministrativePlatform
+git clone git@github.com:TU_USUARIO/PlataformaPolitica.git
+cd PlataformaPolitica
 ```
 
 ### 2. Configurar variables de entorno
 
+Copiar los archivos de ejemplo y completar con las credenciales reales:
+
 ```bash
-# Backend (ver .env.example para descripcion de cada variable)
-cp services/paloma-os/.env.example services/paloma-os/.env
+# Backend
+cp PalomaOS/.env.example PalomaOS/.env
 
 # Frontend
-cp .env.example .env
+cp PalomaValenciaAdministrativePlatform/.env.example PalomaValenciaAdministrativePlatform/.env
 ```
 
 Editar ambos archivos `.env` con los valores reales (API keys, Google Sheets IDs, etc).
 
-### 3. Levantar backend + WhatsApp bridge (Docker)
+### 3. Levantar el backend (PalomaOS)
 
 ```bash
-cd services/paloma-os
+cd PalomaOS
 docker compose up -d
 ```
 
 Esto levanta:
-- **PalomaOS** en `http://localhost:8000` - Backend con agentes AI, compliance, monitor, profiler
-- **Baileys Bridge** en `http://localhost:8080` - Bridge de WhatsApp via Baileys
+- **PalomaOS** en `http://localhost:8000` - Backend con agentes AI
+- **Evolution API** en `http://localhost:8080` - Bridge de WhatsApp
 
-### 4. Levantar frontend
+### 4. Levantar el frontend
 
 ```bash
-# Desde PalomaValenciaAdministrativePlatform/
+cd PalomaValenciaAdministrativePlatform
 npm install
 npm run dev
 ```
 
-Dashboard en `http://localhost:3000`.
+El dashboard estara disponible en `http://localhost:3000`.
 
-## Deploy en produccion
+## Variables de entorno requeridas
 
-Ver la guia completa de deploy (Vercel + Render + MongoDB Atlas) en [PalomaValenciaAdministrativePlatform/README.md](PalomaValenciaAdministrativePlatform/README.md).
-
-## Variables de entorno
-
-Consultar los archivos `.env.example`:
-- **Frontend:** `PalomaValenciaAdministrativePlatform/.env.example`
-- **Backend:** `PalomaValenciaAdministrativePlatform/services/paloma-os/.env.example`
+Consultar los archivos `.env.example` en cada subcarpeta para ver todas las variables necesarias y su descripcion.

@@ -43,7 +43,7 @@ export async function createUser(email: string, passwordPlain: string, role: str
     await sheets.spreadsheets.values.append({
       spreadsheetId: MAIN_SHEET_ID,
       range: "Usuarios!A2:D",
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       requestBody: {
         values: [[id, email, passwordHash, role]]
       }

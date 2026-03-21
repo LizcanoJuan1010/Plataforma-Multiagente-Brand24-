@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { Lock, Mail, Loader2, Info } from "lucide-react";
+import { Lock, Mail, Loader2, Info, Eye, EyeOff } from "lucide-react";
 import Image from "next/image";
 import { VantaBackground } from "@/components/vanta/VantaBackground";
 import { loginSchema } from "@/lib/validations";
@@ -15,6 +15,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,14 +103,22 @@ export default function LoginPage() {
                   <Lock size={18} strokeWidth={2.5} />
                 </div>
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="block w-full pl-11 pr-4 py-3.5 border border-gray-200 rounded-xl focus:ring-4 focus:ring-campaign-primary/10 focus:border-campaign-primary transition-all text-sm outline-none bg-gray-50/50 hover:bg-white text-campaign-text font-semibold shadow-sm"
+                  className="block w-full pl-11 pr-11 py-3.5 border border-gray-200 rounded-xl focus:ring-4 focus:ring-campaign-primary/10 focus:border-campaign-primary transition-all text-sm outline-none bg-gray-50/50 hover:bg-white text-campaign-text font-semibold shadow-sm"
                   placeholder="••••••••"
                 />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="absolute inset-y-0 right-0 pr-4 flex items-center text-gray-400 hover:text-campaign-primary transition-colors"
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
               </div>
             </div>
 
