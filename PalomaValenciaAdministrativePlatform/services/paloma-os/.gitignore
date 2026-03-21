@@ -13,3 +13,16 @@ build/
 *.log
 .DS_Store
 Thumbs.db
+
+# Runtime data directories (JSON fallback storage, generated at runtime)
+memory/
+conversations/
+alerts/
+whatsapp_data/
+monitor_data/
+profiles/
+reports/
+activity_log_data/
+calendar_events_data/
+compliance_audit_data/
+briefs_data/

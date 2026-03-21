@@ -5,16 +5,41 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      - EVOLUTION_API_URL=http://evolution-api:8080
     volumes:
-      - ./docs:/app/docs
-      - ./memory:/app/memory
-      - ./static:/app/static
-      - ./templates:/app/templates
-      - ./app.py:/app/app.py
       - ./agents:/app/agents
-      - ./config.py:/app/config.py
-      - ./tools.py:/app/tools.py
-      - ./agents.py:/app/agents.py
-      - ./conversations.py:/app/conversations.py
-      - ./alerts.py:/app/alerts.py
+      - ./docs:/app/docs
+      - ./templates:/app/templates
+      - ./static:/app/static
+      - ./memory:/app/memory
+      - ./conversations:/app/conversations
+      - ./alerts:/app/alerts
+      - ./whatsapp_data:/app/whatsapp_data
+      - ./monitor_data:/app/monitor_data
+      - ./profiles:/app/profiles
+      - ./reports:/app/reports
+      - ./activity_log_data:/app/activity_log_data
+      - ./calendar_events_data:/app/calendar_events_data
+      - ./compliance_audit_data:/app/compliance_audit_data
+      - ./briefs_data:/app/briefs_data
+    depends_on:
+      - evolution-api
     restart: unless-stopped
+
+  evolution-api:
+    build: ../baileys-bridge
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - API_KEY=${EVOLUTION_API_KEY}
+      - WEBHOOK_URL=http://paloma-os:8000/api/whatsapp/webhook
+      - AUTH_DIR=/data/instances
+      - LOG_LEVEL=info
+    volumes:
+      - baileys_auth:/data/instances
+    restart: unless-stopped
+
+volumes:
+  baileys_auth:
