@@ -244,17 +244,20 @@ export async function updateRecordComment(sheetRow: number, newText: string, req
 
 export async function getAllRecords(): Promise<NormalizedPoliticalRecord[]> {
   const modules = ['CAMARA', 'SENADO', 'DIPUTADOS', 'CONCEJALES', 'EDILES'];
-  const allRecords: NormalizedPoliticalRecord[] = [];
 
-  for (const mod of modules) {
-    try {
-      const records = await getPoliticalRecordsByModule(mod);
-      allRecords.push(...records);
-    } catch (e) {
-      console.error(`[getAllRecords] Error fetching ${mod}:`, e);
+  // Fetch all modules in parallel (Google Sheets API allows concurrent reads)
+  const results = await Promise.allSettled(
+    modules.map((mod) => getPoliticalRecordsByModule(mod))
+  );
+
+  const allRecords: NormalizedPoliticalRecord[] = [];
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') {
+      allRecords.push(...result.value);
+    } else {
+      console.error(`[getAllRecords] Error fetching ${modules[i]}:`, result.reason);
     }
-    await new Promise(resolve => setTimeout(resolve, 400));
-  }
+  });
 
   return allRecords;
 }

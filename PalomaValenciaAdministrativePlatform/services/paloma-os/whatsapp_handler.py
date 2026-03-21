@@ -275,15 +275,48 @@ async def _trigger_crisis_pipeline(instance: str, group_jid: str, text: str,
 
 # ---- Compliance Gate ----
 
+# Lazy-loaded compliance engine (set by app.py lifespan)
+_compliance_engine = None
+
+
+def set_compliance_engine(engine) -> None:
+    """Called by app.py to inject the ComplianceEngine instance."""
+    global _compliance_engine
+    _compliance_engine = engine
+
+
 async def compliance_gate(message_text: str, context: str = "general") -> dict:
-    """Pre-send compliance check using legal_compliance_checker agent."""
+    """Pre-send compliance check: rule engine (0 tokens) + LLM fallback."""
+
+    # STEP 1: Fast rule-based check (instantaneous, 0 tokens)
+    rule_violations = []
+    if _compliance_engine is not None:
+        rule_violations = _compliance_engine.check_message(message_text, context)
+
+        # If any critical violation from rules, reject immediately (no LLM needed)
+        critical = [v for v in rule_violations if v["severity"] == "critical"]
+        if critical:
+            return {
+                "verdict": "RECHAZADO",
+                "reason": f"Viola regla: {critical[0]['rule_name']} — {critical[0]['description']}",
+                "suggestions": f"Eliminar referencias a: {', '.join(critical[0].get('matched_keywords', []))}",
+                "rule_violations": critical,
+            }
+
+    # STEP 2: LLM-based check (for nuanced cases not covered by rules)
     try:
         import app as app_module
         orchestrator = app_module.orchestrator
         if not orchestrator:
-            return {"verdict": "APROBADO", "reason": "Orchestrator not available", "suggestions": ""}
+            result = {"verdict": "APROBADO", "reason": "Orchestrator not available", "suggestions": ""}
+            if rule_violations:
+                result["warnings"] = rule_violations
+            return result
     except (ImportError, AttributeError):
-        return {"verdict": "APROBADO", "reason": "Orchestrator not available", "suggestions": ""}
+        result = {"verdict": "APROBADO", "reason": "Orchestrator not available", "suggestions": ""}
+        if rule_violations:
+            result["warnings"] = rule_violations
+        return result
 
     try:
         prompt = (
@@ -300,30 +333,40 @@ async def compliance_gate(message_text: str, context: str = "general") -> dict:
             user_message=prompt,
         )
 
+        result = {"verdict": "APROBADO", "reason": "Auto-approved (no analysis available)", "suggestions": ""}
+
         if response:
             # Try to extract JSON from response (handle nested braces)
             try:
-                return json.loads(response)
+                result = json.loads(response)
             except (json.JSONDecodeError, ValueError):
-                pass
-            start = response.find("{")
-            if start != -1:
-                depth = 0
-                for i in range(start, len(response)):
-                    if response[i] == "{":
-                        depth += 1
-                    elif response[i] == "}":
-                        depth -= 1
-                    if depth == 0:
-                        try:
-                            return json.loads(response[start:i + 1])
-                        except (json.JSONDecodeError, ValueError):
+                start = response.find("{")
+                if start != -1:
+                    depth = 0
+                    for i in range(start, len(response)):
+                        if response[i] == "{":
+                            depth += 1
+                        elif response[i] == "}":
+                            depth -= 1
+                        if depth == 0:
+                            try:
+                                result = json.loads(response[start:i + 1])
+                            except (json.JSONDecodeError, ValueError):
+                                pass
                             break
 
-        return {"verdict": "APROBADO", "reason": "Auto-approved (no analysis available)", "suggestions": ""}
+        # STEP 3: Attach rule warnings to LLM result
+        if rule_violations:
+            result["warnings"] = rule_violations
+
+        return result
+
     except Exception as e:
         print(f"[WhatsApp Handler] Compliance check error: {e}")
-        return {"verdict": "APROBADO", "reason": f"Error: {e}", "suggestions": ""}
+        result = {"verdict": "APROBADO", "reason": f"Error: {e}", "suggestions": ""}
+        if rule_violations:
+            result["warnings"] = rule_violations
+        return result
 
 
 # ---- Connection & QR Handlers ----

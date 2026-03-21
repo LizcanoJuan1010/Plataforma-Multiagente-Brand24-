@@ -3,13 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Smartphone, Send, AlertTriangle, Bot, Shield, Eye, BarChart3,
+  Smartphone, Send, Bot, Shield, Eye, BarChart3,
 } from "lucide-react";
 
 const tabs = [
   { href: "/whatsapp", icon: Smartphone, label: "Conexion", exact: true },
   { href: "/whatsapp/canal-directo", icon: Send, label: "Canal Directo" },
-  { href: "/whatsapp/war-room", icon: AlertTriangle, label: "War Room" },
   { href: "/whatsapp/chatbot", icon: Bot, label: "Chatbot" },
   { href: "/whatsapp/compliance", icon: Shield, label: "Legal" },
   { href: "/whatsapp/monitoreo", icon: Eye, label: "Monitoreo" },

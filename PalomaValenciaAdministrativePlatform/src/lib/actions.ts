@@ -15,6 +15,7 @@ import {
 import { getUsers, createUser } from './userService';
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "./auth";
+import { createUserSchema } from "./validations";
 
 async function getSession() {
   return await getServerSession(authOptions);
@@ -105,5 +106,12 @@ export async function createNewUserAction(email: string, pass: string, role: str
   if (session?.user?.role !== 'Jefe_Campana') {
     throw new Error("Acceso Denegado: Solo el Jefe de Campaña puede crear usuarios.");
   }
+
+  // Server-side validation (never trust client-only validation)
+  const validation = createUserSchema.safeParse({ email, password: pass, role });
+  if (!validation.success) {
+    return { success: false, error: validation.error.issues[0]?.message || "Datos inválidos" };
+  }
+
   return await createUser(email, pass, role);
 }

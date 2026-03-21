@@ -1,0 +1,77 @@
+# ============================================================
+# PalomaOS - Calendario de Campana Presidencial
+# Hitos legales (Ley 996) y fases estrategicas
+# ============================================================
+
+election_date: "2026-05-31"
+
+# ----- Hitos legales y estrategicos -----
+milestones:
+  - name: "Inicio periodo de propaganda electoral"
+    date: "2026-03-01"
+    alert_days_before: [7]
+    severity: "warning"
+    action: "activate_propaganda_rules"
+    description: "Comienza el periodo legal de propaganda electoral segun Ley 996."
+
+  - name: "Fecha limite inscripcion de candidaturas"
+    date: "2026-03-15"
+    alert_days_before: [14, 7, 3, 1]
+    severity: "critical"
+    description: "Ultimo dia para inscribir candidaturas ante la Registraduria."
+
+  - name: "Cierre de reportes financieros (primer corte)"
+    date: "2026-04-30"
+    alert_days_before: [30, 14, 7, 3]
+    severity: "warning"
+    description: "Fecha limite para presentar primer reporte de ingresos y gastos de campana."
+
+  - name: "Debate presidencial obligatorio"
+    date: "2026-05-15"
+    alert_days_before: [30, 14, 7, 3, 1]
+    severity: "info"
+    description: "Debate oficial organizado por la Registraduria Nacional."
+
+  - name: "Prohibicion publicacion de encuestas"
+    date: "2026-05-24"
+    alert_days_before: [14, 7, 3, 1]
+    severity: "warning"
+    action: "activate_poll_ban"
+    description: "Desde esta fecha se prohibe publicar o difundir encuestas electorales."
+
+  - name: "Inicio silencio electoral"
+    date: "2026-05-29"
+    alert_days_before: [30, 14, 7, 3, 1]
+    severity: "critical"
+    action: "activate_silence_rules"
+    description: "Prohibida toda propaganda electoral 48h antes de elecciones."
+
+  - name: "Dia de elecciones"
+    date: "2026-05-31"
+    alert_days_before: [60, 30, 14, 7, 3, 1]
+    severity: "critical"
+    action: "full_lockdown"
+    description: "Jornada electoral. Prohibido todo tipo de propaganda y proselitismo."
+
+# ----- Fases de campana -----
+# Ajustan automaticamente los pesos del monitor y umbrales de alerta.
+phases:
+  - name: "Fase Temprana"
+    until_days: 90
+    monitor_weight_multiplier: 1.0
+    alert_threshold: "normal"
+
+  - name: "Fase Intensiva"
+    until_days: 45
+    monitor_weight_multiplier: 1.5
+    alert_threshold: "elevated"
+
+  - name: "Recta Final"
+    until_days: 14
+    monitor_weight_multiplier: 2.0
+    alert_threshold: "maximum"
+
+  - name: "Ultima Semana"
+    until_days: 7
+    monitor_weight_multiplier: 3.0
+    alert_threshold: "critical"

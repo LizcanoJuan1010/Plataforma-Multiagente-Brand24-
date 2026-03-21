@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from db import get_db
+from event_bus import emit
 
 ALERTS_DIR = Path(__file__).resolve().parent / "alerts"
 MAX_ALERTS = 100
@@ -67,6 +68,15 @@ async def create_alert(
     message: str,
     severity: str = "info",
     category: str = "general",
+    # Monitor-specific optional fields
+    source_type: str = "",
+    source_name: str = "",
+    source_url: str = "",
+    sentiment: str = "",
+    sentiment_score: float = 0.0,
+    entities: list[str] | None = None,
+    monitor_keywords: list[str] | None = None,
+    monitor_score: float = 0.0,
 ) -> dict:
     """Crea una nueva alerta. severity: info | warning | critical"""
     alert = {
@@ -80,6 +90,23 @@ async def create_alert(
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "read": False,
     }
+
+    # Add monitor fields if present
+    if source_type:
+        alert["source_type"] = source_type
+    if source_name:
+        alert["source_name"] = source_name
+    if source_url:
+        alert["source_url"] = source_url
+    if sentiment:
+        alert["sentiment"] = sentiment
+        alert["sentiment_score"] = sentiment_score
+    if entities:
+        alert["entities"] = entities
+    if monitor_keywords:
+        alert["monitor_keywords"] = monitor_keywords
+    if monitor_score:
+        alert["monitor_score"] = monitor_score
 
     db = get_db()
     if db is not None:
@@ -96,6 +123,14 @@ async def create_alert(
         alerts = _load_alerts_json()
         alerts = [alert] + alerts
         _save_alerts_json(alerts)
+
+    emit("alert_created", {
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "title": title,
+        "severity": severity,
+        "category": category,
+    })
 
     return alert
 

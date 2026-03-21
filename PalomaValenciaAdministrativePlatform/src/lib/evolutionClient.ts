@@ -16,6 +16,10 @@ async function evoFetch(path: string, options: RequestInit = {}): Promise<Respon
       ...options.headers,
     },
   });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Evolution API ${res.status}: ${body}`);
+  }
   return res;
 }
 

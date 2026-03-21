@@ -50,11 +50,16 @@ export const authOptions = {
           }
 
           // Find user by email
-          const userRow = rows.find(row => row[1]?.toLowerCase() === credentials.email.toLowerCase());
-          
+          const normalizedEmail = credentials.email.trim().toLowerCase();
+          const userRow = rows.find(row => row[1]?.trim().toLowerCase() === normalizedEmail);
+
           if (userRow) {
             console.log("[Auth] User row found for:", userRow[1]);
-const isValid = await bcrypt.compare(credentials.password, userRow[2]?.trim());
+            if (!userRow[2]) {
+              console.error("[Auth] No password hash found for user:", userRow[1]);
+              return null;
+            }
+            const isValid = await bcrypt.compare(credentials.password, userRow[2]);
             if (isValid) {
               console.log("[Auth] Password valid for:", userRow[1]);
               return {

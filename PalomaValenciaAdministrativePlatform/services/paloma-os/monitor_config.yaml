@@ -1,0 +1,89 @@
+# PalomaOS - Configuracion del Monitor Proactivo
+# Editar este archivo para ajustar el monitoreo. Se recarga automaticamente.
+
+# Intervalos de recoleccion (segundos)
+intervals:
+  news_rss: 600        # 10 min
+  google_trends: 900   # 15 min
+  web_search: 1200     # 20 min
+
+# Fuentes RSS adicionales (se suman a las de news_feeds.py)
+extra_rss_feeds:
+  - name: "El Espectador - Politica"
+    url: "https://www.elespectador.com/rss/politica.xml"
+  - name: "Blu Radio"
+    url: "https://www.bluradio.com/rss/politica.xml"
+
+# Watchlists de keywords con pesos para scoring
+# IMPORTANTE: Solo keywords especificos para la campana. Evitar terminos genericos.
+watchlists:
+  candidate:
+    keywords:
+      - "paloma valencia"
+      - "valencia senadora"
+      - "valencia centro democratico"
+      - "valencia congreso"
+      - "valencia uribismo"
+    weight: 3.0
+
+  party:
+    keywords:
+      - "centro democratico"
+      - "uribismo"
+      - "alvaro uribe"
+      - "partido centro democratico"
+      - "bancada uribista"
+    weight: 2.0
+
+  crisis_terms:
+    keywords:
+      - "escandalo politico colombia"
+      - "corrupcion congreso colombia"
+      - "denuncia senado"
+      - "fraude electoral"
+      - "captura congresista"
+      - "soborno politico"
+      - "fake news campana"
+    weight: 2.5
+
+  opponents:
+    keywords:
+      - "gustavo petro"
+      - "francia marquez"
+      - "pacto historico"
+      - "coalicion gobierno petro"
+    weight: 1.5
+
+  elections:
+    keywords:
+      - "elecciones colombia 2026"
+      - "campana presidencial colombia"
+      - "candidatos presidenciales colombia"
+      - "encuestas electorales colombia"
+      - "reforma electoral colombia"
+      - "senado colombia elecciones"
+      - "congreso colombia reforma"
+    weight: 1.5
+
+  media_priority:
+    high:
+      - "eltiempo"
+      - "semana"
+      - "caracol"
+      - "rcn"
+      - "elespectador"
+    medium:
+      - "google_news"
+      - "bluradio"
+
+# Umbrales de scoring
+scoring:
+  min_score_for_llm: 5.0       # Items bajo este score se descartan
+  min_severity_for_alert: 3    # Severidad 1-5 del LLM, solo >= 3 crean alerta
+
+# Configuracion del LLM (Tier 3)
+llm:
+  batch_size: 8                # Max items por llamada LLM
+  max_input_chars: 3000        # Truncar cada item a este largo
+  max_output_tokens: 800       # Limitar output del LLM
+  cooldown_seconds: 300        # Min 5 min entre llamadas (hard cap de costo)

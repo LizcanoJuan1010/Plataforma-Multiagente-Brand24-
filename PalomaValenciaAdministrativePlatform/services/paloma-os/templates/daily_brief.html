@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Briefing Diario - PalomaOS</title>
+<style>
+  /* Reset & Base */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    background: #f4f5f7;
+    color: #1a1a2e;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Container */
+  .container {
+    max-width: 680px;
+    margin: 0 auto;
+    background: #ffffff;
+  }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    padding: 32px 40px;
+    color: #ffffff;
+  }
+  .header-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+  .logo {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+  .logo span { color: #06b6d4; }
+  .countdown-badge {
+    background: rgba(6, 182, 212, 0.15);
+    border: 1px solid rgba(6, 182, 212, 0.3);
+    color: #06b6d4;
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .header-date {
+    font-size: 14px;
+    color: #94a3b8;
+    margin-bottom: 4px;
+  }
+  .header-title {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+
+  /* Semaforo */
+  .semaforo-section {
+    padding: 24px 40px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .semaforo-dot {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .semaforo-verde { background: #22c55e; box-shadow: 0 0 16px rgba(34, 197, 94, 0.4); }
+  .semaforo-amarillo { background: #eab308; box-shadow: 0 0 16px rgba(234, 179, 8, 0.4); }
+  .semaforo-rojo { background: #ef4444; box-shadow: 0 0 16px rgba(239, 68, 68, 0.4); }
+  .semaforo-text {
+    font-size: 15px;
+    color: #475569;
+  }
+  .semaforo-label {
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 2px;
+  }
+  .semaforo-verde-label { color: #16a34a; }
+  .semaforo-amarillo-label { color: #ca8a04; }
+  .semaforo-rojo-label { color: #dc2626; }
+
+  /* Sections */
+  .section {
+    padding: 28px 40px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .section:last-child { border-bottom: none; }
+  .section-title {
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #64748b;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-icon {
+    display: inline-block;
+    width: 20px;
+    text-align: center;
+  }
+
+  /* Resumen */
+  .resumen-text {
+    font-size: 16px;
+    color: #334155;
+    line-height: 1.7;
+  }
+
+  /* News Table */
+  .news-item {
+    padding: 12px 0;
+    border-bottom: 1px solid #f1f5f9;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .news-item:last-child { border-bottom: none; }
+  .sentiment-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    margin-top: 7px;
+  }
+  .sentiment-positivo { background: #22c55e; }
+  .sentiment-neutro { background: #94a3b8; }
+  .sentiment-negativo { background: #ef4444; }
+  .news-content {
+    flex: 1;
+  }
+  .news-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1e293b;
+    margin-bottom: 2px;
+  }
+  .news-meta {
+    font-size: 12px;
+    color: #94a3b8;
+  }
+
+  /* Alert Items */
+  .alert-item {
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+  .alert-critical {
+    background: #fef2f2;
+    border-left: 3px solid #ef4444;
+    color: #991b1b;
+  }
+  .alert-warning {
+    background: #fffbeb;
+    border-left: 3px solid #eab308;
+    color: #92400e;
+  }
+  .alert-info {
+    background: #f0f9ff;
+    border-left: 3px solid #3b82f6;
+    color: #1e40af;
+  }
+  .alert-severity {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  /* Tendencias */
+  .trend-tag {
+    display: inline-block;
+    padding: 6px 14px;
+    background: #f1f5f9;
+    border-radius: 16px;
+    font-size: 13px;
+    color: #475569;
+    margin: 0 6px 8px 0;
+    font-weight: 500;
+  }
+
+  /* Acciones */
+  .action-item {
+    padding: 10px 0;
+    font-size: 14px;
+    color: #334155;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .action-bullet {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #06b6d4;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  /* Footer */
+  .footer {
+    background: #f8fafc;
+    padding: 20px 40px;
+    text-align: center;
+    font-size: 12px;
+    color: #94a3b8;
+    border-top: 1px solid #e2e8f0;
+  }
+  .footer a { color: #06b6d4; text-decoration: none; }
+
+  /* Phase badge */
+  .phase-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    margin-left: 8px;
+  }
+  .phase-normal { background: #dcfce7; color: #166534; }
+  .phase-elevated { background: #fef9c3; color: #854d0e; }
+  .phase-maximum { background: #fed7aa; color: #9a3412; }
+  .phase-critical { background: #fecaca; color: #991b1b; }
+
+  /* Responsive */
+  @media (max-width: 600px) {
+    .header, .section, .footer, .semaforo-section { padding-left: 20px; padding-right: 20px; }
+    .header-title { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <!-- Header -->
+  <div class="header">
+    <div class="header-top">
+      <div class="logo">Paloma<span>OS</span></div>
+      <div class="countdown-badge">{{ dias_para_eleccion }} dias para la eleccion</div>
+    </div>
+    <div class="header-date">{{ fecha_generacion }}</div>
+    <div class="header-title">Briefing de Inteligencia Diario</div>
+  </div>
+
+  <!-- Semaforo -->
+  <div class="semaforo-section">
+    {% set sem = semaforo|default('verde') %}
+    <div class="semaforo-dot semaforo-{{ sem }}"></div>
+    <div>
+      <div class="semaforo-label semaforo-{{ sem }}-label">
+        Estado: {{ sem|upper }}
+      </div>
+      <div class="semaforo-text">{{ resumen_semaforo|default('Sin alertas criticas activas.') }}</div>
+    </div>
+    {% if fase_actual %}
+    <div style="margin-left: auto;">
+      <span class="phase-badge phase-{{ fase_actual.alert_threshold|default('normal') }}">
+        {{ fase_actual.name|default('') }}
+      </span>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Resumen Ejecutivo -->
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">📋</span> Resumen Ejecutivo
+    </div>
+    <div class="resumen-text">{{ resumen_ejecutivo|default('No hay resumen disponible.') }}</div>
+  </div>
+
+  <!-- Top Noticias -->
+  {% if top_noticias %}
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">📰</span> Top Noticias
+    </div>
+    {% for noticia in top_noticias %}
+    <div class="news-item">
+      <div class="sentiment-dot sentiment-{{ noticia.sentimiento|default('neutro') }}"></div>
+      <div class="news-content">
+        <div class="news-title">{{ noticia.titulo }}</div>
+        <div class="news-meta">{{ noticia.fuente|default('') }} · Relevancia: {{ noticia.relevancia|default('media') }}</div>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Alertas Activas -->
+  {% if alertas_activas %}
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">🔔</span> Alertas Activas
+    </div>
+    {% for alerta in alertas_activas %}
+    <div class="alert-item alert-{{ alerta.severidad|default('info') }}">
+      <span class="alert-severity">{{ alerta.severidad|default('info')|upper }}</span> —
+      {{ alerta.titulo }}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Tendencias -->
+  {% if tendencias %}
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">📈</span> Tendencias Detectadas
+    </div>
+    <div>
+      {% for trend in tendencias %}
+      <span class="trend-tag">{{ trend }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Acciones Recomendadas -->
+  {% if acciones_recomendadas %}
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">✅</span> Acciones Recomendadas
+    </div>
+    {% for i, accion in enumerate(acciones_recomendadas, 1) %}
+    <div class="action-item">
+      <div class="action-bullet">{{ i }}</div>
+      <div>{{ accion }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <!-- Footer -->
+  <div class="footer">
+    Generado por PalomaOS el {{ fecha_generacion }} · Briefing automatico de inteligencia<br>
+    Este informe es confidencial y de uso exclusivo del equipo de campana.
+  </div>
+</div>
+</body>
+</html>

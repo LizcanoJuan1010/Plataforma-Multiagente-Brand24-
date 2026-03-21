@@ -116,4 +116,71 @@ async def ensure_indexes() -> None:
     col = _db["wa_monitored_groups"]
     await col.create_index([("jid", ASCENDING)], unique=True, name="jid_unique")
 
-    print("[MongoDB] Indices verificados (10 colecciones)")
+    # monitor_items
+    col = _db["monitor_items"]
+    await col.create_index(
+        [("content_hash", ASCENDING)],
+        unique=True, name="content_hash_unique",
+    )
+    await col.create_index(
+        [("score", DESCENDING), ("collected_at", DESCENDING)],
+        name="score_collected",
+    )
+    await col.create_index(
+        [("tier3_analyzed", ASCENDING), ("score", DESCENDING)],
+        name="pending_analysis",
+    )
+
+    # monitor_digests
+    col = _db["monitor_digests"]
+    await col.create_index(
+        [("created_at", DESCENDING)],
+        name="created_desc",
+    )
+
+    # profiles (AI political profiling cache)
+    col = _db["profiles"]
+    await col.create_index(
+        [("record_id", ASCENDING)],
+        unique=True, name="record_id_unique",
+    )
+    await col.create_index(
+        [("updated_at", DESCENDING)],
+        name="updated_desc",
+    )
+    await col.create_index(
+        [("score_influencia", DESCENDING)],
+        name="influence_desc",
+    )
+
+    # daily_briefs
+    col = _db["daily_briefs"]
+    await col.create_index([("date", DESCENDING)], name="date_desc")
+    await col.create_index([("id", ASCENDING)], unique=True, name="brief_id_unique")
+
+    # daily_brief_subscribers
+    col = _db["daily_brief_subscribers"]
+    await col.create_index([("email", ASCENDING)], unique=True, name="email_unique")
+    await col.create_index([("id", ASCENDING)], unique=True, name="sub_id_unique")
+
+    # compliance_audit_log
+    col = _db["compliance_audit_log"]
+    await col.create_index([("timestamp", DESCENDING)], name="ts_desc")
+    await col.create_index([("date", DESCENDING)], name="date_desc")
+
+    # calendar_events (custom user events)
+    col = _db["calendar_events"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="event_id_unique")
+    await col.create_index([("date", ASCENDING)], name="event_date_asc")
+    await col.create_index([("status", ASCENDING)], name="event_status")
+
+    # agent_activity_log
+    col = _db["agent_activity_log"]
+    await col.create_index([("started_at", DESCENDING)], name="started_desc")
+    await col.create_index(
+        [("agent_id", ASCENDING), ("started_at", DESCENDING)],
+        name="agent_started",
+    )
+    await col.create_index([("status", ASCENDING)], name="status_idx")
+
+    print("[MongoDB] Indices verificados (18 colecciones)")

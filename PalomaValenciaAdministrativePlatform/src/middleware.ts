@@ -28,5 +28,5 @@ export default withAuth(
 );
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/territorio/:path*", "/actores/:path*", "/comentarios/:path*", "/paloma-os/:path*", "/whatsapp/:path*"],
+  matcher: ["/dashboard/:path*", "/territorio/:path*", "/actores/:path*", "/comentarios/:path*", "/paloma-os/:path*", "/whatsapp/:path*", "/seguridad/:path*", "/seguridad", "/briefs/:path*", "/calendario/:path*", "/alertas/:path*"],
 };

@@ -49,9 +49,37 @@ const nextConfig: NextConfig = {
       { source: "/api/whatsapp/chatbot/:path*", destination: `${palomaOsUrl}/api/whatsapp/chatbot/:path*` },
       { source: "/api/whatsapp/polls/results/:path*", destination: `${palomaOsUrl}/api/whatsapp/polls/results/:path*` },
       { source: "/api/whatsapp/qr/:path*", destination: `${palomaOsUrl}/api/whatsapp/qr/:path*` },
+      // Monitor Proactivo
+      { source: "/api/monitor/status", destination: `${palomaOsUrl}/api/monitor/status` },
+      { source: "/api/monitor/items", destination: `${palomaOsUrl}/api/monitor/items` },
+      { source: "/api/monitor/alerts", destination: `${palomaOsUrl}/api/monitor/alerts` },
+      // Campaign Calendar API + Custom Events
+      { source: "/api/calendar", destination: `${palomaOsUrl}/api/calendar` },
+      { source: "/api/calendar/events", destination: `${palomaOsUrl}/api/calendar/events` },
+      { source: "/api/calendar/events/:path*", destination: `${palomaOsUrl}/api/calendar/events/:path*` },
+      { source: "/api/calendar/:path*", destination: `${palomaOsUrl}/api/calendar/:path*` },
+      // Compliance API
+      { source: "/api/compliance/:path*", destination: `${palomaOsUrl}/api/compliance/:path*` },
+      // Daily Brief API
+      { source: "/api/briefs", destination: `${palomaOsUrl}/api/briefs` },
+      { source: "/api/briefs/:path*", destination: `${palomaOsUrl}/api/briefs/:path*` },
+      // Brief Subscribers API
+      { source: "/api/brief-subscribers", destination: `${palomaOsUrl}/api/brief-subscribers` },
+      { source: "/api/brief-subscribers/:path*", destination: `${palomaOsUrl}/api/brief-subscribers/:path*` },
+      // Political Profiling API
+      { source: "/api/profile/:path*", destination: `${palomaOsUrl}/api/profile/:path*` },
+      { source: "/api/profiles/:path*", destination: `${palomaOsUrl}/api/profiles/:path*` },
       // Territorial (mapa)
       { source: "/territorio/embed", destination: `${palomaOsUrl}/territorial` },
       { source: "/api/territorial/data", destination: `${palomaOsUrl}/api/territorial/data` },
+      // Orchestrator Telemetry (Centro Neural)
+      { source: "/api/orchestrator/stream", destination: `${palomaOsUrl}/api/orchestrator/stream` },
+      { source: "/api/orchestrator/stats", destination: `${palomaOsUrl}/api/orchestrator/stats` },
+      // Activity Log API (Centro Neural - Agent Activity)
+      { source: "/api/activity", destination: `${palomaOsUrl}/api/activity` },
+      { source: "/api/activity/:path*", destination: `${palomaOsUrl}/api/activity/:path*` },
+      // Scheduler Status API
+      { source: "/api/scheduler/:path*", destination: `${palomaOsUrl}/api/scheduler/:path*` },
       // Health check
       { source: "/health", destination: `${palomaOsUrl}/health` },
     ];

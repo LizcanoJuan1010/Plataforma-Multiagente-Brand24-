@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Shield, Clock, Download, CheckCircle2, AlertTriangle, XCircle, Filter } from "lucide-react";
+import { Shield, Clock, Download, CheckCircle2, AlertTriangle, XCircle, Filter, Calendar, Bell, ShieldAlert } from "lucide-react";
 import { getAuditLogAction } from "@/lib/whatsappActions";
 import type { AuditEntry } from "@/types/whatsapp";
 
@@ -11,14 +11,61 @@ const verdictConfig: Record<string, { icon: typeof CheckCircle2; bg: string; tex
   RECHAZADO: { icon: XCircle, bg: "bg-red-50 dark:bg-red-900/20", text: "text-red-600 dark:text-red-400", label: "Rechazado" },
 };
 
+interface ComplianceRule {
+  id: string;
+  name: string;
+  description: string;
+  severity: string;
+  check_type: string;
+  active_from: string;
+  active_until: string;
+}
+
+interface UpcomingChange {
+  rule_id: string;
+  rule_name: string;
+  event: string;
+  date: string;
+  days_remaining: number;
+  severity: string;
+  description: string;
+}
+
+const BACKEND = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
+
 export default function CompliancePage() {
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [filterVerdict, setFilterVerdict] = useState<string>("all");
   const [filterFeature, setFilterFeature] = useState<string>("all");
+  const [activeRules, setActiveRules] = useState<ComplianceRule[]>([]);
+  const [upcoming, setUpcoming] = useState<UpcomingChange[]>([]);
+  const [lastAudit, setLastAudit] = useState<{ messages_checked?: number; violations_found?: number; date?: string } | null>(null);
 
   useEffect(() => {
     loadAudit();
+    loadComplianceData();
   }, []);
+
+  const loadComplianceData = async () => {
+    try {
+      const [rulesRes, upcomingRes, auditRes] = await Promise.all([
+        fetch(`${BACKEND}/api/compliance/rules`),
+        fetch(`${BACKEND}/api/compliance/upcoming?days=14`),
+        fetch(`${BACKEND}/api/compliance/audit`),
+      ]);
+      if (rulesRes.ok) {
+        const data = await rulesRes.json();
+        setActiveRules(data.active_rules || []);
+      }
+      if (upcomingRes.ok) setUpcoming(await upcomingRes.json());
+      if (auditRes.ok) {
+        const data = await auditRes.json();
+        if (data.date) setLastAudit(data);
+      }
+    } catch (e) {
+      console.error("Error loading compliance data:", e);
+    }
+  };
 
   const loadAudit = async () => {
     const data = await getAuditLogAction();
@@ -123,6 +170,100 @@ export default function CompliancePage() {
         />
       </div>
 
+      {/* Active Rules & Upcoming Changes */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Active Rules */}
+        <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-5">
+          <h3 className="text-sm font-black text-campaign-text dark:text-white flex items-center gap-2 mb-4">
+            <ShieldAlert size={16} className="text-campaign-primary dark:text-[#4A7AE5]" />
+            Reglas Activas Hoy ({activeRules.length})
+          </h3>
+          {activeRules.length === 0 ? (
+            <p className="text-xs text-campaign-text-sec dark:text-slate-400">Cargando reglas...</p>
+          ) : (
+            <div className="space-y-2 max-h-[240px] overflow-y-auto">
+              {activeRules.map((rule) => (
+                <div
+                  key={rule.id}
+                  className={`p-3 rounded-xl border text-xs ${
+                    rule.severity === "critical"
+                      ? "bg-red-50 dark:bg-red-900/10 border-red-200 dark:border-red-800"
+                      : "bg-gray-50 dark:bg-[#0f1729] border-gray-200 dark:border-[#1e3054]"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={`text-[10px] font-black uppercase px-1.5 py-0.5 rounded ${
+                      rule.severity === "critical" ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400" : "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
+                    }`}>
+                      {rule.severity}
+                    </span>
+                    <span className="font-bold text-campaign-text dark:text-white">{rule.name}</span>
+                  </div>
+                  <p className="text-campaign-text-sec dark:text-slate-400 line-clamp-2">{rule.description}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Upcoming Changes + Last Audit */}
+        <div className="space-y-4">
+          {/* Upcoming */}
+          <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-5">
+            <h3 className="text-sm font-black text-campaign-text dark:text-white flex items-center gap-2 mb-4">
+              <Calendar size={16} className="text-amber-500" />
+              Proximos Cambios de Reglas
+            </h3>
+            {upcoming.length === 0 ? (
+              <p className="text-xs text-campaign-text-sec dark:text-slate-400">Sin cambios proximos en 14 dias.</p>
+            ) : (
+              <div className="space-y-2">
+                {upcoming.slice(0, 5).map((change, i) => (
+                  <div key={i} className="flex items-center gap-3 text-xs py-1.5">
+                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                      change.severity === "critical" ? "bg-red-500" : change.severity === "warning" ? "bg-amber-500" : "bg-blue-500"
+                    }`} />
+                    <span className="text-campaign-text dark:text-white font-medium flex-1">{change.rule_name}</span>
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                      change.event === "activation" ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400" : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
+                    }`}>
+                      {change.event === "activation" ? "SE ACTIVA" : "SE DESACTIVA"}
+                    </span>
+                    <span className="text-campaign-text-sec dark:text-slate-400 font-semibold">{change.days_remaining}d</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Last Audit */}
+          {lastAudit && (
+            <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-5">
+              <h3 className="text-sm font-black text-campaign-text dark:text-white flex items-center gap-2 mb-3">
+                <Bell size={16} className="text-cyan-500" />
+                Ultima Auditoria Nocturna
+              </h3>
+              <div className="flex items-center gap-6 text-xs">
+                <div>
+                  <span className="text-campaign-text-sec dark:text-slate-400">Fecha:</span>{" "}
+                  <span className="font-bold text-campaign-text dark:text-white">{lastAudit.date}</span>
+                </div>
+                <div>
+                  <span className="text-campaign-text-sec dark:text-slate-400">Revisados:</span>{" "}
+                  <span className="font-bold text-campaign-text dark:text-white">{lastAudit.messages_checked}</span>
+                </div>
+                <div>
+                  <span className="text-campaign-text-sec dark:text-slate-400">Violaciones:</span>{" "}
+                  <span className={`font-bold ${(lastAudit.violations_found || 0) > 0 ? "text-red-500" : "text-green-500"}`}>
+                    {lastAudit.violations_found}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* Filters */}
       <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -180,7 +321,7 @@ export default function CompliancePage() {
                 const vc = verdictConfig[entry.complianceVerdict] || verdictConfig.APROBADO;
                 const Icon = vc.icon;
                 return (
-                  <tr key={i} className="hover:bg-gray-50/50 dark:hover:bg-[#1c2a47]/50 transition-colors">
+                  <tr key={`${entry.timestamp}-${entry.recipient}-${i}`} className="hover:bg-gray-50/50 dark:hover:bg-[#1c2a47]/50 transition-colors">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5 text-xs text-campaign-text-sec dark:text-slate-400">
                         <Clock size={10} />

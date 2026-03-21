@@ -33,9 +33,10 @@ export function QRConnector() {
     checkStatus();
   }, []);
 
-  // Poll connection state while scanning QR
+  // Poll connection state while scanning QR and auto-refresh QR before expiry
   useEffect(() => {
     if (status !== "qr_pending") return;
+    let refreshCount = 0;
     const interval = setInterval(async () => {
       try {
         const state = await getConnectionStatusAction();
@@ -43,9 +44,21 @@ export function QRConnector() {
           setStatus("connected");
           setPhone(state.phone || "");
           setQrCode("");
+          return;
         }
       } catch {
         // ignore
+      }
+      // Refresh QR every ~18s (6 polls x 3s) before it expires (~20s)
+      refreshCount++;
+      if (refreshCount >= 6) {
+        refreshCount = 0;
+        try {
+          const result = await connectWhatsAppAction();
+          if (result.qrCode) setQrCode(result.qrCode);
+        } catch {
+          // ignore refresh errors
+        }
       }
     }, 3000);
     return () => clearInterval(interval);
@@ -62,8 +75,8 @@ export function QRConnector() {
         setQrCode(result.qrCode);
         setStatus("qr_pending");
       } else {
-        setStatus("qr_pending");
-        // Try fetching QR via polling
+        setError("No se pudo obtener el codigo QR. Verifica que Evolution API este corriendo.");
+        setStatus("error");
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Error de conexion");

@@ -14,6 +14,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from config import AGENTS_DIR, DOCS_DIR, MODEL_NAME, get_llm_client
 from tools import get_tools_schema, call_tool
 from memory import get_memory_context
+from event_bus import emit
 
 
 @dataclass
@@ -219,7 +220,9 @@ class AgentOrchestrator:
             for tc in choice.message.tool_calls:
                 args = json.loads(tc.function.arguments)
                 print(f"[Tool R{round_num+1}] {tc.function.name}({args})")
+                emit("tool_start", {"agent_id": agent.id, "tool_name": tc.function.name, "args_preview": json.dumps(args, ensure_ascii=False)[:120]})
                 result = await call_tool(tc.function.name, args, agent_id=agent.id)
+                emit("tool_end", {"agent_id": agent.id, "tool_name": tc.function.name, "result_len": len(result)})
                 tool_results.append(f"### Resultado de {tc.function.name}:\n{result}")
 
             tool_context = "\n\n---\n\n".join(tool_results)
@@ -254,6 +257,7 @@ class AgentOrchestrator:
         if not agent:
             return f"Error: agente '{agent_id}' no encontrado."
 
+        emit("agent_start", {"agent_id": agent_id, "agent_name": agent.name, "division": agent.division})
         messages = await self._build_messages(agent, history or [], user_message)
 
         # Resolver tools si el agente las tiene
@@ -266,7 +270,9 @@ class AgentOrchestrator:
             temperature=0.7,
             max_tokens=4096,
         )
-        return response.choices[0].message.content or ""
+        content = response.choices[0].message.content or ""
+        emit("agent_end", {"agent_id": agent_id, "agent_name": agent.name, "tokens": len(content)})
+        return content
 
     async def run_agent_stream(
         self,
@@ -283,6 +289,7 @@ class AgentOrchestrator:
             yield {"event": "token", "data": "Error: agente no encontrado."}
             return
 
+        emit("agent_start", {"agent_id": agent_id, "agent_name": agent.name, "division": agent.division})
         messages = await self._build_messages(agent, history or [], user_message)
 
         # Resolver tools (non-streaming, up to 3 rounds)
@@ -326,7 +333,9 @@ class AgentOrchestrator:
                     }
 
                     print(f"[Tool R{round_num+1}] {tc.function.name}({args})")
+                    emit("tool_start", {"agent_id": agent.id, "tool_name": tc.function.name, "args_preview": args_preview})
                     result = await call_tool(tc.function.name, args, agent_id=agent.id)
+                    emit("tool_end", {"agent_id": agent.id, "tool_name": tc.function.name, "result_len": len(result)})
 
                     result_preview = result[:200].replace("\n", " ")
                     if len(result) > 200:
@@ -376,3 +385,4 @@ class AgentOrchestrator:
         async for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content:
                 yield {"event": "token", "data": chunk.choices[0].delta.content}
+        emit("agent_end", {"agent_id": agent_id, "agent_name": agent.name})

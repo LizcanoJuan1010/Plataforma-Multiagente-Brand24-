@@ -3,6 +3,8 @@ import { fetchGlobalMetricsAction } from "@/lib/actions";
 import { NavbarTabs } from "@/components/dashboard/NavbarTabs";
 import { PageTransition } from "@/components/motion/PageTransition";
 import { AnimatedCard } from "@/components/motion/AnimatedCard";
+import { CampaignCountdown } from "@/components/dashboard/CampaignCountdown";
+import { DashboardActions, OmissionsReportButton } from "@/components/dashboard/DashboardActions";
 
 export default async function DashboardGlobalPage() {
   let metrics = null;
@@ -45,16 +47,7 @@ export default async function DashboardGlobalPage() {
           </h1>
           <p className="text-sm text-campaign-text-sec mt-2 font-medium">Consolidado Nacional: Monitoreo de calidad de datos y volumen territorial.</p>
         </div>
-        <div className="flex space-x-3">
-          <button className="flex items-center px-5 py-3 bg-white dark:bg-[#162036] border border-gray-200 dark:border-[#1e3054] text-campaign-text dark:text-foreground font-bold text-sm rounded-xl hover:bg-gray-50 dark:hover:bg-[#1c2a47] transition-all shadow-sm active:scale-95">
-            <Download size={16} className="mr-2 text-campaign-medium" />
-            Reporte Global
-          </button>
-          <button className="flex items-center px-5 py-3 bg-gradient-to-r from-campaign-primary to-campaign-dark text-white font-bold text-sm rounded-xl shadow-lg hover:shadow-campaign-primary/30 transition-all active:scale-95">
-            <RefreshCw size={16} className="mr-2 text-campaign-yellow" />
-            Sincronizacion Total
-          </button>
-        </div>
+        <DashboardActions metrics={metrics} />
       </div>
 
       {/* Global Stats Cards */}
@@ -96,7 +89,7 @@ export default async function DashboardGlobalPage() {
         </AnimatedCard>
       </div>
 
-      {/* Distribution Section */}
+      {/* Distribution Section + Campaign Countdown */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-8">
         {/* Module Volumes */}
         <AnimatedCard index={4} className="lg:col-span-2">
@@ -138,10 +131,15 @@ export default async function DashboardGlobalPage() {
               />
             </div>
 
-            <button className="w-full mt-6 py-3 bg-white dark:bg-[#1c2a47] text-campaign-text dark:text-foreground font-black text-sm rounded-xl border border-red-100 dark:border-[#1e3054] hover:border-red-300 dark:hover:border-[#EF4444]/40 transition-colors shadow-sm">
-              Descargar Reporte de Omisiones
-            </button>
+            <OmissionsReportButton metrics={metrics} />
           </div>
+        </AnimatedCard>
+      </div>
+
+      {/* Campaign Countdown — full width */}
+      <div className="mt-6">
+        <AnimatedCard index={6}>
+          <CampaignCountdown />
         </AnimatedCard>
       </div>
     </div>

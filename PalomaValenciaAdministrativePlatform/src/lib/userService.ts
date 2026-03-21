@@ -28,15 +28,26 @@ export async function getUsers(): Promise<UserAccount[]> {
   }
 }
 
+const VALID_ROLES = ['Admin', 'Jefe_Campana'] as const;
+
 export async function createUser(email: string, passwordPlain: string, role: string) {
   try {
+    // Server-side validation
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !passwordPlain || passwordPlain.length < 8) {
+      throw new Error("Email y contraseña (mín. 8 caracteres) son requeridos.");
+    }
+    if (!VALID_ROLES.includes(role as any)) {
+      throw new Error("Rol inválido. Debe ser Admin o Jefe_Campana.");
+    }
+
     const sheets = await getGoogleSheetsClient();
     const passwordHash = await bcrypt.hash(passwordPlain, 10);
-    const id = email.split('@')[0];
+    const id = normalizedEmail.split('@')[0];
 
     // Check if user exists
     const users = await getUsers();
-    if (users.find(u => u.email.toLowerCase() === email.toLowerCase())) {
+    if (users.find(u => u.email.toLowerCase() === normalizedEmail)) {
         throw new Error("El usuario ya existe.");
     }
 
@@ -45,7 +56,7 @@ export async function createUser(email: string, passwordPlain: string, role: str
       range: "Usuarios!A2:D",
       valueInputOption: "RAW",
       requestBody: {
-        values: [[id, email, passwordHash, role]]
+        values: [[id, normalizedEmail, passwordHash, role]]
       }
     });
 

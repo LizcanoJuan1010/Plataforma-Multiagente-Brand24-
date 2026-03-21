@@ -4,9 +4,10 @@ import { useEffect, useRef, useState } from "react";
 
 interface VantaBackgroundProps {
   className?: string;
+  vantaOptions?: Record<string, unknown>;
 }
 
-export function VantaBackground({ className }: VantaBackgroundProps) {
+export function VantaBackground({ className, vantaOptions }: VantaBackgroundProps) {
   const vantaRef = useRef<HTMLDivElement>(null);
   const effectRef = useRef<any>(null);
   const [shouldLoad, setShouldLoad] = useState(false);
@@ -46,6 +47,7 @@ export function VantaBackground({ className }: VantaBackgroundProps) {
           maxDistance: 20.0,
           spacing: 20.0,
           showDots: true,
+          ...vantaOptions,
         });
       } catch (err) {
         console.warn("Vanta.js could not load:", err);

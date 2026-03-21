@@ -35,8 +35,12 @@ from alerts import (
 from whatsapp_handler import (
     handle_webhook_event, alert_subscribers, inbound_subscribers,
     recent_alerts, qr_cache, connection_cache, compliance_gate,
+    set_compliance_engine,
 )
 from evolution_client import evolution_client
+from monitor import MonitorLoop, monitor_subscribers, recent_monitor_alerts
+from event_bus import orchestrator_subscribers, recent_events, get_daily_stats
+from monitor_store import get_recent_items, get_monitor_stats
 from whatsapp_storage import (
     get_alerts as get_wa_alerts, get_audit_log, get_group_messages_range,
     get_all_chatbot_conversations, get_chatbot_conversation,
@@ -44,32 +48,83 @@ from whatsapp_storage import (
     set_human_override,
 )
 from territorial import fetch_territorial_data
+from profiler import PoliticalProfiler
+from scheduler import CampaignScheduler, get_calendar_info
+from compliance_engine import ComplianceEngine
+from activity_log import get_recent_activities, get_activity_by_id, get_activity_stats
+from compliance_audit import get_latest_audit, get_audit_history
+from daily_brief import (
+    DailyBriefGenerator, get_briefs, get_brief_by_id, get_latest_brief,
+    get_subscribers, add_subscriber, remove_subscriber, toggle_subscriber,
+)
+from calendar_events import (
+    get_events as get_calendar_events,
+    get_event_by_id as get_calendar_event_by_id,
+    create_event as create_calendar_event,
+    update_event as update_calendar_event,
+    delete_event as delete_calendar_event,
+)
 
 
 # ---- Application Lifespan ----
 
 orchestrator: AgentOrchestrator | None = None
+monitor: MonitorLoop | None = None
+profiler_service: PoliticalProfiler | None = None
+campaign_scheduler: CampaignScheduler | None = None
+compliance_engine: ComplianceEngine | None = None
+brief_generator: DailyBriefGenerator | None = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global orchestrator
+    global orchestrator, monitor, profiler_service
+    global campaign_scheduler, compliance_engine, brief_generator
 
     # MongoDB Atlas (persistencia real) — no-op si MONGODB_URI no esta configurado
     await connect_db()
     await ensure_indexes()
 
     # Ensure required data directories exist (fallback JSON en local / sin MongoDB)
-    for dirname in ("memory", "conversations", "alerts", "reports", "whatsapp_data"):
+    for dirname in ("memory", "conversations", "alerts", "reports", "whatsapp_data",
+                     "monitor_data", "profiles", "briefs_data", "compliance_audit_data",
+                     "calendar_events_data", "activity_log_data"):
         (Path(__file__).resolve().parent / dirname).mkdir(exist_ok=True)
 
     orchestrator = AgentOrchestrator()
     orchestrator.load_agents()
 
+    profiler_service = PoliticalProfiler()
+
+    # Start proactive monitor
+    monitor = MonitorLoop()
+    await monitor.start()
+
+    # Initialize compliance engine and inject into whatsapp_handler
+    compliance_engine = ComplianceEngine()
+    set_compliance_engine(compliance_engine)
+
+    # Initialize daily brief generator
+    brief_generator = DailyBriefGenerator()
+
+    # Start campaign scheduler (daily brief, calendar checks, compliance audit)
+    campaign_scheduler = CampaignScheduler()
+    campaign_scheduler.set_brief_generator(brief_generator)
+    campaign_scheduler.set_compliance_engine(compliance_engine)
+    await campaign_scheduler.start()
+
     port = os.getenv("PORT", "8000")
     print(f"\n[PalomaOS] Sistema listo. http://localhost:{port}\n")
 
     yield
+
+    # Stop scheduler gracefully
+    if campaign_scheduler:
+        await campaign_scheduler.stop()
+
+    # Stop monitor gracefully
+    if monitor:
+        await monitor.stop()
 
     # Cleanup persistent connections
     await close_db()
@@ -325,6 +380,51 @@ async def remove_alert(alert_id: str):
     return JSONResponse(content={"status": "deleted" if ok else "not_found"})
 
 
+# ---- Monitor API ----
+
+@app.get("/api/monitor/status")
+async def monitor_status():
+    """Estado del monitor proactivo."""
+    stats = await get_monitor_stats()
+    return JSONResponse(content={
+        **stats,
+        **(monitor.stats if monitor else {"running": False}),
+    })
+
+
+@app.get("/api/monitor/items")
+async def monitor_items(limit: int = Query(50)):
+    """Items recientes recolectados con NLP data."""
+    items = await get_recent_items(limit=limit)
+    return JSONResponse(content=items)
+
+
+@app.get("/api/monitor/alerts")
+async def monitor_alerts_stream():
+    """SSE stream de alertas del monitor proactivo."""
+    queue = asyncio.Queue(maxsize=100)
+    monitor_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Send recent alerts to new subscribers
+            for alert in recent_monitor_alerts:
+                yield {"event": "monitor_alert", "data": json.dumps(alert, ensure_ascii=False)}
+            while True:
+                alert = await queue.get()
+                yield {"event": "monitor_alert", "data": json.dumps(alert, ensure_ascii=False)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in monitor_subscribers:
+                monitor_subscribers.remove(queue)
+
+    return EventSourceResponse(
+        event_generator(),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 # ---- Territorial API ----
 
 @app.get("/territorial", response_class=HTMLResponse)
@@ -492,6 +592,428 @@ async def whatsapp_get_qr(instance_name: str):
     return JSONResponse(content={"qr": qr, "state": state})
 
 
+# ---- Political Profiling API ----
+
+
+class ProfileRequest(BaseModel):
+    name: str
+    module: str = ""
+    department: str = ""
+    party: str = ""
+    votes: str = ""
+    status: str = ""
+    review: str = ""
+
+
+@app.post("/api/profile/{record_id}")
+async def get_or_create_profile(record_id: str, req: ProfileRequest):
+    """Obtener o generar perfil IA de un politico."""
+    if not profiler_service:
+        return JSONResponse(
+            content={"error": "Servicio de perfilamiento no disponible"},
+            status_code=503,
+        )
+    politician_data = req.model_dump()
+    politician_data["record_id"] = record_id
+    result = await profiler_service.get_or_create_profile(record_id, politician_data)
+    try:
+        return JSONResponse(content=result)
+    except (TypeError, ValueError):
+        safe = json.loads(json.dumps(result, default=str))
+        return JSONResponse(content=safe)
+
+
+@app.post("/api/profile/{record_id}/refresh")
+async def refresh_profile(record_id: str, req: ProfileRequest):
+    """Forzar regeneracion del perfil IA."""
+    if not profiler_service:
+        return JSONResponse(
+            content={"error": "Servicio de perfilamiento no disponible"},
+            status_code=503,
+        )
+    politician_data = req.model_dump()
+    politician_data["record_id"] = record_id
+    result = await profiler_service.refresh_profile(record_id, politician_data)
+    try:
+        return JSONResponse(content=result)
+    except (TypeError, ValueError):
+        safe = json.loads(json.dumps(result, default=str))
+        return JSONResponse(content=safe)
+
+
+@app.get("/api/profiles/batch")
+async def batch_profiles(ids: str = Query("")):
+    """Obtener perfiles en lote (solo cache, sin generacion)."""
+    if not profiler_service:
+        return JSONResponse(content={})
+    record_ids = [x.strip() for x in ids.split(",") if x.strip()]
+    if not record_ids:
+        return JSONResponse(content={})
+    result = await profiler_service.batch_get_profiles(record_ids)
+    return JSONResponse(content=result)
+
+
+# ---- Campaign Calendar API ----
+
+@app.get("/api/calendar")
+async def calendar_info():
+    """Estado del calendario de campana: fase actual, hitos, dias restantes."""
+    info = get_calendar_info()
+    return JSONResponse(content=info)
+
+
+@app.get("/api/calendar/phase")
+async def calendar_phase():
+    """Fase actual de campana con multiplicador y umbral."""
+    info = get_calendar_info()
+    return JSONResponse(content={
+        "days_to_election": info["days_to_election"],
+        "election_date": info["election_date"],
+        "current_phase": info.get("current_phase"),
+    })
+
+
+# ---- Compliance API ----
+
+@app.get("/api/compliance/rules")
+async def compliance_rules():
+    """Reglas de compliance activas hoy."""
+    if not compliance_engine:
+        return JSONResponse(content={"active_rules": [], "total_active": 0})
+    summary = compliance_engine.get_rules_summary()
+    return JSONResponse(content=summary)
+
+
+@app.get("/api/compliance/upcoming")
+async def compliance_upcoming(days: int = Query(14)):
+    """Proximos cambios de reglas de compliance."""
+    if not compliance_engine:
+        return JSONResponse(content=[])
+    changes = compliance_engine.get_upcoming_rule_changes(days_ahead=days)
+    return JSONResponse(content=changes)
+
+
+@app.get("/api/compliance/audit")
+async def compliance_audit_result():
+    """Resultado de la ultima auditoria nocturna de compliance."""
+    result = await get_latest_audit()
+    if not result:
+        return JSONResponse(content={"message": "No hay auditoria disponible aun."})
+    return JSONResponse(content=result)
+
+
+@app.post("/api/compliance/check")
+async def compliance_check_message(req: ComplianceCheckRequest):
+    """Verificar un mensaje contra reglas activas (sin LLM)."""
+    if not compliance_engine:
+        return JSONResponse(content={"violations": [], "compliant": True})
+    violations = compliance_engine.check_message(req.message_text, req.context)
+    return JSONResponse(content={
+        "violations": violations,
+        "compliant": len(violations) == 0,
+    })
+
+
+# ---- Daily Brief API ----
+
+@app.get("/api/briefs")
+async def list_briefs(limit: int = Query(30)):
+    """Lista briefings generados (mas recientes primero)."""
+    briefs = await get_briefs(limit=limit)
+    return JSONResponse(content=briefs)
+
+
+@app.get("/api/briefs/latest")
+async def latest_brief():
+    """Obtiene el ultimo briefing generado."""
+    brief = await get_latest_brief()
+    if not brief:
+        return JSONResponse(content={"message": "No hay briefings generados aun."}, status_code=404)
+    return JSONResponse(content=brief)
+
+
+@app.get("/api/briefs/{brief_id}")
+async def get_brief(brief_id: str):
+    """Obtiene un briefing especifico (incluye HTML)."""
+    brief = await get_brief_by_id(brief_id)
+    if not brief:
+        return JSONResponse(content={"error": "Briefing no encontrado"}, status_code=404)
+    return JSONResponse(content=brief)
+
+
+@app.get("/api/briefs/{brief_id}/pdf")
+async def download_brief_pdf(brief_id: str):
+    """Descarga el PDF de un briefing."""
+    brief = await get_brief_by_id(brief_id)
+    if not brief:
+        return JSONResponse(content={"error": "Briefing no encontrado"}, status_code=404)
+    date_str = brief.get("date", "unknown")
+    pdf_path = REPORTS_DIR / f"briefing_diario_{date_str}.pdf"
+    if not pdf_path.exists():
+        return JSONResponse(content={"error": "PDF no disponible"}, status_code=404)
+    return FileResponse(
+        path=str(pdf_path),
+        filename=f"briefing_diario_{date_str}.pdf",
+        media_type="application/pdf",
+    )
+
+
+@app.post("/api/briefs/generate")
+async def generate_brief_now():
+    """Genera un briefing manualmente (para testing)."""
+    if not brief_generator:
+        return JSONResponse(content={"error": "Brief generator no disponible"}, status_code=503)
+    result = await brief_generator.generate_only()
+    return JSONResponse(content={
+        "id": result["id"],
+        "date": result["date"],
+        "pdf_generated": result["pdf_generated"],
+        "data": result.get("data"),
+    })
+
+
+@app.post("/api/briefs/generate-and-send")
+async def generate_and_send_brief():
+    """Genera y distribuye un briefing (incluye envio por email)."""
+    if not brief_generator:
+        return JSONResponse(content={"error": "Brief generator no disponible"}, status_code=503)
+    result = await brief_generator.generate_and_distribute()
+    return JSONResponse(content=result)
+
+
+# ---- Brief Subscribers API ----
+
+class SubscriberRequest(BaseModel):
+    email: str
+    name: str = ""
+
+
+@app.get("/api/brief-subscribers")
+async def list_subscribers():
+    """Lista suscriptores del briefing diario."""
+    subs = await get_subscribers()
+    return JSONResponse(content=subs)
+
+
+@app.post("/api/brief-subscribers")
+async def create_subscriber(req: SubscriberRequest):
+    """Agrega un suscriptor al briefing diario."""
+    sub = await add_subscriber(req.email, req.name)
+    return JSONResponse(content=sub)
+
+
+@app.delete("/api/brief-subscribers/{sub_id}")
+async def delete_subscriber(sub_id: str):
+    """Elimina un suscriptor."""
+    deleted = await remove_subscriber(sub_id)
+    return JSONResponse(content={"status": "deleted" if deleted else "not_found"})
+
+
+@app.patch("/api/brief-subscribers/{sub_id}")
+async def toggle_subscriber_status(sub_id: str):
+    """Activa/desactiva un suscriptor."""
+    result = await toggle_subscriber(sub_id)
+    if not result:
+        return JSONResponse(content={"error": "Suscriptor no encontrado"}, status_code=404)
+    return JSONResponse(content=result)
+
+
+# ---- Calendar Events API ----
+
+class CalendarEventRequest(BaseModel):
+    title: str
+    description: str = ""
+    date: str  # YYYY-MM-DD
+    time: str = ""  # HH:MM
+    link: str = ""
+    category: str = "reunion"  # reunion, tarea, hito, otro
+
+
+class CalendarEventUpdateRequest(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    date: str | None = None
+    time: str | None = None
+    link: str | None = None
+    category: str | None = None
+    status: str | None = None  # pendiente, en_proceso, finalizado
+
+
+@app.get("/api/calendar/events")
+async def list_calendar_events(limit: int = Query(100)):
+    """Lista eventos personalizados del calendario."""
+    events = await get_calendar_events(limit=limit)
+    return JSONResponse(content=events)
+
+
+@app.post("/api/calendar/events")
+async def create_new_calendar_event(req: CalendarEventRequest):
+    """Crea un nuevo evento en el calendario."""
+    event = await create_calendar_event(req.model_dump())
+    return JSONResponse(content=event)
+
+
+@app.get("/api/calendar/events/{event_id}")
+async def get_single_calendar_event(event_id: str):
+    """Obtiene un evento especifico."""
+    event = await get_calendar_event_by_id(event_id)
+    if not event:
+        return JSONResponse(content={"error": "Evento no encontrado"}, status_code=404)
+    return JSONResponse(content=event)
+
+
+@app.patch("/api/calendar/events/{event_id}")
+async def update_single_calendar_event(event_id: str, req: CalendarEventUpdateRequest):
+    """Actualiza un evento (titulo, descripcion, estado, etc)."""
+    result = await update_calendar_event(event_id, req.model_dump(exclude_none=True))
+    if not result:
+        return JSONResponse(content={"error": "Evento no encontrado"}, status_code=404)
+    return JSONResponse(content=result)
+
+
+@app.delete("/api/calendar/events/{event_id}")
+async def delete_single_calendar_event(event_id: str):
+    """Elimina un evento del calendario."""
+    deleted = await delete_calendar_event(event_id)
+    return JSONResponse(content={"status": "deleted" if deleted else "not_found"})
+
+
+# ---- Orchestrator Telemetry API (Centro Neural) ----
+
+@app.get("/api/orchestrator/stream")
+async def orchestrator_telemetry_stream():
+    """SSE stream de telemetria del orquestador para el Centro Neural."""
+    queue = asyncio.Queue(maxsize=200)
+    orchestrator_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            for evt in recent_events:
+                yield {"event": "telemetry", "data": json.dumps(evt, ensure_ascii=False, default=str)}
+            while True:
+                payload = await queue.get()
+                yield {"event": "telemetry", "data": payload}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in orchestrator_subscribers:
+                orchestrator_subscribers.remove(queue)
+
+    return EventSourceResponse(
+        event_generator(),
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/orchestrator/stats")
+async def orchestrator_stats():
+    """Stats diarios + datos de divisiones/agentes para el Centro Neural."""
+    stats = get_daily_stats()
+
+    # Enrich with real persisted counts so stats survive restarts
+    try:
+        from datetime import datetime as _dt, timezone as _tz
+        today_start = _dt.now(_tz.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+
+        # Alerts: count today's alerts from storage
+        all_alerts = await get_alerts(limit=200)
+        db_alerts = sum(1 for a in all_alerts if a.get("timestamp", "") >= today_start)
+        if db_alerts > stats["alerts_generated"]:
+            stats["alerts_generated"] = db_alerts
+
+        # Compliance: count today's compliance activities
+        compliance_activities = await get_recent_activities(
+            limit=200, action="compliance_audit"
+        )
+        db_compliance = sum(1 for a in compliance_activities if a.get("started_at", "") >= today_start)
+        if db_compliance > stats["compliance_checks"]:
+            stats["compliance_checks"] = db_compliance
+    except Exception:
+        pass
+
+    grouped = orchestrator.get_agents_by_division() if orchestrator else {}
+    divisions = []
+    for div_id, agents in grouped.items():
+        div_meta = DIVISIONS.get(div_id, {})
+        divisions.append({
+            "id": div_id,
+            "name": div_meta.get("name", div_id),
+            "color": div_meta.get("color", "#6B7280"),
+            "agent_count": len(agents),
+            "agents": [
+                {"id": a.id, "name": a.name, "emoji": a.emoji, "color": a.color}
+                for a in agents
+            ],
+        })
+    return JSONResponse(content={"stats": stats, "divisions": divisions})
+
+
+# ---- Activity Log API ----
+
+@app.get("/api/activity")
+async def list_activities(
+    limit: int = Query(50, ge=1, le=200),
+    agent_id: str | None = Query(None),
+    action: str | None = Query(None),
+    status: str | None = Query(None),
+):
+    """Timeline paginada de actividades de agentes proactivos."""
+    items = await get_recent_activities(limit, agent_id, action, status)
+    return JSONResponse(content=items)
+
+
+@app.get("/api/activity/stats")
+async def activity_stats_endpoint(hours: int = Query(24, ge=1, le=168)):
+    """Estadisticas agregadas de actividades."""
+    stats = await get_activity_stats(hours)
+    return JSONResponse(content=stats)
+
+
+@app.get("/api/activity/{activity_id}")
+async def activity_detail(activity_id: str):
+    """Detalle completo de una actividad."""
+    item = await get_activity_by_id(activity_id)
+    if not item:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=item)
+
+
+# ---- Scheduler Status API ----
+
+@app.get("/api/scheduler/status")
+async def scheduler_status():
+    """Estado del scheduler: jobs registrados y proximas ejecuciones."""
+    jobs = []
+    if campaign_scheduler and campaign_scheduler._scheduler.running:
+        for job in campaign_scheduler._scheduler.get_jobs():
+            jobs.append({
+                "id": job.id,
+                "name": job.name or job.id,
+                "next_run": job.next_run_time.isoformat() if job.next_run_time else None,
+            })
+    return JSONResponse(content={
+        "running": campaign_scheduler is not None,
+        "days_to_election": campaign_scheduler.days_to_election if campaign_scheduler else None,
+        "jobs": jobs,
+    })
+
+
+@app.get("/api/scheduler/history")
+async def scheduler_history(limit: int = Query(20, ge=1, le=100)):
+    """Historial de ejecuciones del scheduler."""
+    items = await get_recent_activities(limit, agent_id="scheduler")
+    return JSONResponse(content=items)
+
+
+# ---- Compliance Audit History ----
+
+@app.get("/api/compliance/audit/history")
+async def compliance_audit_history(limit: int = Query(10, ge=1, le=50)):
+    """Historial de auditorias de compliance."""
+    items = await get_audit_history(limit)
+    return JSONResponse(content=items)
+
+
 # ---- Health Check ----
 
 @app.get("/health")
@@ -500,6 +1022,9 @@ async def health():
     return JSONResponse(content={
         "status": "ok",
         "agents_loaded": len(orchestrator._agents) if orchestrator else 0,
+        "scheduler_active": campaign_scheduler is not None,
+        "compliance_engine_active": compliance_engine is not None,
+        "days_to_election": campaign_scheduler.days_to_election if campaign_scheduler else None,
     })
 
 

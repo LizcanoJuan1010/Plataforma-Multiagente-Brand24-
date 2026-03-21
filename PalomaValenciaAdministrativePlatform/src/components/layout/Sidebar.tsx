@@ -13,8 +13,12 @@ import {
   MessageSquare,
   ShieldAlert,
   Bot,
+  Brain,
   MessageCircle,
-  X
+  FileText,
+  Calendar,
+  X,
+  Siren
 } from "lucide-react";
 interface SidebarProps {
   isOpen: boolean;
@@ -30,7 +34,11 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
     { href: "/territorio", icon: Map, label: "Análisis Territorial" },
     { href: "/actores", icon: Users, label: "Directorio Político" },
     { href: "/comentarios", icon: MessageSquare, label: "Comentarios" },
+    { href: "/briefs", icon: FileText, label: "Briefing Diario" },
+    { href: "/calendario", icon: Calendar, label: "Calendario Electoral" },
     { href: "/paloma-os", icon: Bot, label: "Agentes IA" },
+    { href: "/paloma-os/neural-center", icon: Brain, label: "Centro Neural" },
+    { href: "/alertas", icon: Siren, label: "Centro de Alertas" },
     { href: "/whatsapp", icon: MessageCircle, label: "WhatsApp" },
     ...(session?.user?.role === 'Jefe_Campana' ? [
       { href: "/seguridad", icon: ShieldAlert, label: "Seguridad y Accesos" }

@@ -84,6 +84,36 @@ export interface CrisisAlert {
   status: "new" | "acknowledged" | "resolved";
   keywords?: string[];
   senderName?: string;
+  // Monitor-specific fields (present when from proactive monitor)
+  source_type?: "rss" | "trends" | "web_search";
+  source_name?: string;
+  source_url?: string;
+  sentiment?: "positive" | "negative" | "neutral";
+  sentiment_score?: number;
+  entities?: string[];
+  monitor_keywords?: string[];
+  monitor_score?: number;
+}
+
+export interface MonitorAlert {
+  id: string;
+  agent_id: string;
+  agent_name: string;
+  title: string;
+  message: string;
+  severity: string;
+  severity_num?: number;
+  category: string;
+  timestamp: string;
+  read: boolean;
+  source_type?: "rss" | "trends" | "web_search";
+  source_name?: string;
+  source_url?: string;
+  sentiment?: "positive" | "negative" | "neutral";
+  sentiment_score?: number;
+  entities?: string[];
+  monitor_keywords?: string[];
+  monitor_score?: number;
 }
 
 export interface ChatbotConversation {

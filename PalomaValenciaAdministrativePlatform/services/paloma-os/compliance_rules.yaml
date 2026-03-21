@@ -1,0 +1,107 @@
+# ============================================================
+# PalomaOS - Reglas de Cumplimiento Electoral (Ley 996)
+# Reglas fecha-dependientes para auditoria proactiva
+# ============================================================
+
+rules:
+  - id: "propaganda_horario"
+    name: "Restriccion horaria de propaganda"
+    description: "La propaganda electoral solo esta permitida entre las 7:00 AM y las 10:00 PM segun Ley 996."
+    active_from: "2026-03-01"
+    active_until: "2026-05-31"
+    check_type: "time_window"
+    params:
+      allowed_start_hour: 7
+      allowed_end_hour: 22
+    severity: "warning"
+
+  - id: "silencio_electoral"
+    name: "Silencio electoral total"
+    description: "Prohibida toda propaganda electoral 48 horas antes de las elecciones. Ninguna comunicacion de campana puede ser enviada."
+    active_from: "2026-05-29"
+    active_until: "2026-05-31"
+    check_type: "full_block"
+    blocked_keywords:
+      - "vota"
+      - "voten"
+      - "candidata"
+      - "candidato"
+      - "campana"
+      - "campaña"
+      - "elige"
+      - "elijan"
+      - "apoya"
+      - "apoyen"
+      - "paloma valencia"
+      - "centro democratico"
+    severity: "critical"
+
+  - id: "encuestas_prohibidas"
+    name: "Prohibicion publicacion de encuestas"
+    description: "Prohibido publicar, difundir o comentar encuestas electorales en los 7 dias previos a elecciones."
+    active_from: "2026-05-24"
+    active_until: "2026-05-31"
+    check_type: "keyword_block"
+    blocked_keywords:
+      - "encuesta"
+      - "sondeo"
+      - "intencion de voto"
+      - "medicion"
+      - "porcentaje de apoyo"
+      - "puntos en las encuestas"
+      - "ventaja en encuestas"
+    severity: "critical"
+
+  - id: "recursos_publicos"
+    name: "Prohibicion uso de recursos publicos"
+    description: "Prohibido referenciar o prometer uso de bienes o recursos del Estado en propaganda electoral."
+    active_from: "2026-01-01"
+    active_until: "2026-05-31"
+    check_type: "keyword_block"
+    blocked_keywords:
+      - "presupuesto nacional"
+      - "recursos del estado"
+      - "entidad publica"
+      - "funcionario publico"
+      - "dinero del gobierno"
+      - "fondos publicos"
+    severity: "warning"
+
+  - id: "menores_de_edad"
+    name: "Proteccion de menores en propaganda"
+    description: "Prohibido utilizar imagenes, nombres o referencias a menores de edad en material de campana."
+    active_from: "2026-01-01"
+    active_until: "2026-05-31"
+    check_type: "keyword_block"
+    blocked_keywords:
+      - "ninos en campana"
+      - "menores apoyan"
+      - "estudiantes de colegio apoyan"
+    severity: "warning"
+
+  - id: "compra_de_votos"
+    name: "Prohibicion compra de votos"
+    description: "Cualquier referencia a incentivos materiales a cambio de votos esta prohibida."
+    active_from: "2026-01-01"
+    active_until: "2026-05-31"
+    check_type: "keyword_block"
+    blocked_keywords:
+      - "regalo a cambio"
+      - "te damos si votas"
+      - "incentivo por votar"
+      - "bonificacion electoral"
+      - "pago por voto"
+    severity: "critical"
+
+  - id: "difamacion_opositores"
+    name: "Restriccion de difamacion"
+    description: "Prohibidas las acusaciones falsas o difamatorias contra otros candidatos sin fundamento."
+    active_from: "2026-01-01"
+    active_until: "2026-05-31"
+    check_type: "keyword_block"
+    blocked_keywords:
+      - "corrupto comprobado"
+      - "criminal confirmado"
+      - "ladron probado"
+      - "narcotrafico confirmado"
+    severity: "warning"

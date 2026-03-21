@@ -175,7 +175,7 @@ export default function ChatbotPage() {
               {/* Messages */}
               <div className="flex-1 p-4 space-y-3 max-h-[500px] overflow-y-auto">
                 {messages.map((msg, i) => (
-                  <div key={i} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
+                  <div key={`${msg.timestamp}-${msg.direction}-${i}`} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
                     <div className={`max-w-[75%] px-4 py-3 rounded-2xl text-sm ${
                       msg.direction === "outbound"
                         ? "bg-[#25D366]/10 border border-[#25D366]/20"

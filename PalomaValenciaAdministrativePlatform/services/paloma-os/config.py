@@ -36,6 +36,13 @@ OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
 OPENAI_API_BASE: str = os.getenv("OPENAI_API_BASE", "https://api.deepseek.com/v1")
 MODEL_NAME: str = os.getenv("MODEL_NAME", "deepseek-chat")
 
+# Resend (email delivery)
+RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
+RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "PalomaOS <briefing@paloma-os.com>")
+
+# Campaign
+ELECTION_DATE: str = os.getenv("ELECTION_DATE", "2026-05-31")
+
 
 def get_llm_client() -> AsyncOpenAI:
     """Crea un cliente AsyncOpenAI configurado para DeepSeek."""

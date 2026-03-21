@@ -6,7 +6,7 @@ import Link from "next/link";
 
 const quickActions = [
   { href: "/whatsapp/canal-directo", icon: Send, label: "Canal Directo", description: "Mensajeria directa con actores politicos", color: "#3B82F6" },
-  { href: "/whatsapp/war-room", icon: AlertTriangle, label: "War Room", description: "Centro de crisis en tiempo real", color: "#EF4444" },
+  { href: "/alertas", icon: AlertTriangle, label: "Centro de Alertas", description: "Centro de inteligencia y alertas en tiempo real", color: "#EF4444" },
   { href: "/whatsapp/chatbot", icon: Bot, label: "Chatbot", description: "Chatbot ciudadano con IA", color: "#25D366" },
   { href: "/whatsapp/compliance", icon: Shield, label: "Legal", description: "Cumplimiento normativo Ley 996", color: "#7C3AED" },
   { href: "/whatsapp/monitoreo", icon: Eye, label: "Monitoreo", description: "Monitoreo de grupos politicos", color: "#F59E0B" },

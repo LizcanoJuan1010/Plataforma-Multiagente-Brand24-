@@ -813,7 +813,7 @@ async def _google_trends_related(arguments: dict) -> str:
         return "Error: se requiere un keyword."
     geo = arguments.get("geo", "CO")
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
 
     async def _try_request(func, retries=2, delay=3):
         """Retry wrapper for Google Trends API calls with rate limit handling."""
