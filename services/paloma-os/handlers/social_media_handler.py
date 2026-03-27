@@ -1,0 +1,1143 @@
+"""
+PalomaOS - Handler de redes sociales.
+Recolecta menciones via DuckDuckGo/Selenium, analiza sentimiento con pysentimiento,
+gestiona cola de aprobacion de respuestas y broadcasting SSE.
+"""
+import asyncio
+import json
+import re
+import hashlib
+from collections import deque
+from datetime import datetime, timezone
+
+try:
+    from ddgs import DDGS
+except ImportError:
+    try:
+        from duckduckgo_search import DDGS
+    except ImportError:
+        DDGS = None
+
+try:
+    from pysentimiento import create_analyzer
+except ImportError:
+    create_analyzer = None
+
+from config import (
+    SOCIAL_MEDIA_KEYWORDS, SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS,
+    SOCIAL_MEDIA_POLL_INTERVAL, WAR_ROOM_PHONE,
+)
+from logger import get_logger
+
+logger = get_logger("social_media_handler")
+from storage.social_media_storage import (
+    save_comment, get_comments, save_pending_response,
+    get_pending_responses, approve_response, reject_response,
+    save_sentiment_aggregate, get_settings, update_settings,
+    is_human_approval_enabled,
+)
+
+# Reusar crisis detection de WhatsApp
+try:
+    from handlers.whatsapp_handler import CRISIS_PATTERN
+except ImportError:
+    CRISIS_PATTERN = re.compile(
+        r"escandalo|denuncia|fraude|corrupcion|soborno|fake\s*news|"
+        r"noticia\s+falsa|desinformacion|manipulacion|amenaza|hackeo|"
+        r"filtracion|video\s+comprometedor|audio\s+filtrado",
+        re.IGNORECASE,
+    )
+
+# Filtro de relevancia: solo guardar comentarios que mencionan temas de campaña
+_RELEVANCE_TERMS = re.compile(
+    # Paloma Valencia y campaña
+    r"paloma|valencia|confirmeza|confirmeza|con\s*firmeza|palomavalencia|"
+    r"paloma\s*presidenta|paloma\s*2026|"
+    # Partidos y movimientos
+    r"centro\s*democr|uribe|uribis|uribismo|duque|ivan\s*duque|"
+    r"pacto\s*hist|pacto\s*historico|colombia\s*humana|"
+    r"partido\s*conservador|partido\s*liberal|cambio\s*radical|"
+    r"verde\s*oxigeno|alianza\s*verde|polo\s*democr|"
+    r"coalicion|nueva\s*fuerza|team\s*colombia|"
+    # Candidatos y figuras politicas
+    r"petro|gustavo\s*petro|cepeda|ivan\s*cepeda|"
+    r"fico\s*gutierrez|gutierrez|abelardo|espriella|"
+    r"fajardo|sergio\s*fajardo|galán|galan|claudia\s*lopez|"
+    r"maria\s*fernanda\s*cabal|cabal|zuluaga|oscar\s*ivan|"
+    r"vargas\s*lleras|german\s*vargas|roy\s*barreras|"
+    r"francia\s*marquez|benedetti|char|dilian|"
+    # Gobierno e instituciones
+    r"gobierno|president|ministr|congres|senado|camara|"
+    r"registradur|CNE|consejo\s*electoral|procuradur|contralor|fiscal|"
+    # Temas electorales
+    r"campana|candidat|eleccion|elecci|votacion|votar|primera\s*vuelta|"
+    r"segunda\s*vuelta|encuesta|tarjeton|inscripcion|"
+    # Temas de campaña clave
+    r"seguridad|inseguridad|econom|reforma|impuesto|tributari|"
+    r"corrupcion|paz\s*total|narcotrafic|extradicion|"
+    r"EPS|salud|pension|educacion|empleo|desempleo|"
+    r"migracion|venezolan|frontera|"
+    r"miner[io]|fracking|ambiental|glifosato|"
+    # Medios y opinion
+    r"derecha|izquierda|oposicion|oficialismo|"
+    r"fake\s*news|desinformacion|manipulacion",
+    re.IGNORECASE,
+)
+
+# ---- Deteccion de entidades politicas para sentimiento por tema ----
+POLITICAL_ENTITIES = {
+    "paloma_valencia": {
+        "label": "Paloma Valencia",
+        "pattern": re.compile(
+            r"paloma|valencia|confirmeza|con\s*firmeza|palomavalencia|paloma\s*2026",
+            re.IGNORECASE,
+        ),
+    },
+    "centro_democratico": {
+        "label": "Centro Democrático",
+        "pattern": re.compile(
+            r"centro\s*democr|uribe|uribis|uribismo|duque|ivan\s*duque|"
+            r"maria\s*fernanda\s*cabal|cabal|zuluaga|oscar\s*ivan",
+            re.IGNORECASE,
+        ),
+    },
+    "pacto_historico": {
+        "label": "Pacto Histórico",
+        "pattern": re.compile(
+            r"pacto\s*hist|colombia\s*humana|progresismo|progresista",
+            re.IGNORECASE,
+        ),
+    },
+    "gustavo_petro": {
+        "label": "Gustavo Petro",
+        "pattern": re.compile(
+            r"petro|gustavo\s*petro|presidente\s*petro|gobierno\s*petro",
+            re.IGNORECASE,
+        ),
+    },
+    "ivan_cepeda": {
+        "label": "Iván Cepeda",
+        "pattern": re.compile(
+            r"ivan\s*cepeda|cepeda\s*candidat|cepeda\s*president|senador\s*cepeda|"
+            r"cepeda\s*castro|cepeda\s*pacto|cepeda\s*izquierda|cepeda\s*petro|"
+            r"(?<!\w)cepeda(?!\w)(?!.*(?:lorna|actriz|famosos|casa\s*de))",
+            re.IGNORECASE,
+        ),
+    },
+    "fico_gutierrez": {
+        "label": "Fico Gutiérrez",
+        "pattern": re.compile(
+            r"fico|gutierrez\s*president|fico\s*gutierrez",
+            re.IGNORECASE,
+        ),
+    },
+    "sergio_fajardo": {
+        "label": "Sergio Fajardo",
+        "pattern": re.compile(r"fajardo|sergio\s*fajardo", re.IGNORECASE),
+    },
+    "vargas_lleras": {
+        "label": "Germán Vargas Lleras",
+        "pattern": re.compile(
+            r"vargas\s*lleras|german\s*vargas",
+            re.IGNORECASE,
+        ),
+    },
+    "seguridad": {
+        "label": "Seguridad",
+        "pattern": re.compile(
+            r"seguridad|inseguridad|homicidio|hurto|robo|narcotrafic|extradicion|"
+            r"policia|ejercito|fuerza\s*publica|crimen",
+            re.IGNORECASE,
+        ),
+    },
+    "economia": {
+        "label": "Economía",
+        "pattern": re.compile(
+            r"econom|impuesto|tributari|inflacion|desempleo|empleo|dolar|"
+            r"reforma\s*tributar|salario|costo\s*de\s*vida|pobreza",
+            re.IGNORECASE,
+        ),
+    },
+    "paz_total": {
+        "label": "Paz Total",
+        "pattern": re.compile(
+            r"paz\s*total|proceso\s*de\s*paz|dialogo|negociacion|guerrilla|ELN|FARC|"
+            r"disidencia|cese\s*al\s*fuego",
+            re.IGNORECASE,
+        ),
+    },
+    "salud_eps": {
+        "label": "Salud / EPS",
+        "pattern": re.compile(
+            r"EPS|salud|reforma\s*salud|hospital|pension|sistema\s*de\s*salud",
+            re.IGNORECASE,
+        ),
+    },
+    "corrupcion": {
+        "label": "Corrupción",
+        "pattern": re.compile(
+            r"corrupcion|corrupto|robar|peculado|soborno|clientelism|mermelada",
+            re.IGNORECASE,
+        ),
+    },
+}
+
+
+def detect_entities(text: str) -> list[str]:
+    """Detecta qué entidades políticas se mencionan en un texto."""
+    return [
+        entity_id
+        for entity_id, entity in POLITICAL_ENTITIES.items()
+        if entity["pattern"].search(text)
+    ]
+
+
+# ---- In-memory state ----
+
+# SSE subscribers para comentarios en tiempo real
+social_media_subscribers: list[asyncio.Queue] = []
+
+# SSE subscribers para respuestas pendientes
+pending_response_subscribers: list[asyncio.Queue] = []
+
+# Buffer de items recientes para nuevos SSE subscribers
+recent_social_items: deque = deque(maxlen=100)
+
+# SSE subscribers para alertas del War Room (crisis, high-severity)
+war_room_alert_subscribers: list[asyncio.Queue] = []
+
+# Buffer de alertas recientes del War Room para nuevos SSE subscribers
+recent_war_room_alerts: deque = deque(maxlen=50)
+
+# Deduplicacion con bounded cache (evita memory leak)
+from collections import OrderedDict
+
+class _BoundedSet:
+    """Set con tamano maximo. Elimina los mas viejos al exceder."""
+    def __init__(self, maxsize: int = 5000):
+        self._data: OrderedDict[str, None] = OrderedDict()
+        self._maxsize = maxsize
+
+    def __contains__(self, key: str) -> bool:
+        return key in self._data
+
+    def add(self, key: str):
+        if key in self._data:
+            self._data.move_to_end(key)
+        else:
+            self._data[key] = None
+            if len(self._data) > self._maxsize:
+                self._data.popitem(last=False)
+
+_seen_ids = _BoundedSet(maxsize=5000)
+
+# Persistencia de IDs de deduplicacion para sobrevivir reinicios
+from pathlib import Path as _Path
+_SEEN_IDS_FILE = _Path("social_media_data/seen_ids.json")
+_seen_ids_counter = 0  # Contador para guardar cada N inserciones
+
+def _load_seen_ids():
+    """Carga IDs vistos de disco al iniciar."""
+    if _SEEN_IDS_FILE.exists():
+        try:
+            with open(_SEEN_IDS_FILE) as f:
+                ids = json.load(f)
+            for id_ in ids[-5000:]:
+                _seen_ids.add(id_)
+            logger.info(f"[Social] Cargados {len(ids)} IDs de dedup desde disco")
+        except Exception as e:
+            logger.warning(f"[Social] Error cargando seen_ids: {e}")
+
+def _save_seen_ids():
+    """Persiste IDs vistos a disco."""
+    try:
+        ids = list(_seen_ids._data.keys())
+        _SEEN_IDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _SEEN_IDS_FILE.with_suffix(".tmp")
+        with open(tmp, "w") as f:
+            json.dump(ids, f)
+        tmp.replace(_SEEN_IDS_FILE)
+    except Exception as e:
+        logger.warning(f"[Social] Error guardando seen_ids: {e}")
+
+_load_seen_ids()
+
+
+# ---- Sentiment Analysis ----
+
+_sentiment_analyzer = None
+
+
+def _get_sentiment_analyzer():
+    """Lazy-init del analizador de sentimiento (pysentimiento)."""
+    global _sentiment_analyzer
+    if _sentiment_analyzer is not None:
+        return _sentiment_analyzer
+    if create_analyzer is None:
+        return None
+    try:
+        _sentiment_analyzer = create_analyzer(task="sentiment", lang="es")
+        logger.info("[Social] Analizador de sentimiento cargado (pysentimiento)")
+        return _sentiment_analyzer
+    except Exception as e:
+        logger.error(f"[Social] Error cargando pysentimiento: {e}", exc_info=True)
+        return None
+
+
+def analyze_sentiment(text: str) -> dict:
+    """Analiza sentimiento de un texto. Retorna {label, scores}."""
+    analyzer = _get_sentiment_analyzer()
+    if analyzer is None:
+        return {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
+    try:
+        result = analyzer.predict(text)
+        return {
+            "label": result.output,
+            "scores": {
+                "POS": round(result.probas.get("POS", 0), 3),
+                "NEG": round(result.probas.get("NEG", 0), 3),
+                "NEU": round(result.probas.get("NEU", 0), 3),
+            },
+        }
+    except Exception:
+        return {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
+
+
+def analyze_batch_sentiment(texts: list[str]) -> list[dict]:
+    """Analiza sentimiento de multiples textos."""
+    return [analyze_sentiment(t) for t in texts]
+
+
+def _sentiment_label_to_str(label: str) -> str:
+    """Convierte label de pysentimiento a formato legible."""
+    return {"POS": "positive", "NEG": "negative", "NEU": "neutral"}.get(label, "neutral")
+
+
+# ---- Platform Detection ----
+
+_PLATFORM_PATTERNS = {
+    "twitter": re.compile(r"(twitter\.com|x\.com)", re.IGNORECASE),
+    "instagram": re.compile(r"instagram\.com", re.IGNORECASE),
+    "facebook": re.compile(r"facebook\.com", re.IGNORECASE),
+    "tiktok": re.compile(r"tiktok\.com", re.IGNORECASE),
+    "youtube": re.compile(r"(youtube\.com|youtu\.be)", re.IGNORECASE),
+    "linkedin": re.compile(r"linkedin\.com", re.IGNORECASE),
+}
+
+PLATFORM_SITES = {
+    "twitter": "site:twitter.com OR site:x.com",
+    "instagram": "site:instagram.com",
+    "facebook": "site:facebook.com",
+    "tiktok": "site:tiktok.com",
+    "youtube": "site:youtube.com",
+    "linkedin": "site:linkedin.com",
+}
+
+
+def _detect_platform(url: str) -> str:
+    """Detecta la plataforma a partir de la URL."""
+    for platform, pattern in _PLATFORM_PATTERNS.items():
+        if pattern.search(url):
+            return platform
+    return "unknown"
+
+
+def _extract_author(title: str, url: str) -> str:
+    """Intenta extraer el nombre del autor del titulo o URL."""
+    # Twitter: "Nombre (@handle) / X"
+    match = re.search(r"(.+?)\s*\(@(\w+)\)", title)
+    if match:
+        return f"@{match.group(2)}"
+    # Patron generico "Autor - Plataforma" o "Autor | Plataforma"
+    for sep in [" - ", " | ", " · "]:
+        if sep in title:
+            return title.split(sep)[0].strip()
+    return "desconocido"
+
+
+def _generate_comment_id(url: str, text: str) -> str:
+    """Genera un ID determinista para deduplicacion."""
+    raw = f"{url}:{text[:100]}"
+    return hashlib.md5(raw.encode()).hexdigest()[:12]
+
+
+# ---- Collection ----
+
+def _sync_search(query: str, max_results: int = 10) -> list[dict]:
+    """Busqueda sincrona via DuckDuckGo (fallback)."""
+    if DDGS is None:
+        return []
+    try:
+        with DDGS() as ddgs:
+            return list(ddgs.text(query, max_results=max_results))
+    except Exception as e:
+        logger.error(f"[Social] Error en busqueda: {e}", exc_info=True)
+        return []
+
+
+async def _process_and_store(comment: dict) -> dict | None:
+    """Procesa un comentario: dedup, sentiment, crisis, store, broadcast."""
+    text = comment.get("text", "")
+    if not text:
+        return None
+
+    cid = comment.get("id") or _generate_comment_id(comment.get("url", ""), text)
+    comment["id"] = cid
+
+    # Deduplicacion (bounded set, sin memory leak)
+    if cid in _seen_ids:
+        return None
+    _seen_ids.add(cid)
+
+    # Persistir IDs cada 50 inserciones
+    global _seen_ids_counter
+    _seen_ids_counter += 1
+    if _seen_ids_counter % 50 == 0:
+        _save_seen_ids()
+
+    # Filtro de relevancia: descartar comentarios que no mencionan temas de campaña
+    if not _RELEVANCE_TERMS.search(text):
+        return None
+
+    # Sentiment
+    sentiment_result = analyze_sentiment(text)
+    comment["sentiment"] = _sentiment_label_to_str(sentiment_result["label"])
+    comment["sentiment_score"] = sentiment_result["scores"].get(sentiment_result["label"], 0.5)
+    comment["sentiment_scores"] = sentiment_result["scores"]
+
+    # Deteccion de entidades politicas
+    comment["entities"] = detect_entities(text)
+
+    # Crisis
+    comment["is_crisis"] = bool(CRISIS_PATTERN.search(text))
+    comment.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
+
+    save_comment(comment)
+    await _broadcast_social_item(comment)
+
+    # Trigger War Room alert on crisis detection
+    if comment["is_crisis"]:
+        platform = comment.get("platform", "desconocida")
+        author = comment.get("author", "desconocido")
+        snippet = text[:200] + ("..." if len(text) > 200 else "")
+        send_war_room_alert(
+            f"Crisis detectada en {platform} por {author}:\n{snippet}",
+            severity="alta",
+        )
+
+    return comment
+
+
+async def _collect_twitter_mcp(keywords: list[str], max_results: int) -> list[dict]:
+    """Recolecta de Twitter via MCP server (twscrape)."""
+    try:
+        from core.tools import _mcp_manager
+    except ImportError:
+        logger.warning("[Social] No se pudo importar _mcp_manager de tools")
+        return []
+
+    if not _mcp_manager or "twitter_search" not in getattr(_mcp_manager, "_tools", {}):
+        return []
+
+    comments = []
+    for keyword in keywords:
+        try:
+            raw = await _mcp_manager.call_tool("twitter_search", {"query": keyword, "limit": max_results})
+            if not raw or raw.startswith("Error:"):
+                continue
+            # Parsear los resultados del MCP (formato texto)
+            for block in raw.split("\n\n---\n\n"):
+                if not block.strip() or block.startswith("##"):
+                    continue
+                lines = block.strip().split("\n")
+                author = "desconocido"
+                text = ""
+                url = ""
+                tweet_id = ""
+                for line in lines:
+                    if line.startswith("@"):
+                        author = line.split(" ")[0]
+                    elif line.startswith("URL:"):
+                        url = line.replace("URL:", "").strip()
+                    elif "ID:" in line and "|" in line:
+                        parts = line.split("|")
+                        for p in parts:
+                            p = p.strip()
+                            if p.startswith("ID:"):
+                                tweet_id = p.replace("ID:", "").strip()
+                    elif not line.startswith("##"):
+                        text += line + " "
+
+                text = text.strip()
+                if text and len(text) > 10:
+                    comments.append({
+                        "platform": "twitter",
+                        "author": author,
+                        "text": text[:500],
+                        "url": url,
+                        "tweet_id": tweet_id,
+                        "keyword": keyword,
+                    })
+        except Exception as e:
+            logger.error(f"[Social] Twitter MCP error para '{keyword}': {e}", exc_info=True)
+    return comments
+
+
+async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[dict]:
+    """Recolecta comentarios de YouTube via API nativa.
+    Itera sobre YOUTUBE_MONITOR_CHANNELS (lista de canales) + YOUTUBE_CHANNEL_ID (canal propio).
+    """
+    try:
+        from core.tools import _get_youtube_service
+        from config import YOUTUBE_CHANNEL_ID, YOUTUBE_MONITOR_CHANNELS
+    except ImportError:
+        logger.warning("[Social] YouTube imports no disponibles")
+        return []
+
+    yt = _get_youtube_service()
+    if yt is None:
+        return []
+
+    # Construir lista de canales a monitorear
+    channel_ids = list(YOUTUBE_MONITOR_CHANNELS)
+    if YOUTUBE_CHANNEL_ID and YOUTUBE_CHANNEL_ID not in channel_ids:
+        channel_ids.append(YOUTUBE_CHANNEL_ID)
+
+    if not channel_ids:
+        logger.warning("[Social] YouTube: sin canales configurados (YOUTUBE_MONITOR_CHANNELS / YOUTUBE_CHANNEL_ID)")
+        return []
+
+    loop = asyncio.get_running_loop()
+    comments = []
+    per_channel_max = max(2, max_results // len(channel_ids))
+
+    for channel_id in channel_ids:
+        for keyword in keywords:
+            try:
+                params = {
+                    "part": "snippet",
+                    "searchTerms": keyword,
+                    "maxResults": per_channel_max,
+                    "textFormat": "plainText",
+                    "allThreadsRelatedToChannelId": channel_id,
+                }
+                request = yt.commentThreads().list(**params)
+                response = await loop.run_in_executor(None, request.execute)
+                for item in response.get("items", []):
+                    top_comment = item.get("snippet", {}).get("topLevelComment", {})
+                    s = top_comment.get("snippet", {})
+                    vid = s.get("videoId", "")
+                    cid = top_comment.get("id", "")
+                    text = s.get("textDisplay", "")
+                    if not text:
+                        continue
+                    comments.append({
+                        "id": cid,
+                        "platform": "youtube",
+                        "author": s.get("authorDisplayName", "?"),
+                        "text": text,
+                        "url": f"https://youtube.com/watch?v={vid}" if vid else "",
+                        "comment_id": cid,
+                        "keyword": keyword,
+                    })
+            except Exception as e:
+                logger.error(f"[Social] YouTube API error canal={channel_id} keyword='{keyword}': {e}")
+    logger.info(f"[Social] YouTube: {len(comments)} comentarios de {len(channel_ids)} canales")
+    return comments
+
+
+async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]:
+    """
+    Recolecta contenido de Facebook/Instagram.
+    - Si hay Page ID y token: usa Graph API para comentarios de pagina propia.
+    - Si no: usa busqueda publica via DuckDuckGo (site:facebook.com / site:instagram.com).
+    """
+    try:
+        from config import FACEBOOK_PAGE_ID, FACEBOOK_PAGE_ACCESS_TOKEN, INSTAGRAM_BUSINESS_ACCOUNT_ID
+    except ImportError:
+        FACEBOOK_PAGE_ID = ""
+        FACEBOOK_PAGE_ACCESS_TOKEN = ""
+        INSTAGRAM_BUSINESS_ACCOUNT_ID = ""
+
+    comments = []
+    has_page_api = bool(FACEBOOK_PAGE_ACCESS_TOKEN)
+
+    # --- Graph API (si hay credenciales) ---
+    if has_page_api:
+        try:
+            import httpx
+        except ImportError:
+            logger.warning("[Social] httpx no instalado, Meta API no disponible")
+            has_page_api = False
+
+        if has_page_api:
+            base = "https://graph.facebook.com/v19.0"
+            try:
+                async with httpx.AsyncClient(timeout=20) as client:
+                    if FACEBOOK_PAGE_ID:
+                        try:
+                            resp = await client.get(
+                                f"{base}/{FACEBOOK_PAGE_ID}/posts",
+                                params={
+                                    "access_token": FACEBOOK_PAGE_ACCESS_TOKEN,
+                                    "fields": "id,message,comments.limit(20){id,message,from,created_time,like_count}",
+                                    "limit": "5",
+                                },
+                            )
+                            if resp.status_code == 200:
+                                data = resp.json()
+                                for post in data.get("data", []):
+                                    for c in post.get("comments", {}).get("data", []):
+                                        cid = c.get("id", "")
+                                        text = c.get("message", "")
+                                        if not text:
+                                            continue
+                                        comments.append({
+                                            "id": cid,
+                                            "platform": "facebook",
+                                            "author": c.get("from", {}).get("name", "?"),
+                                            "text": text,
+                                            "url": f"https://facebook.com/{cid}" if cid else "",
+                                            "comment_id": cid,
+                                            "keyword": "page_comment",
+                                        })
+                            else:
+                                logger.warning(f"[Social] Facebook API status {resp.status_code}: {resp.text[:200]}")
+                        except Exception as e:
+                            logger.error(f"[Social] Facebook API error: {e}", exc_info=True)
+
+                    if INSTAGRAM_BUSINESS_ACCOUNT_ID:
+                        try:
+                            resp = await client.get(
+                                f"{base}/{INSTAGRAM_BUSINESS_ACCOUNT_ID}/media",
+                                params={
+                                    "access_token": FACEBOOK_PAGE_ACCESS_TOKEN,
+                                    "fields": "id,caption,comments.limit(20){id,text,username,timestamp,like_count}",
+                                    "limit": "5",
+                                },
+                            )
+                            if resp.status_code == 200:
+                                data = resp.json()
+                                for post in data.get("data", []):
+                                    for c in post.get("comments", {}).get("data", []):
+                                        cid = c.get("id", "")
+                                        text = c.get("text", "")
+                                        if not text:
+                                            continue
+                                        comments.append({
+                                            "id": cid,
+                                            "platform": "instagram",
+                                            "author": f"@{c.get('username', '?')}",
+                                            "text": text,
+                                            "url": "",
+                                            "comment_id": cid,
+                                            "keyword": "media_comment",
+                                        })
+                            else:
+                                logger.warning(f"[Social] Instagram API status {resp.status_code}: {resp.text[:200]}")
+                        except Exception as e:
+                            logger.error(f"[Social] Instagram API error: {e}", exc_info=True)
+            except Exception as e:
+                logger.error(f"[Social] Meta API client error: {e}", exc_info=True)
+
+    # --- Monitoreo de cuentas publicas especificas ---
+    try:
+        from config import META_MONITOR_FB_PAGES, META_MONITOR_IG_ACCOUNTS
+    except ImportError:
+        META_MONITOR_FB_PAGES = []
+        META_MONITOR_IG_ACCOUNTS = []
+
+    loop = asyncio.get_event_loop()
+
+    # Facebook: buscar posts recientes de cuentas publicas
+    for page_slug in META_MONITOR_FB_PAGES:
+        query = f'site:facebook.com/{page_slug}'
+        results = await loop.run_in_executor(None, _sync_search, query, max_results)
+        for r in results:
+            url = r.get("href", "")
+            title = r.get("title", "")
+            body = r.get("body", "")
+            text = f"{title} {body}".strip()
+            if text:
+                comments.append({
+                    "platform": "facebook",
+                    "author": page_slug,
+                    "text": text,
+                    "url": url,
+                    "keyword": f"@{page_slug}",
+                    "source": "public_page_monitor",
+                })
+
+    # Instagram: buscar posts recientes de cuentas publicas
+    for ig_account in META_MONITOR_IG_ACCOUNTS:
+        query = f'site:instagram.com/{ig_account}'
+        results = await loop.run_in_executor(None, _sync_search, query, max_results)
+        for r in results:
+            url = r.get("href", "")
+            title = r.get("title", "")
+            body = r.get("body", "")
+            text = f"{title} {body}".strip()
+            if text:
+                comments.append({
+                    "platform": "instagram",
+                    "author": f"@{ig_account}",
+                    "text": text,
+                    "url": url,
+                    "keyword": f"@{ig_account}",
+                    "source": "public_account_monitor",
+                })
+
+    # --- Busqueda publica DDG por keywords (si no hay credenciales) ---
+    if not has_page_api:
+        for keyword in keywords[:3]:
+            for platform, site in [("facebook", "site:facebook.com"), ("instagram", "site:instagram.com")]:
+                query = f'{site} "{keyword}"'
+                results = await loop.run_in_executor(None, _sync_search, query, max_results)
+                for r in results:
+                    url = r.get("href", "")
+                    title = r.get("title", "")
+                    body = r.get("body", "")
+                    text = f"{title} {body}".strip()
+                    if text:
+                        comments.append({
+                            "platform": platform,
+                            "author": _extract_author(title, url),
+                            "text": text,
+                            "url": url,
+                            "keyword": keyword,
+                            "source": "ddg_public_search",
+                        })
+
+    logger.info(f"[Social] Meta: {len(comments)} resultados ({len(META_MONITOR_FB_PAGES)} FB pages, {len(META_MONITOR_IG_ACCOUNTS)} IG accounts)")
+    return comments
+
+
+async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_results: int) -> list[dict]:
+    """Fallback: recolecta via DuckDuckGo site: search."""
+    loop = asyncio.get_event_loop()
+    comments = []
+    for keyword in keywords:
+        for platform in platforms:
+            site_filter = PLATFORM_SITES.get(platform, "")
+            query = f'{site_filter} "{keyword}"'
+            results = await loop.run_in_executor(None, _sync_search, query, max_results)
+            for r in results:
+                url = r.get("href", "")
+                title = r.get("title", "")
+                body = r.get("body", "")
+                text = f"{title} {body}".strip()
+                if text:
+                    comments.append({
+                        "platform": _detect_platform(url) if platform == "all" else platform,
+                        "author": _extract_author(title, url),
+                        "text": text,
+                        "url": url,
+                        "keyword": keyword,
+                        "source": "ddg_fallback",
+                    })
+    return comments
+
+
+async def collect_social_mentions(
+    keywords: list[str] | None = None,
+    platforms: list[str] | None = None,
+    max_results: int = 20,
+) -> list[dict]:
+    """
+    Recolecta menciones de redes sociales usando multiples fuentes:
+    1. Twitter via MCP (twscrape) - busqueda real de tweets
+    2. YouTube via API v3 - comentarios reales
+    3. Meta (FB/IG) via Graph API - comentarios en pagina propia
+    4. DuckDuckGo fallback - para plataformas sin API
+    """
+    if keywords is None:
+        keywords = SOCIAL_MEDIA_KEYWORDS + SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS
+    if platforms is None:
+        platforms = ["twitter", "instagram", "facebook", "tiktok", "youtube"]
+
+    all_comments = []
+
+    # 1. Twitter (MCP con twscrape)
+    if "twitter" in platforms:
+        raw = await _collect_twitter_mcp(keywords, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # 2. YouTube (API v3 nativa)
+    if "youtube" in platforms:
+        raw = await _collect_youtube_api(keywords, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # 3. Meta (Facebook + Instagram via Graph API)
+    if "facebook" in platforms or "instagram" in platforms:
+        raw = await _collect_meta_api(keywords, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # 4. DuckDuckGo fallback para plataformas sin API configurada
+    ddg_platforms = [p for p in platforms if p in ("tiktok", "linkedin")]
+
+    # Twitter: fallback si MCP no esta disponible
+    try:
+        from core.tools import _mcp_manager as mcp
+        if "twitter" in platforms and (not mcp or "twitter_search" not in getattr(mcp, "_tools", {})):
+            ddg_platforms.append("twitter")
+    except ImportError:
+        if "twitter" in platforms:
+            ddg_platforms.append("twitter")
+
+    # YouTube: fallback si API Key no configurada
+    try:
+        from config import YOUTUBE_API_KEY as yt_key
+        if "youtube" in platforms and not yt_key:
+            ddg_platforms.append("youtube")
+    except ImportError:
+        if "youtube" in platforms:
+            ddg_platforms.append("youtube")
+
+    # Meta: _collect_meta_api ya maneja DDG fallback internamente,
+    # no necesita agregarse a ddg_platforms aqui.
+
+    if ddg_platforms:
+        raw = await _collect_ddg_fallback(keywords, ddg_platforms, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # Actualizar agregados de sentimiento del dia
+    if all_comments:
+        _update_daily_sentiment(all_comments)
+
+    logger.info(f"[Social] Recolectados {len(all_comments)} comentarios (Twitter MCP + YouTube API + Meta API + DDG fallback)")
+    return all_comments
+
+
+def _calc_sentiment_stats(comments: list[dict]) -> dict:
+    """Calcula estadísticas de sentimiento para una lista de comentarios."""
+    pos = sum(1 for c in comments if c.get("sentiment") == "positive")
+    neg = sum(1 for c in comments if c.get("sentiment") == "negative")
+    neu = sum(1 for c in comments if c.get("sentiment") == "neutral")
+    total = len(comments)
+    return {
+        "positive": pos,
+        "negative": neg,
+        "neutral": neu,
+        "total": total,
+        "positive_pct": round(pos / total * 100, 1) if total else 0,
+        "negative_pct": round(neg / total * 100, 1) if total else 0,
+        "neutral_pct": round(neu / total * 100, 1) if total else 0,
+    }
+
+
+def _update_daily_sentiment(new_comments: list[dict]):
+    """Actualiza estadísticas de sentimiento acumuladas del día completo.
+    Lee TODOS los comentarios del día (no solo el último ciclo) para dar
+    una foto precisa del sentimiento diario por entidad.
+    """
+    # Leer todos los comentarios de hoy (acumulado de todos los ciclos)
+    all_today = get_comments(days=1, limit=10000)
+
+    # Si los nuevos comentarios tienen entities pero los viejos no,
+    # re-detectar entidades para los que les falten
+    for c in all_today:
+        if "entities" not in c:
+            c["entities"] = detect_entities(c.get("text", ""))
+
+    total_today = len(all_today)
+    logger.info(f"[Social] Sentimiento diario: {total_today} comentarios acumulados hoy")
+
+    # Sentimiento general
+    general = _calc_sentiment_stats(all_today)
+
+    # Sentimiento por entidad
+    by_entity = {}
+    for entity_id, entity_info in POLITICAL_ENTITIES.items():
+        entity_comments = [
+            c for c in all_today
+            if entity_id in c.get("entities", [])
+        ]
+        if entity_comments:
+            stats = _calc_sentiment_stats(entity_comments)
+            stats["label"] = entity_info["label"]
+            by_entity[entity_id] = stats
+
+    general["by_entity"] = by_entity
+    general["total_accumulated"] = total_today
+    save_sentiment_aggregate(general)
+
+
+# ---- Response Queue ----
+
+async def queue_response(
+    original_comment: dict,
+    reply_text: str,
+    alternative_text: str = "",
+    justification: str = "",
+    risk_level: str = "medium",
+    compliance_result: dict | None = None,
+) -> dict:
+    """
+    Encola una respuesta para aprobacion (o aprueba automaticamente segun settings).
+    """
+    response = {
+        "original_comment": original_comment,
+        "proposed_reply": reply_text,
+        "alternative_reply": alternative_text,
+        "justification": justification,
+        "risk_level": risk_level,
+        "compliance_verdict": (compliance_result or {}).get("verdict", "NO_CHECK"),
+        "compliance_reason": (compliance_result or {}).get("reason", ""),
+    }
+
+    # Auto-aprobar respuestas a comentarios positivos si esta habilitado
+    settings = get_settings()
+    original_sentiment = original_comment.get("sentiment", "")
+    if (
+        settings.get("auto_respond_to_positive", False)
+        and original_sentiment == "positive"
+        and risk_level == "low"
+    ):
+        response_id = save_pending_response(response)
+        result = approve_response(response_id)
+        if result:
+            result["status"] = "auto_approved"
+            return result
+
+    if is_human_approval_enabled():
+        # Cola de aprobacion humana
+        response_id = save_pending_response(response)
+        response["id"] = response_id
+        response["status"] = "pending"
+        await _broadcast_pending_response(response)
+        return response
+    else:
+        # Auto-aprobar si pasa compliance
+        verdict = (compliance_result or {}).get("verdict", "APROBADO")
+        if verdict == "RECHAZADO":
+            response["status"] = "rejected_by_compliance"
+            return response
+        response_id = save_pending_response(response)
+        result = approve_response(response_id)
+        if result:
+            result["status"] = "auto_approved"
+            return result
+        response["status"] = "error"
+        return response
+
+
+async def publish_to_platform(response_data: dict) -> str:
+    """
+    Publica una respuesta aprobada en la plataforma correspondiente.
+    Usa call_tool() que maneja tanto tools nativas como MCP.
+    """
+    from core.tools import call_tool
+
+    comment = response_data.get("original_comment", {})
+    platform = comment.get("platform", "")
+    text = response_data.get("proposed_reply", "")
+
+    # Mapeo: plataforma -> (tool_name, arguments_builder)
+    platform_handlers = {
+        "twitter": lambda: (
+            "twitter_post_reply",
+            {"tweet_id": comment.get("tweet_id", ""), "text": text[:280]},
+            "tweet_id",
+        ),
+        "youtube": lambda: (
+            "youtube_post_reply",
+            {"comment_id": comment.get("comment_id", ""), "text": text},
+            "comment_id",
+        ),
+        "facebook": lambda: (
+            "facebook_reply_comment",
+            {"comment_id": comment.get("comment_id", ""), "message": text},
+            "comment_id",
+        ),
+        "instagram": lambda: (
+            "instagram_reply_comment",
+            {"comment_id": comment.get("comment_id", ""), "message": text},
+            "comment_id",
+        ),
+    }
+
+    if platform not in platform_handlers:
+        return f"platform_not_supported: {platform}"
+
+    try:
+        tool_name, arguments, required_field = platform_handlers[platform]()
+        parent_id = arguments.get(required_field, "")
+
+        if not parent_id:
+            return f"{platform}_no_{required_field}"
+
+        result = await call_tool(tool_name, arguments)
+        return f"{platform}_published: {result}"
+
+    except Exception as e:
+        logger.error(f"[Social] Error publicando en {platform}: {e}", exc_info=True)
+        return f"publish_error_{platform}: {e}"
+
+
+async def handle_approve(response_id: str) -> dict | None:
+    """Aprueba una respuesta pendiente y la publica en la plataforma."""
+    result = approve_response(response_id)
+    if result is None:
+        return None
+
+    # Intentar publicar en la plataforma
+    publish_result = await publish_to_platform(result)
+    result["publish_result"] = publish_result
+    logger.info(f"[Social] Respuesta {response_id} aprobada. Publicacion: {publish_result}")
+    return result
+
+
+async def handle_reject(response_id: str, reason: str = "") -> dict | None:
+    """Rechaza una respuesta pendiente."""
+    return reject_response(response_id, reason)
+
+
+# ---- SSE Broadcasting ----
+
+async def _broadcast_social_item(item: dict):
+    """Broadcast un nuevo comentario a todos los SSE subscribers."""
+    recent_social_items.append(item)
+    dead = []
+    for queue in social_media_subscribers:
+        try:
+            queue.put_nowait(item)
+        except asyncio.QueueFull:
+            dead.append(queue)
+    for q in dead:
+        if q in social_media_subscribers:
+            social_media_subscribers.remove(q)
+
+
+async def _broadcast_pending_response(response: dict):
+    """Broadcast una respuesta pendiente a subscribers de aprobacion."""
+    dead = []
+    for queue in pending_response_subscribers:
+        try:
+            queue.put_nowait(response)
+        except asyncio.QueueFull:
+            dead.append(queue)
+    for q in dead:
+        if q in pending_response_subscribers:
+            pending_response_subscribers.remove(q)
+
+
+# ---- War Room Alerts ----
+
+async def _broadcast_war_room_alert(alert: dict):
+    """Broadcast a war room alert to all SSE subscribers."""
+    recent_war_room_alerts.append(alert)
+    dead = []
+    for queue in war_room_alert_subscribers:
+        try:
+            queue.put_nowait(alert)
+        except asyncio.QueueFull:
+            dead.append(queue)
+    for q in dead:
+        if q in war_room_alert_subscribers:
+            war_room_alert_subscribers.remove(q)
+
+
+async def _send_whatsapp_fire_and_forget(phone: str, text: str):
+    """Send a WhatsApp message via Evolution API, non-blocking fire-and-forget."""
+    try:
+        from clients.evolution_client import evolution_client
+        instances = await evolution_client.fetch_instances()
+        if not instances:
+            logger.warning("[WarRoom] No hay instancias WhatsApp disponibles para alerta")
+            return
+        instance_name = instances[0].get("instance", {}).get("instanceName", "")
+        if not instance_name:
+            logger.warning("[WarRoom] No se pudo obtener nombre de instancia WhatsApp")
+            return
+        await evolution_client.send_text(instance_name, phone, text)
+        logger.info(f"[WarRoom] Alerta WhatsApp enviada a {phone}")
+    except Exception as e:
+        logger.error(f"[WarRoom] Error enviando alerta WhatsApp: {e}", exc_info=True)
+
+
+def send_war_room_alert(message: str, severity: str = "media"):
+    """
+    Send a War Room alert via SSE broadcast and optionally via WhatsApp.
+
+    Args:
+        message: The alert message text.
+        severity: Alert severity level - "baja", "media", "alta", "critica".
+
+    The SSE broadcast is immediate. The WhatsApp delivery is fire-and-forget
+    (scheduled as a background task) so this function never blocks the caller.
+    """
+    alert = {
+        "type": "war_room_alert",
+        "message": message,
+        "severity": severity,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": "social_media",
+    }
+
+    # Schedule SSE broadcast (non-blocking)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    if loop and loop.is_running():
+        loop.create_task(_broadcast_war_room_alert(alert))
+    else:
+        # Fallback: store for next SSE subscriber pickup
+        recent_war_room_alerts.append(alert)
+
+    # Schedule WhatsApp delivery if WAR_ROOM_PHONE is configured
+    if WAR_ROOM_PHONE:
+        severity_emoji = {
+            "baja": "\u2139\ufe0f",
+            "media": "\u26a0\ufe0f",
+            "alta": "\U0001f534",
+            "critica": "\U0001f6a8",
+        }.get(severity, "\u26a0\ufe0f")
+        whatsapp_text = (
+            f"{severity_emoji} ALERTA WAR ROOM [{severity.upper()}]\n\n"
+            f"{message}"
+        )
+        if loop and loop.is_running():
+            loop.create_task(_send_whatsapp_fire_and_forget(WAR_ROOM_PHONE, whatsapp_text))
+        else:
+            logger.warning(f"[WarRoom] No event loop disponible para WhatsApp. Alerta solo via SSE.")
+
+    logger.info(f"[WarRoom] Alerta emitida [{severity}]: {message[:120]}")
+
+
+# ---- Background Collection Loop ----
+
+async def collection_loop():
+    """Background task: recolecta menciones con backoff exponencial en errores."""
+    logger.info(f"[Social] Collection loop iniciado (intervalo: {SOCIAL_MEDIA_POLL_INTERVAL}s)")
+    await asyncio.sleep(15)  # Espera inicial para que MCP y APIs arranquen
+    consecutive_errors = 0
+
+    while True:
+        try:
+            settings = get_settings()
+            keywords = settings.get("keywords", SOCIAL_MEDIA_KEYWORDS)
+            await collect_social_mentions(keywords=keywords)
+            consecutive_errors = 0  # Reset en exito
+        except Exception as e:
+            consecutive_errors += 1
+            backoff = min(60 * (2 ** consecutive_errors), 3600)  # Max 1 hora
+            logger.error(f"[Social] Error en collection loop (#{consecutive_errors}, backoff {backoff}s): {e}", exc_info=True)
+            await asyncio.sleep(backoff)
+            continue
+
+        interval = get_settings().get("poll_interval_seconds", SOCIAL_MEDIA_POLL_INTERVAL)
+        await asyncio.sleep(interval)

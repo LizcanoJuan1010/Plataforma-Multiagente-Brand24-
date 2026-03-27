@@ -1,0 +1,245 @@
+"""
+PalomaOS - Activity Log.
+Almacenamiento persistente de actividad de agentes proactivos.
+JSON files particionados por dia en proactive_data/activities/.
+"""
+import json
+import os
+import tempfile
+import uuid
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+from config import BASE_DIR
+
+ACTIVITY_DIR = BASE_DIR / "proactive_data" / "activities"
+ACTIVITY_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _today_file() -> Path:
+    return ACTIVITY_DIR / f"{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.json"
+
+
+def _load_file(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def _save_file(path: Path, data: list[dict]):
+    """Escritura atomica: temp file + fsync + rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, str(path))
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
+def create_activity(
+    agent_id: str,
+    agent_name: str,
+    action: str,
+    metadata: dict | None = None,
+) -> dict:
+    """Crea una actividad en estado 'running'. Retorna el registro."""
+    activity = {
+        "id": uuid.uuid4().hex[:12],
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "action": action,
+        "status": "running",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": None,
+        "duration_ms": None,
+        "metadata": metadata or {},
+        "result": {},
+        "error": None,
+        "tokens_used": 0,
+    }
+    path = _today_file()
+    data = _load_file(path)
+    data.append(activity)
+    _save_file(path, data)
+    return activity
+
+
+def complete_activity(
+    activity_id: str,
+    status: str = "success",
+    result: dict | None = None,
+    error: str | None = None,
+    tokens_used: int = 0,
+) -> dict | None:
+    """Marca una actividad como completada. Retorna el registro actualizado."""
+    path = _today_file()
+    data = _load_file(path)
+    for act in data:
+        if act["id"] == activity_id:
+            now = datetime.now(timezone.utc)
+            started = datetime.fromisoformat(act["started_at"])
+            act["status"] = status
+            act["completed_at"] = now.isoformat()
+            act["duration_ms"] = int((now - started).total_seconds() * 1000)
+            act["result"] = result or {}
+            act["error"] = error
+            act["tokens_used"] = tokens_used
+            _save_file(path, data)
+            return act
+    return None
+
+
+def get_activity(activity_id: str) -> dict | None:
+    """Busca una actividad por ID en los archivos recientes (hoy y ayer)."""
+    for days_back in range(2):
+        date = datetime.now(timezone.utc) - timedelta(days=days_back)
+        path = ACTIVITY_DIR / f"{date.strftime('%Y-%m-%d')}.json"
+        for act in _load_file(path):
+            if act["id"] == activity_id:
+                return act
+    return None
+
+
+def get_activities(
+    hours: int = 24,
+    limit: int = 100,
+    agent_id: str | None = None,
+    agent_ids: list[str] | None = None,
+    status: str | None = None,
+) -> list[dict]:
+    """Retorna las actividades mas recientes, con filtros opcionales."""
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    results = []
+    days = (hours // 24) + 2
+    for days_back in range(days):
+        date = datetime.now(timezone.utc) - timedelta(days=days_back)
+        path = ACTIVITY_DIR / f"{date.strftime('%Y-%m-%d')}.json"
+        for act in _load_file(path):
+            try:
+                started = datetime.fromisoformat(act["started_at"])
+                if started < cutoff:
+                    continue
+                if agent_id and act.get("agent_id") != agent_id:
+                    continue
+                if agent_ids and act.get("agent_id") not in agent_ids:
+                    continue
+                if status and act.get("status") != status:
+                    continue
+                results.append(act)
+            except (ValueError, KeyError):
+                continue
+    results.sort(key=lambda a: a["started_at"], reverse=True)
+    return results[:limit]
+
+
+def get_activity_stats(hours: int = 24, agent_division_map: dict[str, str] | None = None) -> dict:
+    """Calcula estadisticas agregadas de actividad, con breakdown por agente y division."""
+    activities = get_activities(hours=hours, limit=1000)
+
+    if not activities:
+        return {
+            "total_activities": 0,
+            "by_agent": {},
+            "by_division": {},
+            "total_tokens": 0,
+            "avg_duration_ms": 0,
+            "success_rate": 0,
+        }
+
+    by_agent: dict[str, dict] = {}
+    total_tokens = 0
+    durations = []
+    success_count = 0
+    completed_count = 0
+
+    for act in activities:
+        aid = act["agent_id"]
+        if aid not in by_agent:
+            by_agent[aid] = {
+                "total": 0, "success": 0, "error": 0, "tokens": 0,
+                "durations": [], "last_activity_at": None, "last_status": None,
+            }
+        by_agent[aid]["total"] += 1
+        by_agent[aid]["tokens"] += act.get("tokens_used", 0)
+        total_tokens += act.get("tokens_used", 0)
+
+        # Track last activity
+        if not by_agent[aid]["last_activity_at"] or act["started_at"] > by_agent[aid]["last_activity_at"]:
+            by_agent[aid]["last_activity_at"] = act["started_at"]
+            by_agent[aid]["last_status"] = act["status"]
+
+        if act["status"] in ("success", "error"):
+            completed_count += 1
+            if act["status"] == "success":
+                success_count += 1
+                by_agent[aid]["success"] += 1
+            else:
+                by_agent[aid]["error"] += 1
+            if act.get("duration_ms"):
+                durations.append(act["duration_ms"])
+                by_agent[aid]["durations"].append(act["duration_ms"])
+
+    # Compute avg_duration per agent and success_rate
+    for agent_stats in by_agent.values():
+        d = agent_stats.pop("durations", [])
+        agent_stats["avg_duration_ms"] = round(sum(d) / len(d)) if d else None
+        completed = agent_stats["success"] + agent_stats["error"]
+        agent_stats["success_rate"] = round(
+            agent_stats["success"] / completed * 100, 1
+        ) if completed else 100.0
+
+    # Build by_division breakdown
+    by_division: dict[str, dict] = {}
+    if agent_division_map:
+        for aid, astats in by_agent.items():
+            div = agent_division_map.get(aid, "unknown")
+            if div not in by_division:
+                by_division[div] = {"total": 0, "success": 0, "error": 0, "tokens": 0, "durations_sum": 0, "durations_count": 0}
+            by_division[div]["total"] += astats["total"]
+            by_division[div]["success"] += astats["success"]
+            by_division[div]["error"] += astats["error"]
+            by_division[div]["tokens"] += astats["tokens"]
+            if astats.get("avg_duration_ms"):
+                by_division[div]["durations_sum"] += astats["avg_duration_ms"] * (astats["success"] + astats["error"])
+                by_division[div]["durations_count"] += astats["success"] + astats["error"]
+        for dstats in by_division.values():
+            completed = dstats["success"] + dstats["error"]
+            dstats["success_rate"] = round(dstats["success"] / completed * 100, 1) if completed else 100.0
+            dstats["avg_duration_ms"] = round(dstats.pop("durations_sum") / dstats.pop("durations_count")) if dstats.get("durations_count") else None
+
+    return {
+        "total_activities": len(activities),
+        "by_agent": by_agent,
+        "by_division": by_division,
+        "total_tokens": total_tokens,
+        "avg_duration_ms": round(sum(durations) / len(durations)) if durations else 0,
+        "success_rate": round(success_count / completed_count * 100, 1) if completed_count else 0,
+    }
+
+
+async def log_activity_start(
+    agent_id: str, agent_name: str, action: str, metadata: dict | None = None
+) -> str:
+    """Async wrapper: crea actividad y retorna su ID."""
+    act = create_activity(agent_id, agent_name, action, metadata)
+    return act["id"]
+
+
+async def log_activity_end(
+    activity_id: str,
+    status: str = "success",
+    result: dict | None = None,
+    error: str | None = None,
+    tokens_used: int = 0,
+) -> dict | None:
+    """Async wrapper: completa una actividad."""
+    return complete_activity(activity_id, status, result, error, tokens_used)

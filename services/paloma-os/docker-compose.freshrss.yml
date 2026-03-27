@@ -1,0 +1,20 @@
+# FreshRSS - Agregador RSS para PalomaOS
+# Desplegar con: docker compose -f docker-compose.freshrss.yml up -d
+# Configurar feeds desde la UI web en http://localhost:8081
+version: "3.8"
+services:
+  freshrss:
+    image: freshrss/freshrss:latest
+    container_name: paloma-freshrss
+    restart: unless-stopped
+    ports:
+      - "8081:80"
+    volumes:
+      - freshrss_data:/var/www/FreshRSS/data
+      - freshrss_extensions:/var/www/FreshRSS/extensions
+    environment:
+      - CRON_MIN=*/15
+      - TZ=America/Bogota
+volumes:
+  freshrss_data:
+  freshrss_extensions:

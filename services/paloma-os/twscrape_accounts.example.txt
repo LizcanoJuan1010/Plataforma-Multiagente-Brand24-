@@ -1,0 +1,9 @@
+# Cuentas de Twitter para twscrape (rotacion automatica)
+# Formato: username:password:email:email_password
+# Se recomienda 5-10 cuentas para rotacion robusta
+# Cuentas deben ser antiguas (>6 meses) con actividad previa
+#
+# Ejemplo:
+# cuenta1:password1:email1@gmail.com:emailpass1
+# cuenta2:password2:email2@gmail.com:emailpass2
+# cuenta3:password3:email3@gmail.com:emailpass3

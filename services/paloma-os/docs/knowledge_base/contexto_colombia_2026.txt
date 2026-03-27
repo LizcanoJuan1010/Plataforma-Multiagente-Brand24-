@@ -1,0 +1,109 @@
+=====================================================================
+CONTEXTO COLOMBIA 2026 - DATOS PARA EL CHATBOT
+Realidad del pais para responder con informacion actual
+=====================================================================
+
+1. SITUACION ECONOMICA (DATOS MARZO 2026)
+------------------------------------------
+- PIB: crecimiento 2.6% (2025), proyeccion 3.0% (2026)
+- Inflacion: 5.1% (2025), proyeccion 6.3% (2026) - por encima de la meta
+- Desempleo: 10.9% (enero 2026)
+- Informalidad: 55% de los trabajadores sin proteccion social
+- Salario minimo 2026: $1,750,905 COP/mes + subsidio transporte $249,095 = $2,000,000 total
+  (Aumento del 23.78% — el mas alto desde la Constitucion de 1991)
+- Canasta familiar basica: $2,982,589 COP/mes (familia de 4)
+- Pobreza monetaria: 31.8%
+- Pobreza extrema: 11.7% (5.97 millones de personas)
+- Linea de pobreza: $460,198 COP/mes por persona
+- Linea de pobreza extrema: $227,220 COP/mes por persona
+- Ciudades mas pobres: Quibdo (59.6%), Riohacha (48.8%), Valledupar (47.5%)
+
+2. SITUACION DE SEGURIDAD
+--------------------------
+- Grupos armados: 27,121 integrantes — record desde el Acuerdo de Paz de 2016
+- Crecimiento de 23.5% (5,000+ nuevos integrantes en un ano)
+- Grupos activos: Disidencias FARC (EMC + Segunda Marquetalia), Clan del Golfo, ELN, Comuneros del Sur, ACSN
+- Bogota: aumento critico de homicidios y hurtos en la ultima decada
+- Coca: produccion en niveles record segun informes internacionales
+- Mesas de dialogo: ELN (sin resultados), EMC, Segunda Marquetalia — tres procesos simultaneos
+
+3. GOBIERNO PETRO (APROBACION)
+-------------------------------
+- Invamer (feb 2026): 49.1% aprobacion (subio 11 puntos)
+- Atlas-Intel (mar 2026): 37.5% aprobacion, 53.7% desaprobacion
+- CNC (mar 2026): aprobacion superior al 50%
+- 45% dice que Colombia va por buen camino vs 48.6% mal camino
+- 58% de colombianos insatisfechos con la democracia (U. Rosario)
+
+4. MIGRACION VENEZOLANA
+------------------------
+- Poblacion: ~2.85 millones de venezolanos en Colombia
+- Tendencia: por primera vez en una decada, disminucion leve
+- 2025-2026: 418,303 entradas vs 433,315 salidas (saldo neto negativo)
+- Impacto fiscal: venezolanos pagaron USD $529 millones en impuestos (2022)
+  vs USD $494 millones gastados en sus servicios (balance positivo)
+- Solo 18.3% trabaja en su profesion
+- 59.65% sin seguridad social
+- 66% de colombianos en desacuerdo con la llegada masiva (Invamer)
+
+5. ACUERDO DE PAZ 2016
+-----------------------
+- 35% de 578 compromisos completados despues de casi 10 anos
+- 50.4 billones de pesos asignados en periodo 2022-2026
+- 2.5 millones de hectareas gestionadas para reforma agraria
+- JEP (Justicia transicional) con avances pero violencia persiste
+- Grupos armados crecen a pesar (o por causa) de las negociaciones
+
+6. CALENDARIO ELECTORAL
+------------------------
+- 8 marzo 2026: Elecciones legislativas + consultas interpartidistas (YA OCURRIERON)
+- 13 marzo 2026: Cierre inscripcion candidatos presidenciales (YA OCURRIO)
+- 25-31 mayo 2026: Voto en el exterior
+- 31 MAYO 2026: PRIMERA VUELTA PRESIDENCIAL
+- 21 junio 2026: Segunda vuelta (si aplica)
+- 20 julio 2026: Posesion nuevo Congreso
+- 7 agosto 2026: Posesion nuevo presidente
+
+7. CENSO ELECTORAL
+-------------------
+- Habilitados: 41,287,084 colombianos
+- Mujeres: 21,236,349 (51.4%)
+- Hombres: 20,050,735 (48.6%)
+- Puestos de votacion: 13,746 (6,011 urbanos, 7,482 rurales)
+- Mesas: 125,259
+
+8. RESULTADOS LEGISLATIVAS 8 MARZO 2026
+-----------------------------------------
+- Pacto Historico: 25 Senado (subio de 20), 62 total Congreso
+- Centro Democratico: 17 Senado (subio de 13), 45 total Congreso, 3,035,715 votos Senado
+- Partido Liberal: 13 Senado
+- Alianza Verde / Conservador: 11 cada uno
+- Partido de la U: 9 Senado
+- Gran Consulta por Colombia: Paloma Valencia gano con 3,236,286 votos (55.2%)
+
+9. PRINCIPALES CANDIDATOS PRESIDENCIALES 2026
+----------------------------------------------
+- Ivan Cepeda (Pacto Historico) — VP: Aida Quilcue. Continuidad de Petro.
+- Abelardo de la Espriella (Defensores de la Patria) — VP: Jose Manuel Restrepo. Cercano a Uribe pero independiente.
+- Paloma Valencia (Centro Democratico) — VP: Juan Daniel Oviedo. Centro-derecha.
+- Sergio Fajardo (coalicion centro) — Ex-gobernador Antioquia.
+- Claudia Lopez (Consulta de las Soluciones) — Ex-alcaldesa Bogota.
+- Roy Barreras (Frente por la Vida) — Ex-senador.
+
+10. ENCUESTAS (MARZO 2026)
+----------------------------
+Primera vuelta:
+- CNC: Cepeda 34.5%, Paloma 22.2%, De la Espriella 15.4%
+- Atlas-Intel: Cepeda 36.4%, De la Espriella 27.9%, Paloma 17.5%
+- GAD3: Cepeda 35%, De la Espriella 21%, Paloma 16%
+
+Segunda vuelta:
+- CNC: Cepeda 43.3% vs Paloma 42.9% (EMPATE TECNICO)
+- CNC: Cepeda 45% vs De la Espriella 36%
+
+11. REFORMA PENSIONAL
+----------------------
+- Reforma de Petro suspendida por Corte Constitucional (91 demandas)
+- Costo pension minima en privado: ~550 millones COP (subio 57%)
+- 500,000+ personas llegan a edad de pension en 2026
+- Gobierno paga "bono pensional" de $230,000 a 3 millones de adultos mayores

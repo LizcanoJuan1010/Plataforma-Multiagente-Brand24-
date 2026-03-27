@@ -1,0 +1,50 @@
+# Firecrawl Self-Hosted - Web scraping avanzado para PalomaOS
+# Desplegar con: docker compose -f docker-compose.firecrawl.yml up -d
+# API disponible en: http://localhost:3002/v1
+# Docs: https://github.com/mendableai/firecrawl
+#
+# Endpoints principales:
+#   POST /v1/scrape   - Scrapear una URL a markdown
+#   POST /v1/search   - Buscar en la web
+#   POST /v1/extract  - Extraer datos estructurados
+#   POST /v1/map      - Mapear URLs de un sitio
+#
+# No requiere API key en modo self-hosted.
+
+services:
+  firecrawl-api:
+    image: ghcr.io/mendableai/firecrawl:latest
+    container_name: paloma-firecrawl
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      - PORT=3002
+      - HOST=0.0.0.0
+      # Redis para cache y colas
+      - REDIS_URL=redis://firecrawl-redis:6379
+      # Playwright para renderizado JS
+      - PLAYWRIGHT_MICROSERVICE_URL=http://firecrawl-playwright:3000
+      # Sin API key en self-hosted
+      - USE_DB_AUTHENTICATION=false
+      # Limites
+      - RATE_LIMIT_REQUESTS=100
+      - RATE_LIMIT_PERIOD=60
+    depends_on:
+      - firecrawl-redis
+      - firecrawl-playwright
+
+  firecrawl-redis:
+    image: redis:7-alpine
+    container_name: paloma-firecrawl-redis
+    restart: unless-stopped
+    volumes:
+      - firecrawl_redis_data:/data
+
+  firecrawl-playwright:
+    image: ghcr.io/mendableai/firecrawl-playwright:latest
+    container_name: paloma-firecrawl-playwright
+    restart: unless-stopped
+
+volumes:
+  firecrawl_redis_data:

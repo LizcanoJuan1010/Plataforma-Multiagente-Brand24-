@@ -3,13 +3,13 @@ services:
     name: paloma-os
     runtime: python
     plan: free
-    rootDir: PalomaOS
+    rootDir: services/paloma-os
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
-        value: "3.11.11"
+        value: "3.11"
       - key: MONGODB_URI
         sync: false
 
@@ -17,7 +17,7 @@ services:
     name: baileys-bridge
     runtime: node
     plan: free
-    rootDir: PalomaOS/baileys-bridge
+    rootDir: services/baileys-bridge
     buildCommand: npm install --omit=dev
     startCommand: node index.js
     healthCheckPath: /health

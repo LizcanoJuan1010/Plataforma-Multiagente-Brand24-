@@ -1,0 +1,98 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  images: {
+    formats: ["image/webp", "image/avif"],
+    minimumCacheTTL: 60 * 60 * 24 * 30,
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "drive.google.com",
+      },
+      {
+        protocol: "https",
+        hostname: "lh3.googleusercontent.com",
+      },
+      {
+        protocol: "https",
+        hostname: "*.googleusercontent.com",
+      },
+    ],
+  },
+  compress: false,
+  async rewrites() {
+    const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
+    return [
+      // PalomaOS API routes (Next.js route handlers like /api/auth take priority over rewrites)
+      { source: "/api/agents", destination: `${palomaOsUrl}/api/agents` },
+      { source: "/api/chat", destination: `${palomaOsUrl}/api/chat` },
+      { source: "/api/chat/stream", destination: `${palomaOsUrl}/api/chat/stream` },
+      { source: "/api/memory", destination: `${palomaOsUrl}/api/memory` },
+      { source: "/api/memory/:path*", destination: `${palomaOsUrl}/api/memory/:path*` },
+      // Conversations API
+      { source: "/api/conversations", destination: `${palomaOsUrl}/api/conversations` },
+      { source: "/api/conversations/:path*", destination: `${palomaOsUrl}/api/conversations/:path*` },
+      // Reports API
+      { source: "/api/reports", destination: `${palomaOsUrl}/api/reports` },
+      { source: "/api/reports/:path*", destination: `${palomaOsUrl}/api/reports/:path*` },
+      // Alerts API
+      { source: "/api/alerts", destination: `${palomaOsUrl}/api/alerts` },
+      { source: "/api/alerts/:path*", destination: `${palomaOsUrl}/api/alerts/:path*` },
+      // WhatsApp (PalomaOS backend endpoints)
+      { source: "/api/whatsapp/webhook", destination: `${palomaOsUrl}/api/whatsapp/webhook` },
+      { source: "/api/whatsapp/inbound", destination: `${palomaOsUrl}/api/whatsapp/inbound` },
+      { source: "/api/whatsapp/alerts", destination: `${palomaOsUrl}/api/whatsapp/alerts` },
+      { source: "/api/whatsapp/alerts/history", destination: `${palomaOsUrl}/api/whatsapp/alerts/history` },
+      { source: "/api/whatsapp/audit", destination: `${palomaOsUrl}/api/whatsapp/audit` },
+      { source: "/api/whatsapp/monitor", destination: `${palomaOsUrl}/api/whatsapp/monitor` },
+      { source: "/api/whatsapp/monitor/:path*", destination: `${palomaOsUrl}/api/whatsapp/monitor/:path*` },
+      { source: "/api/whatsapp/chatbot/:path*", destination: `${palomaOsUrl}/api/whatsapp/chatbot/:path*` },
+      { source: "/api/whatsapp/polls/results/:path*", destination: `${palomaOsUrl}/api/whatsapp/polls/results/:path*` },
+      { source: "/api/whatsapp/qr/:path*", destination: `${palomaOsUrl}/api/whatsapp/qr/:path*` },
+      // Monitor Proactivo
+      { source: "/api/monitor/status", destination: `${palomaOsUrl}/api/monitor/status` },
+      { source: "/api/monitor/items", destination: `${palomaOsUrl}/api/monitor/items` },
+      { source: "/api/monitor/alerts", destination: `${palomaOsUrl}/api/monitor/alerts` },
+      { source: "/api/monitor/alerts/:path*", destination: `${palomaOsUrl}/api/monitor/alerts/:path*` },
+      // Campaign Calendar API + Custom Events
+      { source: "/api/calendar", destination: `${palomaOsUrl}/api/calendar` },
+      { source: "/api/calendar/events", destination: `${palomaOsUrl}/api/calendar/events` },
+      { source: "/api/calendar/events/:path*", destination: `${palomaOsUrl}/api/calendar/events/:path*` },
+      { source: "/api/calendar/:path*", destination: `${palomaOsUrl}/api/calendar/:path*` },
+      // Compliance API
+      { source: "/api/compliance/:path*", destination: `${palomaOsUrl}/api/compliance/:path*` },
+      // Daily Brief API
+      { source: "/api/briefs", destination: `${palomaOsUrl}/api/briefs` },
+      { source: "/api/briefs/:path*", destination: `${palomaOsUrl}/api/briefs/:path*` },
+      // Brief Subscribers API
+      { source: "/api/brief-subscribers", destination: `${palomaOsUrl}/api/brief-subscribers` },
+      { source: "/api/brief-subscribers/:path*", destination: `${palomaOsUrl}/api/brief-subscribers/:path*` },
+      // Political Profiling API
+      { source: "/api/profile/:path*", destination: `${palomaOsUrl}/api/profile/:path*` },
+      { source: "/api/profiles/:path*", destination: `${palomaOsUrl}/api/profiles/:path*` },
+      // Territorial (mapa)
+      { source: "/territorio/embed", destination: `${palomaOsUrl}/territorial` },
+      { source: "/api/territorial/data", destination: `${palomaOsUrl}/api/territorial/data` },
+      // Orchestrator Telemetry (Centro Neural)
+      { source: "/api/orchestrator/stream", destination: `${palomaOsUrl}/api/orchestrator/stream` },
+      { source: "/api/orchestrator/stats", destination: `${palomaOsUrl}/api/orchestrator/stats` },
+      // Activity Log API (Centro Neural - Agent Activity)
+      { source: "/api/activity", destination: `${palomaOsUrl}/api/activity` },
+      { source: "/api/activity/:path*", destination: `${palomaOsUrl}/api/activity/:path*` },
+      // Scheduler Status API
+      { source: "/api/scheduler/:path*", destination: `${palomaOsUrl}/api/scheduler/:path*` },
+      // Social Media API
+      { source: "/api/social/:path*", destination: `${palomaOsUrl}/api/social/:path*` },
+      // Fiscal Control API (SECOP II)
+      { source: "/api/fiscal/:path*", destination: `${palomaOsUrl}/api/fiscal/:path*` },
+      // Legal / Juridico API
+      { source: "/api/legal/:path*", destination: `${palomaOsUrl}/api/legal/:path*` },
+      // MCP Tools API
+      { source: "/api/mcp/:path*", destination: `${palomaOsUrl}/api/mcp/:path*` },
+      // Health check
+      { source: "/health", destination: `${palomaOsUrl}/health` },
+    ];
+  },
+};
+
+export default nextConfig;

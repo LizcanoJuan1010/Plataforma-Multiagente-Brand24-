@@ -1,0 +1,69 @@
+MODELO DE DENUNCIA ANTE LA CONTRALORIA GENERAL DE LA REPUBLICA
+================================================================
+
+Senores
+CONTRALORIA GENERAL DE LA REPUBLICA
+Despacho del Contralor / Contraloria Delegada para [SECTOR]
+Bogota D.C.
+
+Ref: DENUNCIA POR PRESUNTAS IRREGULARIDADES EN CONTRATACION PUBLICA
+
+Yo, [NOMBRE DEL DENUNCIANTE], identificado(a) con cedula de ciudadania No. [CEDULA],
+en ejercicio del derecho constitucional de peticion y del deber ciudadano de vigilancia
+fiscal (articulos 23 y 270 de la Constitucion Politica), me permito presentar la siguiente
+DENUNCIA por presuntas irregularidades en la contratacion publica:
+
+I. HECHOS
+---------
+[Describir los hechos de forma cronologica, con datos especificos de SECOP II:
+- Numero del proceso de contratacion
+- Entidad contratante
+- NIT del contratista adjudicatario
+- Valor del contrato
+- Modalidad de contratacion
+- Fechas relevantes (publicacion, adjudicacion, firma)
+- Objeto del contrato]
+
+II. IRREGULARIDADES DETECTADAS
+------------------------------
+[Detallar cada irregularidad encontrada:
+- Posible fraccionamiento contractual (Decreto 1082 de 2015, art. 2.2.1.2.1.2.20)
+- Contratacion directa sin justificacion legal (Ley 1150 de 2007, art. 2)
+- Sobreprecio o detrimento patrimonial
+- Conflicto de intereses (Ley 80 de 1993, art. 8)
+- Contratista inhabilitado que recibe adjudicacion]
+
+III. NORMAS PRESUNTAMENTE VIOLADAS
+------------------------------------
+- Ley 80 de 1993 (Estatuto General de Contratacion Publica)
+- Ley 1150 de 2007 (Reforma al Estatuto de Contratacion)
+- Ley 1882 de 2018 (Eficiencia y transparencia en contratacion)
+- Decreto 1082 de 2015 (Decreto Unico Reglamentario del Sector Administrativo de Planeacion Nacional)
+- [Otras normas aplicables]
+
+IV. EVIDENCIAS
+--------------
+[Adjuntar o referenciar:
+- Capturas de pantalla de SECOP II
+- Numeros de proceso para verificacion en linea
+- Cuadros comparativos de contratos fraccionados
+- Historial del contratista en SECOP]
+
+V. PETICION
+-----------
+Solicito respetuosamente a la Contraloria General de la Republica:
+1. Iniciar investigacion fiscal por los hechos denunciados
+2. Verificar los procesos de contratacion referidos en SECOP II
+3. Determinar si existe detrimento patrimonial al Estado
+4. Adoptar las medidas cautelares que considere pertinentes
+5. Informarme sobre el tramite dado a la presente denuncia
+
+NOTIFICACIONES
+--------------
+[Direccion, correo electronico, telefono]
+
+Cordialmente,
+
+[NOMBRE]
+C.C. [NUMERO]
+Fecha: [FECHA]

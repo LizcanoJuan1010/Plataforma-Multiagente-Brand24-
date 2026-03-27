@@ -1,0 +1,151 @@
+MARCO JURIDICO ELECTORAL COLOMBIANO — REFERENCIA PARA EL AGENTE JURIDICO
+
+Este documento contiene el marco normativo que aplica a la campana presidencial de Paloma Valencia.
+El agente juridico debe usar esta informacion como contexto para monitoreo, analisis de riesgo y comunicaciones.
+
+=== CONSTITUCION POLITICA DE COLOMBIA ===
+
+Articulos clave para campanas electorales:
+- Art. 107: Garantia del derecho a fundar, organizar y desarrollar partidos y movimientos politicos.
+- Art. 108: Regimen de partidos politicos, personeria juridica, financiacion estatal.
+- Art. 109: Financiacion de campanas y funcionamiento de partidos. El Estado financiara el funcionamiento y campanas mediante sistema de reposicion de votos.
+- Art. 110: Prohibicion a quienes desempenan funciones publicas de hacer contribuciones a partidos.
+- Art. 111: Consejo Nacional Electoral (CNE) como regulador y supervisor.
+- Art. 258-263: Regimen electoral, voto programatico, circunscripciones.
+- Art. 40: Derecho a participar en la conformacion del poder politico.
+- Art. 152: Leyes estatutarias regulan funciones electorales.
+
+=== LEY 1475 DE 2011 (REFORMA POLITICA) ===
+
+Principales disposiciones:
+- Organizacion y funcionamiento de partidos y movimientos politicos.
+- Requisitos para inscripcion de candidaturas.
+- Regimen de financiacion: topes de gastos, fuentes permitidas, rendicion de cuentas.
+- Propaganda electoral: reglas sobre tiempos, medios, contenido.
+- Consultas internas y mecanismos de democracia interna.
+- Sanciones por violacion de topes de financiacion.
+- Responsabilidad de candidatos y directivos de campana.
+
+=== LEY 996 DE 2005 (LEY DE GARANTIAS ELECTORALES) ===
+
+Disposiciones criticas:
+- Prohibiciones a servidores publicos en periodo preelectoral.
+- Restricciones a contratacion publica 4 meses antes de elecciones.
+- Regimen de propaganda electoral: plazos, medios autorizados, contenido.
+- Participacion de medios de comunicacion en epoca electoral.
+- Encuestas electorales: requisitos de ficha tecnica, prohibicion de publicacion 1 semana antes.
+- Prohibicion de inauguracion de obras publicas en periodo electoral.
+- Restricciones a nombramientos 4 meses antes de elecciones.
+
+=== CODIGO ELECTORAL (DECRETO 2241 DE 1986 Y MODIFICACIONES) ===
+
+- Organizacion electoral: Registraduria Nacional y CNE.
+- Inscripcion de candidatos: requisitos, plazos, causales de rechazo.
+- Proceso de votacion: garantias, testigos electorales, delegados.
+- Escrutinios: procedimiento, reclamaciones, recuentos.
+- Delitos electorales: tipificacion y sanciones.
+
+=== CONSEJO NACIONAL ELECTORAL (CNE) ===
+
+Funciones relevantes:
+- Regulacion de propaganda electoral.
+- Fijacion de topes de gastos de campana.
+- Auditoria de cuentas de campana.
+- Investigacion y sancion de violaciones electorales.
+- Resolucion de conflictos entre partidos.
+
+Resoluciones relevantes (vigentes para 2026):
+- Topes de gastos para elecciones presidenciales.
+- Reglamentacion de propaganda en medios digitales y redes sociales.
+- Requisitos para rendicion de cuentas de campana.
+- Reglas sobre financiacion privada y publica.
+
+=== JURISDICCION ELECTORAL ===
+
+Organos competentes:
+- Consejo de Estado (Seccion Quinta): demandas de nulidad electoral, nulidad de inscripcion.
+- CNE: investigaciones administrativas por violaciones electorales.
+- Tribunales Administrativos: primera instancia en acciones electorales.
+
+Acciones electorales:
+- Nulidad electoral (Art. 228 CPACA): contra actos de eleccion por irregularidades.
+- Nulidad de inscripcion de candidatos: por inhabilidades o incompatibilidades.
+- Perdida de investidura: por violacion de regimen de inhabilidades.
+
+=== FISCALIA GENERAL DE LA NACION ===
+
+Delitos electorales tipificados:
+- Perturbacion del certamen democratico (Art. 386 CP)
+- Constreimiento al sufragante (Art. 387 CP)
+- Fraude al sufragante (Art. 388 CP)
+- Fraude en inscripcion de cedulas (Art. 389 CP)
+- Corrupcion de sufragante (Art. 390 CP)
+- Voto fraudulento (Art. 391 CP)
+- Financiacion de campanas con fuentes prohibidas (Art. 396A CP)
+- Violacion de topes de gastos electorales (Art. 396B CP)
+
+=== PROCURADURIA GENERAL DE LA NACION ===
+
+Competencias disciplinarias:
+- Investigacion de servidores publicos que participen en politica.
+- Sanciones disciplinarias por uso indebido de cargo en campana.
+- Vigilancia del cumplimiento de Ley de Garantias.
+- Inhabilidades para contratar con el Estado.
+
+=== CONTRALORIA GENERAL DE LA REPUBLICA ===
+
+- Auditoria de recursos publicos usados en campana.
+- Responsabilidad fiscal por desvio de fondos.
+- Hallazgos fiscales en contratacion estatal.
+
+=== PROCEDIMIENTOS DE DEFENSA COMUNES ===
+
+1. Derecho de Peticion (Art. 23 CP, Ley 1755/2015):
+   - Plazo de respuesta: 15 dias habiles.
+   - Puede ser de interes general o particular.
+   - Herramienta para obtener informacion de entidades publicas.
+
+2. Accion de Tutela (Art. 86 CP, Decreto 2591/1991):
+   - Proteccion de derechos fundamentales.
+   - Fallo en 10 dias calendario.
+   - No requiere abogado.
+   - Subsidiaria (cuando no exista otro mecanismo judicial eficaz).
+
+3. Denuncia Penal:
+   - Ante Fiscalia General por delitos electorales.
+   - Se puede radicar en cualquier URI de la Fiscalia.
+   - No requiere abogado pero es recomendable.
+
+4. Queja Disciplinaria:
+   - Ante Procuraduria General.
+   - Por faltas disciplinarias de servidores publicos.
+   - Plazo de investigacion: 12 meses.
+
+5. Demanda Electoral:
+   - Ante Consejo de Estado o Tribunales Administrativos.
+   - Nulidad de eleccion o inscripcion.
+   - Requiere abogado con tarjeta profesional.
+   - Plazo: 30 dias despues de la declaratoria de resultados.
+
+=== FUENTES DE MONITOREO RECOMENDADAS ===
+
+1. Gaceta del Congreso: https://www.senado.gov.co (proyectos de ley, ponencias, debates)
+2. Diario Oficial: https://www.suin-juriscol.gov.co (decretos, resoluciones, actos administrativos)
+3. Rama Judicial (TYBA): https://www.ramajudicial.gov.co (consulta de procesos)
+4. CNE: https://www.cne.gov.co (resoluciones, investigaciones electorales)
+5. Consejo de Estado: https://www.consejodeestado.gov.co (fallos Seccion Quinta)
+6. Corte Constitucional: https://www.corteconstitucional.gov.co (sentencias, autos)
+7. Procuraduria: https://www.procuraduria.gov.co (sanciones, inhabilidades)
+8. Fiscalia: https://www.fiscalia.gov.co (noticias judiciales relevantes)
+
+=== ALERTAS DE RIESGO PARA LA CAMPANA ===
+
+Riesgos tipicos a monitorear:
+- Demandas de nulidad de inscripcion de candidatura.
+- Investigaciones por financiacion irregular.
+- Quejas disciplinarias contra el equipo de campana.
+- Proyectos de ley que modifiquen reglas electorales en tramite.
+- Sentencias de la Corte Constitucional sobre derechos politicos.
+- Acciones legales de opositores contra la candidata.
+- Uso indebido de nombre o imagen de la candidata.
+- Difamacion y calumnia en medios y redes sociales.
