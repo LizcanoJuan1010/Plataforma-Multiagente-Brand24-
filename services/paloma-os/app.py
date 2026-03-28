@@ -30,13 +30,17 @@ try:
     from config import TEMPLATES_DIR, STATIC_DIR, MCP_SERVERS_DIR
     print("[BOOT] config OK", flush=True)
 
+    print("[BOOT] importando core.tools (ddgs, pytrends)...", flush=True)
+    from core.tools import get_tools_schema, call_tool, set_mcp_manager
+    print("[BOOT] core.tools OK", flush=True)
+
+    print("[BOOT] importando core.agents...", flush=True)
     from core.agents import AgentOrchestrator, DIVISIONS
     print("[BOOT] core.agents OK", flush=True)
 
     from core.mcp_client import MCPManager, MCPServerConfig
-    from core.tools import set_mcp_manager
     from core.memory import add_memory, get_memories, clear_memories
-    print("[BOOT] core (mcp, tools, memory) OK", flush=True)
+    print("[BOOT] core (mcp, memory) OK", flush=True)
 
     from handlers.whatsapp_handler import (
         handle_webhook_event, alert_subscribers, inbound_subscribers,
