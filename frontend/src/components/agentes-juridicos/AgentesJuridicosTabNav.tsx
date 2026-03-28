@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, ShieldCheck } from "lucide-react";
+import { BookOpen, ShieldCheck, Landmark } from "lucide-react";
 
 const tabs = [
   { href: "/agentes-juridicos", icon: BookOpen, label: "Radar Juridico", exact: true },
+  { href: "/agentes-juridicos/anomalias-fiscales", icon: Landmark, label: "Anomalias Fiscales" },
   { href: "/agentes-juridicos/riesgo", icon: ShieldCheck, label: "Riesgo Legal" },
 ];
 
