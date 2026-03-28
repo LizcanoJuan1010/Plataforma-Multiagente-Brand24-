@@ -1,6 +1,6 @@
 """
 PalomaOS - Handler de redes sociales.
-Recolecta menciones via DuckDuckGo/Selenium, analiza sentimiento con pysentimiento,
+Recolecta menciones via DuckDuckGo, analiza sentimiento con DeepSeek LLM,
 gestiona cola de aprobacion de respuestas y broadcasting SSE.
 """
 import asyncio
@@ -18,14 +18,10 @@ except ImportError:
     except ImportError:
         DDGS = None
 
-try:
-    from pysentimiento import create_analyzer
-except ImportError:
-    create_analyzer = None
-
 from config import (
     SOCIAL_MEDIA_KEYWORDS, SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS,
     SOCIAL_MEDIA_POLL_INTERVAL, WAR_ROOM_PHONE,
+    get_llm_client, MODEL_NAME,
 )
 from logger import get_logger
 
@@ -263,44 +259,61 @@ def _save_seen_ids():
 _load_seen_ids()
 
 
-# ---- Sentiment Analysis ----
+# ---- Sentiment Analysis (via DeepSeek LLM) ----
 
-_sentiment_analyzer = None
+_SENTIMENT_PROMPT = (
+    "Clasifica el sentimiento del siguiente texto en español. "
+    "Responde SOLO con un JSON valido: {\"label\": \"POS\"|\"NEG\"|\"NEU\", "
+    "\"scores\": {\"POS\": float, \"NEG\": float, \"NEU\": float}}. "
+    "Los scores deben sumar 1.0. Sin explicaciones.\n\nTexto: "
+)
 
-
-def _get_sentiment_analyzer():
-    """Lazy-init del analizador de sentimiento (pysentimiento)."""
-    global _sentiment_analyzer
-    if _sentiment_analyzer is not None:
-        return _sentiment_analyzer
-    if create_analyzer is None:
-        return None
-    try:
-        _sentiment_analyzer = create_analyzer(task="sentiment", lang="es")
-        logger.info("[Social] Analizador de sentimiento cargado (pysentimiento)")
-        return _sentiment_analyzer
-    except Exception as e:
-        logger.error(f"[Social] Error cargando pysentimiento: {e}", exc_info=True)
-        return None
+_NEUTRAL_FALLBACK = {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
 
 
 def analyze_sentiment(text: str) -> dict:
-    """Analiza sentimiento de un texto. Retorna {label, scores}."""
-    analyzer = _get_sentiment_analyzer()
-    if analyzer is None:
-        return {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
+    """Analiza sentimiento de un texto via DeepSeek (sync wrapper). Retorna {label, scores}."""
     try:
-        result = analyzer.predict(text)
-        return {
-            "label": result.output,
-            "scores": {
-                "POS": round(result.probas.get("POS", 0), 3),
-                "NEG": round(result.probas.get("NEG", 0), 3),
-                "NEU": round(result.probas.get("NEU", 0), 3),
-            },
-        }
+        loop = asyncio.get_event_loop()
+        if loop.is_running():
+            # Dentro de async context (FastAPI/uvicorn): correr en thread con loop nuevo
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor() as pool:
+                return pool.submit(lambda t: asyncio.run(_analyze_sentiment_async(t)), text).result(timeout=15)
+        return loop.run_until_complete(_analyze_sentiment_async(text))
     except Exception:
-        return {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
+        return _NEUTRAL_FALLBACK.copy()
+
+
+async def _analyze_sentiment_async(text: str) -> dict:
+    """Llamada async a DeepSeek para analisis de sentimiento."""
+    try:
+        client = get_llm_client()
+        truncated = text[:500]
+        response = await client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[{"role": "user", "content": _SENTIMENT_PROMPT + truncated}],
+            temperature=0.1,
+            max_tokens=100,
+        )
+        raw = response.choices[0].message.content.strip()
+        # Extraer JSON de la respuesta
+        start = raw.find("{")
+        end = raw.rfind("}") + 1
+        if start >= 0 and end > start:
+            result = json.loads(raw[start:end])
+            if "label" in result and "scores" in result:
+                return {
+                    "label": result["label"],
+                    "scores": {
+                        "POS": round(float(result["scores"].get("POS", 0)), 3),
+                        "NEG": round(float(result["scores"].get("NEG", 0)), 3),
+                        "NEU": round(float(result["scores"].get("NEU", 0)), 3),
+                    },
+                }
+    except Exception as e:
+        logger.warning(f"[Social] Error en analisis de sentimiento LLM: {e}")
+    return _NEUTRAL_FALLBACK.copy()
 
 
 def analyze_batch_sentiment(texts: list[str]) -> list[dict]:
@@ -309,7 +322,7 @@ def analyze_batch_sentiment(texts: list[str]) -> list[dict]:
 
 
 def _sentiment_label_to_str(label: str) -> str:
-    """Convierte label de pysentimiento a formato legible."""
+    """Convierte label de sentimiento a formato legible."""
     return {"POS": "positive", "NEG": "negative", "NEU": "neutral"}.get(label, "neutral")
 
 

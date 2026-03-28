@@ -1,0 +1,197 @@
+# PlataformaPolitica - Docker Compose para Oracle Cloud Free Tier (ARM Ampere A1)
+# Uso: docker compose -f docker-compose.prod.yml up -d
+
+services:
+  # ---- MongoDB ----
+  mongodb:
+    image: mongo:7
+    restart: unless-stopped
+    command: mongod --wiredTigerCacheSizeGB 1 --bind_ip_all
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - paloma-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.runCommand('ping').ok"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  # ---- PalomaOS Backend (FastAPI) ----
+  paloma-os:
+    build:
+      context: ./services/paloma-os
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      - PORT=8000
+      - MONGODB_URI=mongodb://mongodb:27017/paloma_os
+      - EVOLUTION_API_URL=http://baileys-bridge:8080
+    volumes:
+      # Datos persistentes
+      - paloma_data:/app/whatsapp_data
+      - paloma_data_social:/app/social_media_data
+      - paloma_data_fiscal:/app/fiscal_data
+      - paloma_data_legal:/app/legal_data
+      - paloma_data_content:/app/content_data
+      - paloma_data_strategy:/app/strategy_data
+      - paloma_data_video:/app/video_data
+      - paloma_data_calendar:/app/calendar_data
+      - paloma_data_crisis:/app/crisis_data
+      - paloma_data_proactive:/app/proactive_data
+      - paloma_data_memory:/app/memory
+      - paloma_data_conversations:/app/conversations
+      - paloma_data_profiles:/app/profiles
+      - paloma_data_reports:/app/reports
+      - paloma_data_briefs:/app/briefs_data
+      - paloma_data_compliance:/app/compliance_audit_data
+      - paloma_data_calendar_events:/app/features/calendar_events_data
+      - paloma_data_alerts:/app/alerts
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - paloma-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+
+  # ---- Baileys Bridge (WhatsApp) ----
+  baileys-bridge:
+    build:
+      context: ./services/baileys-bridge
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - PORT=8080
+      - API_KEY=${EVOLUTION_API_KEY}
+      - AUTH_DIR=/data/instances
+      - WEBHOOK_URL=http://paloma-os:8000/api/whatsapp/webhook
+      - LOG_LEVEL=warn
+    volumes:
+      - baileys_sessions:/data/instances
+    depends_on:
+      paloma-os:
+        condition: service_healthy
+    networks:
+      - paloma-net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # ---- Frontend (Next.js) ----
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        - NEXT_PUBLIC_PALOMA_OS_URL=${NEXT_PUBLIC_PALOMA_OS_URL:-}
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      - PALOMA_OS_URL=http://paloma-os:8000
+      - EVOLUTION_API_URL=http://baileys-bridge:8080
+    depends_on:
+      paloma-os:
+        condition: service_healthy
+    networks:
+      - paloma-net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # ---- Nginx (Reverse Proxy + SSL) ----
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - certbot_conf:/etc/letsencrypt:ro
+      - certbot_www:/var/www/certbot:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+      paloma-os:
+        condition: service_healthy
+    networks:
+      - paloma-net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # ---- Certbot (SSL auto-renewal) ----
+  certbot:
+    image: certbot/certbot
+    restart: unless-stopped
+    volumes:
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew --quiet; sleep 12h & wait $${!}; done'"
+    networks:
+      - paloma-net
+
+volumes:
+  mongo_data:
+  baileys_sessions:
+  certbot_conf:
+  certbot_www:
+  paloma_data:
+  paloma_data_social:
+  paloma_data_fiscal:
+  paloma_data_legal:
+  paloma_data_content:
+  paloma_data_strategy:
+  paloma_data_video:
+  paloma_data_calendar:
+  paloma_data_crisis:
+  paloma_data_proactive:
+  paloma_data_memory:
+  paloma_data_conversations:
+  paloma_data_profiles:
+  paloma_data_reports:
+  paloma_data_briefs:
+  paloma_data_compliance:
+  paloma_data_calendar_events:
+  paloma_data_alerts:
+
+networks:
+  paloma-net:
+    driver: bridge
