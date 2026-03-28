@@ -137,49 +137,99 @@ mcp_manager: MCPManager | None = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global orchestrator, mcp_manager
+    import sys
+    import traceback
 
-    from config import validate_config
-    validate_config()
+    print("=" * 60, flush=True)
+    print("[STARTUP] PalomaOS lifespan INICIANDO...", flush=True)
+    print(f"[STARTUP] Python: {sys.version}", flush=True)
+    print(f"[STARTUP] PORT={os.getenv('PORT', 'NO DEFINIDO')}", flush=True)
+    print(f"[STARTUP] RENDER={os.getenv('RENDER', 'NO DEFINIDO')}", flush=True)
+    print(f"[STARTUP] MONGODB_URI={'configurado' if os.getenv('MONGODB_URI') else 'NO DEFINIDO'}", flush=True)
+    print(f"[STARTUP] OPENAI_API_KEY={'configurado' if os.getenv('OPENAI_API_KEY') else 'NO DEFINIDO'}", flush=True)
+    print(f"[STARTUP] OPENAI_API_BASE={os.getenv('OPENAI_API_BASE', 'NO DEFINIDO')}", flush=True)
+    print("=" * 60, flush=True)
 
-    await connect_db()
-    await ensure_indexes()
+    # Paso 1: Validar config
+    try:
+        print("[STARTUP] Paso 1/5: Validando configuracion...", flush=True)
+        from config import validate_config
+        validate_config()
+        print("[STARTUP] Paso 1/5: OK - Configuracion validada", flush=True)
+    except Exception as e:
+        print(f"[STARTUP] FATAL Paso 1/5: validate_config FALLO: {e}", flush=True)
+        traceback.print_exc()
+        raise
 
-    orchestrator = AgentOrchestrator()
-    orchestrator.load_agents()
+    # Paso 2: Conectar MongoDB
+    try:
+        print("[STARTUP] Paso 2/5: Conectando a MongoDB...", flush=True)
+        await connect_db()
+        print("[STARTUP] Paso 2/5: OK - MongoDB conectado", flush=True)
+    except Exception as e:
+        print(f"[STARTUP] ERROR Paso 2/5: MongoDB FALLO: {e}", flush=True)
+        traceback.print_exc()
+        print("[STARTUP] Continuando sin MongoDB (fallback JSON local)...", flush=True)
 
-    # Initialize MCP Manager with Twitter server
-    import shutil
-    mcp_manager = MCPManager()
-    twitter_server = MCP_SERVERS_DIR / "twitter_server.py"
-    python_cmd = shutil.which("python3") or shutil.which("python") or "python3"
-    if twitter_server.exists():
-        mcp_manager.register_server(MCPServerConfig(
-            name="twitter",
-            command=python_cmd,
-            args=[str(twitter_server)],
-        ))
+    # Paso 3: Crear indices MongoDB
+    try:
+        print("[STARTUP] Paso 3/5: Creando indices MongoDB...", flush=True)
+        await ensure_indexes()
+        print("[STARTUP] Paso 3/5: OK - Indices creados", flush=True)
+    except Exception as e:
+        print(f"[STARTUP] ERROR Paso 3/5: ensure_indexes FALLO: {e}", flush=True)
+        traceback.print_exc()
+        print("[STARTUP] Continuando sin indices...", flush=True)
 
-    # Firecrawl MCP server (web scraping avanzado, self-hosted)
-    firecrawl_server = MCP_SERVERS_DIR / "firecrawl_server.py"
-    if firecrawl_server.exists():
-        mcp_manager.register_server(MCPServerConfig(
-            name="firecrawl",
-            command=python_cmd,
-            args=[str(firecrawl_server)],
-        ))
+    # Paso 4: Cargar agentes
+    try:
+        print("[STARTUP] Paso 4/5: Cargando agentes AI...", flush=True)
+        orchestrator = AgentOrchestrator()
+        orchestrator.load_agents()
+        print(f"[STARTUP] Paso 4/5: OK - Agentes cargados", flush=True)
+    except Exception as e:
+        print(f"[STARTUP] FATAL Paso 4/5: Carga de agentes FALLO: {e}", flush=True)
+        traceback.print_exc()
+        raise
 
-    # Connect all registered MCP servers
-    if mcp_manager._server_configs:
+    # Paso 5: MCP servers (solo local)
+    is_cloud = os.getenv("RENDER", "") or os.getenv("RAILWAY_ENVIRONMENT", "")
+    if not is_cloud:
         try:
-            await mcp_manager.connect_all(timeout=60.0)
-            print(f"[MCP] Servers conectados ({len(mcp_manager._tools)} tools)")
-            set_mcp_manager(mcp_manager)
-        except Exception as e:
-            print(f"[MCP] Servers no disponibles (no critico): {e}")
-    else:
-        print(f"[MCP] No hay MCP servers registrados en {MCP_SERVERS_DIR}")
+            print("[STARTUP] Paso 5/5: Iniciando MCP servers (modo local)...", flush=True)
+            import shutil
+            mcp_manager = MCPManager()
+            twitter_server = MCP_SERVERS_DIR / "twitter_server.py"
+            python_cmd = shutil.which("python3") or shutil.which("python") or "python3"
+            if twitter_server.exists():
+                mcp_manager.register_server(MCPServerConfig(
+                    name="twitter",
+                    command=python_cmd,
+                    args=[str(twitter_server)],
+                ))
 
-    # Start background tasks
+            firecrawl_server = MCP_SERVERS_DIR / "firecrawl_server.py"
+            if firecrawl_server.exists():
+                mcp_manager.register_server(MCPServerConfig(
+                    name="firecrawl",
+                    command=python_cmd,
+                    args=[str(firecrawl_server)],
+                ))
+
+            if mcp_manager._server_configs:
+                await mcp_manager.connect_all(timeout=30.0)
+                print(f"[STARTUP] Paso 5/5: OK - MCP servers conectados ({len(mcp_manager._tools)} tools)", flush=True)
+                set_mcp_manager(mcp_manager)
+            else:
+                print(f"[STARTUP] Paso 5/5: No hay MCP servers en {MCP_SERVERS_DIR}", flush=True)
+        except Exception as e:
+            print(f"[STARTUP] ERROR Paso 5/5: MCP servers FALLO (no critico): {e}", flush=True)
+            traceback.print_exc()
+    else:
+        print("[STARTUP] Paso 5/5: SKIP - Entorno cloud detectado, MCP subprocesos deshabilitados", flush=True)
+
+    # Iniciar tareas en background
+    print("[STARTUP] Lanzando tareas background (social, scheduler, monitor, legal, fiscal)...", flush=True)
     social_task = asyncio.create_task(collection_loop())
     scheduler_task = asyncio.create_task(scheduler_loop(orchestrator))
     monitor_task = asyncio.create_task(monitor_loop(orchestrator))
@@ -187,11 +237,14 @@ async def lifespan(app: FastAPI):
     fiscal_task = asyncio.create_task(fiscal_monitor_loop(orchestrator))
 
     port = os.getenv("PORT", "8000")
-    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal). http://localhost:{port}\n")
+    print("=" * 60, flush=True)
+    print(f"[STARTUP] LISTO - PalomaOS escuchando en puerto {port}", flush=True)
+    print("=" * 60, flush=True)
 
     yield
 
     # Cleanup
+    print("[SHUTDOWN] Cerrando PalomaOS...", flush=True)
     social_task.cancel()
     scheduler_task.cancel()
     monitor_task.cancel()
@@ -199,8 +252,12 @@ async def lifespan(app: FastAPI):
     fiscal_task.cancel()
     if mcp_manager:
         await mcp_manager.shutdown()
-    await evolution_client.close()
+    try:
+        await evolution_client.close()
+    except Exception:
+        pass
     await close_db()
+    print("[SHUTDOWN] PalomaOS cerrado.", flush=True)
 
 
 # ---- API Key Auth ----
