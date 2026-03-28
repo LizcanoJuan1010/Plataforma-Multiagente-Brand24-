@@ -1420,6 +1420,69 @@ async def video_weekly_plan_endpoint(week_start: str = Query(None)):
 
 # ---- Calendar Endpoints ----
 
+@app.get("/api/calendar")
+async def calendar_overview_endpoint():
+    """Campaign calendar overview: countdown, current phase, milestones."""
+    election_date_str = os.getenv("ELECTION_DATE", "2026-05-31")
+    try:
+        election_date = datetime.strptime(election_date_str, "%Y-%m-%d").date()
+    except ValueError:
+        election_date = datetime(2026, 5, 31).date()
+
+    today = datetime.now(timezone.utc).date()
+    days_to = (election_date - today).days
+
+    # Determine current phase
+    if days_to <= 7:
+        phase = {"name": "Ultima Semana", "monitor_weight_multiplier": 3, "alert_threshold": "critical"}
+    elif days_to <= 14:
+        phase = {"name": "Recta Final", "monitor_weight_multiplier": 2.5, "alert_threshold": "maximum"}
+    elif days_to <= 45:
+        phase = {"name": "Fase Intensiva", "monitor_weight_multiplier": 2, "alert_threshold": "elevated"}
+    else:
+        phase = {"name": "Fase Temprana", "monitor_weight_multiplier": 1, "alert_threshold": "normal"}
+
+    # Key milestones
+    milestones_raw = [
+        ("Cierre alianzas y coaliciones", "2026-03-01", "warning"),
+        ("Elecciones legislativas", "2026-03-13", "info"),
+        ("Cierre reportes financieros", "2026-04-30", "warning"),
+        ("Cierre inscripcion testigos", "2026-04-30", "warning"),
+        ("Debate presidencial", "2026-05-15", "info"),
+        ("Sorteo tarjeton electoral", "2026-05-15", "info"),
+        ("Prohibicion encuestas", "2026-05-24", "warning"),
+        ("Silencio electoral", "2026-05-29", "critical"),
+        ("Dia de elecciones", "2026-05-31", "critical"),
+        ("Segunda vuelta (si aplica)", "2026-06-21", "critical"),
+    ]
+    all_milestones = []
+    upcoming = []
+    for name, date_str, severity in milestones_raw:
+        try:
+            d = datetime.strptime(date_str, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        remaining = (d - today).days
+        entry = {
+            "name": name,
+            "date": date_str,
+            "days_remaining": remaining,
+            "severity": severity,
+            "description": "",
+        }
+        all_milestones.append(entry)
+        if remaining > 0:
+            upcoming.append(entry)
+
+    return JSONResponse({
+        "election_date": election_date_str,
+        "days_to_election": max(0, days_to),
+        "current_phase": phase,
+        "all_milestones": all_milestones,
+        "upcoming_milestones": upcoming,
+    })
+
+
 @app.get("/api/calendar/events")
 async def calendar_events_endpoint(days: int = Query(7)):
     return JSONResponse(calendar_get_events(days=days))

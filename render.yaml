@@ -31,6 +31,9 @@ services:
       - key: MODEL_NAME
         value: "deepseek-chat"
       # MongoDB Atlas
+      # CORS - Vercel frontend
+      - key: ALLOWED_ORIGINS
+        value: "https://paloma-presidential-administrative.vercel.app,http://localhost:3000"
       - key: MONGODB_URI
         sync: false
       - key: MONGODB_DB_NAME
