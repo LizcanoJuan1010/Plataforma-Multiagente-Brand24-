@@ -203,7 +203,7 @@ async def _collect_web_search() -> list[dict]:
     ]
 
     loop = asyncio.get_running_loop()
-    for keyword in SOCIAL_MEDIA_KEYWORDS[:5]:
+    for keyword in SOCIAL_MEDIA_KEYWORDS[:3]:  # Limitar queries para free-tier
         try:
             query = f'"{keyword}" Colombia 2026'
 
@@ -232,7 +232,12 @@ async def _collect_web_search() -> list[dict]:
                     "analyzed": False,
                 })
         except Exception as e:
-            logger.error(f"[Monitor] Search error: {e}", exc_info=True)
+            msg = str(e)
+            if "No results" in msg or "Ratelimit" in msg:
+                logger.debug(f"[Monitor] DDG sin resultados: {keyword}")
+            else:
+                logger.warning(f"[Monitor] Search error: {msg}")
+        await asyncio.sleep(3)  # Pausa entre queries DDG
 
     return items
 

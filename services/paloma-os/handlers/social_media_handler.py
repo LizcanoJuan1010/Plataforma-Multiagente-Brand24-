@@ -384,7 +384,11 @@ def _sync_search(query: str, max_results: int = 10) -> list[dict]:
         with DDGS() as ddgs:
             return list(ddgs.text(query, max_results=max_results))
     except Exception as e:
-        logger.error(f"[Social] Error en busqueda: {e}", exc_info=True)
+        msg = str(e)
+        if "No results" in msg or "Ratelimit" in msg:
+            logger.debug(f"[Social] DDG sin resultados: {query[:60]}")
+        else:
+            logger.warning(f"[Social] Error en busqueda: {msg}")
         return []
 
 
@@ -726,14 +730,17 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
 
 
 async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_results: int) -> list[dict]:
-    """Fallback: recolecta via DuckDuckGo site: search."""
+    """Fallback: recolecta via DuckDuckGo site: search. Limita queries para evitar rate-limit."""
     loop = asyncio.get_event_loop()
     comments = []
-    for keyword in keywords:
-        for platform in platforms:
+    # Limitar a 3 keywords y 2 platforms para no saturar DDG desde cloud
+    limited_keywords = keywords[:3]
+    limited_platforms = platforms[:2]
+    for keyword in limited_keywords:
+        for platform in limited_platforms:
             site_filter = PLATFORM_SITES.get(platform, "")
             query = f'{site_filter} "{keyword}"'
-            results = await loop.run_in_executor(None, _sync_search, query, max_results)
+            results = await loop.run_in_executor(None, _sync_search, query, min(max_results, 5))
             for r in results:
                 url = r.get("href", "")
                 title = r.get("title", "")
@@ -748,6 +755,7 @@ async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_r
                         "keyword": keyword,
                         "source": "ddg_fallback",
                     })
+            await asyncio.sleep(3)  # Pausa entre queries DDG para evitar rate-limit
     return comments
 
 
