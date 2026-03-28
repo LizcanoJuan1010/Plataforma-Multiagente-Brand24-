@@ -1,8 +1,21 @@
+# PlataformaPolitica - Render Blueprint
+# Deploy: Conectar repo en Render Dashboard → detecta este archivo automaticamente
+#
+# Servicios:
+#   1. paloma-os (Backend FastAPI) - Python
+#   2. baileys-bridge (WhatsApp) - Node.js
+#   3. frontend (Next.js) - Node.js
+#
+# Base de datos: MongoDB Atlas (externo, gratis hasta 512 MB)
+# Las variables marcadas sync: false se configuran manualmente en el Dashboard
+
 services:
+  # ---- Backend (PalomaOS - FastAPI) ----
   - type: web
     name: paloma-os
     runtime: python
     plan: free
+    region: oregon
     rootDir: services/paloma-os
     buildCommand: pip install -r requirements.txt
     startCommand: python boot.py
@@ -10,13 +23,89 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.12"
+      # LLM (DeepSeek) - REQUERIDO
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_API_BASE
+        value: "https://api.deepseek.com/v1"
+      - key: MODEL_NAME
+        value: "deepseek-chat"
+      # MongoDB Atlas
       - key: MONGODB_URI
         sync: false
+      - key: MONGODB_DB_NAME
+        value: "paloma_os"
+      # WhatsApp - apunta al servicio baileys-bridge en Render
+      - key: EVOLUTION_API_URL
+        fromService:
+          name: baileys-bridge
+          type: web
+          property: hostport
+      - key: EVOLUTION_API_KEY
+        sync: false
+      # Google Sheets
+      - key: PALOMA_KEY
+        sync: false
+      - key: PALOMA_MAIL
+        sync: false
+      - key: TERRITORIAL_SHEETS_ID
+        sync: false
+      - key: TERRITORIAL_SHEET_GID
+        sync: false
+      # Campana
+      - key: ELECTION_DATE
+        value: "2026-05-31"
+      # Social Media
+      - key: SOCIAL_MEDIA_KEYWORDS
+        sync: false
+      - key: SOCIAL_MEDIA_POLL_INTERVAL
+        value: "900"
+      - key: SOCIAL_MEDIA_HUMAN_APPROVAL
+        value: "true"
+      # Twitter (opcional)
+      - key: TWITTER_API_KEY
+        sync: false
+      - key: TWITTER_API_SECRET
+        sync: false
+      - key: TWITTER_ACCESS_TOKEN
+        sync: false
+      - key: TWITTER_ACCESS_TOKEN_SECRET
+        sync: false
+      # YouTube (opcional)
+      - key: YOUTUBE_API_KEY
+        sync: false
+      - key: YOUTUBE_CHANNEL_ID
+        sync: false
+      # Meta (opcional)
+      - key: META_APP_ID
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: FACEBOOK_PAGE_ID
+        sync: false
+      - key: FACEBOOK_PAGE_ACCESS_TOKEN
+        sync: false
+      # Fiscal (opcional)
+      - key: DATOS_GOV_APP_TOKEN
+        sync: false
+      # Legal
+      - key: LEGAL_KEYWORDS
+        value: "Paloma Valencia,reforma electoral,garantias electorales,CNE"
+      # Email (opcional)
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      # War Room
+      - key: WAR_ROOM_PHONE
+        sync: false
 
+  # ---- WhatsApp Bridge (Baileys) ----
   - type: web
     name: baileys-bridge
     runtime: node
     plan: free
+    region: oregon
     rootDir: services/baileys-bridge
     buildCommand: npm install --omit=dev
     startCommand: node index.js
@@ -26,3 +115,84 @@ services:
         value: "/tmp/instances"
       - key: LOG_LEVEL
         value: "warn"
+      - key: API_KEY
+        sync: false
+      - key: WEBHOOK_URL
+        fromService:
+          name: paloma-os
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+        # Se completa manualmente: https://paloma-os.onrender.com/api/whatsapp/webhook
+
+  # ---- Frontend (Next.js) ----
+  - type: web
+    name: paloma-frontend
+    runtime: node
+    plan: free
+    region: oregon
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: node .next/standalone/server.js
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: PORT
+        value: "3000"
+      - key: HOSTNAME
+        value: "0.0.0.0"
+      # Backend URL (interno Render)
+      - key: PALOMA_OS_URL
+        fromService:
+          name: paloma-os
+          type: web
+          property: hostport
+      # Para SSE directo desde el browser al backend
+      - key: NEXT_PUBLIC_PALOMA_OS_URL
+        fromService:
+          name: paloma-os
+          type: web
+          property: host
+      # NextAuth
+      - key: NEXTAUTH_SECRET
+        generateValue: true
+      - key: NEXTAUTH_URL
+        sync: false
+      # Encryption
+      - key: ENCRYPTION_KEY
+        sync: false
+      # Google Sheets (auth de usuarios)
+      - key: PALOMA_KEY
+        sync: false
+      - key: PALOMA_MAIL
+        sync: false
+      - key: GOOGLE_SHEET_ID_MAIN
+        sync: false
+      - key: GOOGLE_SHEET_ID_COMMENTS
+        sync: false
+      - key: GOOGLE_SHEET_ID_NOTES
+        sync: false
+      # WhatsApp (Evolution client en frontend)
+      - key: EVOLUTION_API_URL
+        fromService:
+          name: baileys-bridge
+          type: web
+          property: hostport
+      - key: EVOLUTION_API_KEY
+        sync: false
+      # Territorial
+      - key: TERRITORIAL_SHEETS_ID
+        sync: false
+      - key: TERRITORIAL_SHEET_GID
+        sync: false
+      # MongoDB (para frontend si lo necesita)
+      - key: MONGODB_URI
+        sync: false
+      # Campana
+      - key: ELECTION_DATE
+        value: "2026-05-31"
+      # Emergency login
+      - key: EMERGENCY_EMAIL
+        sync: false
+      - key: EMERGENCY_PASSWORD
+        sync: false
