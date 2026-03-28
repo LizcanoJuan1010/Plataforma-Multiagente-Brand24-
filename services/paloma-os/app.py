@@ -4,128 +4,157 @@ Servidor FastAPI con Jinja2, SSE streaming y memoria persistente.
 Herramientas (web search, file reader) integradas directamente — sin MCP.
 Optimizado para free-tier deployment (Railway, Render, Fly.io).
 """
-import asyncio
-import json
-import os
-from contextlib import asynccontextmanager
+import sys
+print("[BOOT] app.py cargando — imports iniciando...", flush=True)
 
-from datetime import datetime, timezone
+try:
+    import asyncio
+    import json
+    import os
+    from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Query
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
-from sse_starlette.sse import EventSourceResponse
+    from datetime import datetime, timezone
+    print("[BOOT] stdlib OK", flush=True)
 
-from config import TEMPLATES_DIR, STATIC_DIR, MCP_SERVERS_DIR
-from core.agents import AgentOrchestrator, DIVISIONS
-from core.mcp_client import MCPManager, MCPServerConfig
-from core.tools import set_mcp_manager
-from core.memory import add_memory, get_memories, clear_memories
-from handlers.whatsapp_handler import (
-    handle_webhook_event, alert_subscribers, inbound_subscribers,
-    recent_alerts, qr_cache, connection_cache, compliance_gate,
-)
-from clients.evolution_client import evolution_client
-from storage.whatsapp_storage import (
-    get_alerts, get_audit_log, get_group_messages_range,
-    get_all_chatbot_conversations, get_chatbot_conversation,
-    get_poll_results, get_active_polls, get_monitored_groups,
-    set_human_override,
-)
-from features.territorial import fetch_territorial_data
-from handlers.social_media_handler import (
-    collection_loop, collect_social_mentions,
-    social_media_subscribers, pending_response_subscribers,
-    recent_social_items, handle_approve, handle_reject,
-)
-from storage.social_media_storage import (
-    get_comments as sm_get_comments, get_pending_responses,
-    get_sentiment_history, get_response_audit,
-    get_settings as sm_get_settings, update_settings as sm_update_settings,
-)
-from features.activity_log import (
-    get_activity, get_activities, get_activity_stats,
-)
-from core.orchestrator_telemetry import (
-    telemetry_subscribers, recent_telemetry,
-    emit_event, get_stats_with_divisions,
-)
-from workers.scheduler import (
-    scheduler_loop, get_scheduler_status, get_scheduler_history,
-)
-from workers.monitor import (
-    monitor_loop, get_monitor_status, get_monitor_items,
-    get_monitor_alerts, monitor_alert_subscribers,
-)
-from workers.fiscal_monitor import (
-    fiscal_monitor_loop, get_fiscal_monitor_status,
-    fiscal_alert_subscribers, fiscal_contract_subscribers,
-    _detect_anomalies,
-)
-from storage.fiscal_storage import (
-    get_contracts as fiscal_get_contracts,
-    get_fiscal_alerts as fiscal_get_alerts_storage,
-    get_fiscal_stats as fiscal_get_stats_storage,
-    get_contractor_profile as fiscal_get_contractor,
-    get_fiscal_reports as fiscal_get_reports_storage,
-    get_report as fiscal_get_report,
-)
-from storage.strategy_storage import (
-    get_latest_strategy, get_strategies as get_all_strategies,
-    get_strategy_directives as get_strategy_directives_text,
-)
-from storage.content_storage import (
-    get_drafts as content_get_drafts,
-    get_content_calendar as content_get_calendar,
-    approve_draft as content_approve_draft,
-    reject_draft as content_reject_draft,
-    mark_published as content_mark_published,
-    get_content_stats as content_get_stats,
-    create_draft as content_create_draft,
-)
-from storage.video_storage import (
-    get_video_briefs as video_get_briefs,
-    get_weekly_plan as video_get_weekly_plan,
-)
-from clients.calendar_client import (
-    get_upcoming_events as calendar_get_events,
-    get_daily_agenda as calendar_get_agenda,
-    get_electoral_calendar as calendar_get_electoral,
-)
-from storage.analytics_storage import get_daily_metrics, get_metrics_summary
-from db import connect_db, close_db, ensure_indexes
-from features.alerts import (
-    get_alerts as alerts_get_all, mark_alert_read, mark_all_read,
-    delete_alert as alerts_delete, get_unread_count,
-)
-from features.calendar_events import (
-    create_event as ce_create, update_event as ce_update,
-    delete_event as ce_delete,
-)
-from features.daily_brief import (
-    get_briefs, get_brief_by_id, DailyBriefGenerator,
-    get_subscribers, add_subscriber, toggle_subscriber, remove_subscriber,
-)
-from features.compliance_engine import ComplianceEngine
-from features.compliance_audit import get_latest_audit
-from features.profiler import PoliticalProfiler
-from features.conversations import (
-    save_conversation, get_conversation, list_conversations,
-    delete_conversation,
-)
-from handlers.legal_handler import (
-    legal_scan_loop, get_legal_monitor_status, legal_alert_subscribers,
-    get_opponent_legal_actions_map, get_weekly_legal_report,
-)
-from storage.legal_storage import (
-    get_alerts as legal_get_alerts, get_norms as legal_get_norms,
-    get_risks as legal_get_risks, get_communications as legal_get_communications,
-    update_communication_status as legal_update_comm_status,
-    get_cases as legal_get_cases, get_legal_stats,
-)
+    from fastapi import Depends, FastAPI, HTTPException, Request, Query
+    from fastapi.middleware.cors import CORSMiddleware
+    print("[BOOT] fastapi OK", flush=True)
+
+    from fastapi.responses import HTMLResponse, JSONResponse
+    from fastapi.staticfiles import StaticFiles
+    from fastapi.templating import Jinja2Templates
+    from pydantic import BaseModel, Field
+    from sse_starlette.sse import EventSourceResponse
+    print("[BOOT] web frameworks OK", flush=True)
+
+    from config import TEMPLATES_DIR, STATIC_DIR, MCP_SERVERS_DIR
+    print("[BOOT] config OK", flush=True)
+
+    from core.agents import AgentOrchestrator, DIVISIONS
+    print("[BOOT] core.agents OK", flush=True)
+
+    from core.mcp_client import MCPManager, MCPServerConfig
+    from core.tools import set_mcp_manager
+    from core.memory import add_memory, get_memories, clear_memories
+    print("[BOOT] core (mcp, tools, memory) OK", flush=True)
+
+    from handlers.whatsapp_handler import (
+        handle_webhook_event, alert_subscribers, inbound_subscribers,
+        recent_alerts, qr_cache, connection_cache, compliance_gate,
+    )
+    print("[BOOT] whatsapp_handler OK", flush=True)
+
+    from clients.evolution_client import evolution_client
+    print("[BOOT] evolution_client OK", flush=True)
+
+    from storage.whatsapp_storage import (
+        get_alerts, get_audit_log, get_group_messages_range,
+        get_all_chatbot_conversations, get_chatbot_conversation,
+        get_poll_results, get_active_polls, get_monitored_groups,
+        set_human_override,
+    )
+    from features.territorial import fetch_territorial_data
+    from handlers.social_media_handler import (
+        collection_loop, collect_social_mentions,
+        social_media_subscribers, pending_response_subscribers,
+        recent_social_items, handle_approve, handle_reject,
+    )
+    from storage.social_media_storage import (
+        get_comments as sm_get_comments, get_pending_responses,
+        get_sentiment_history, get_response_audit,
+        get_settings as sm_get_settings, update_settings as sm_update_settings,
+    )
+    from features.activity_log import (
+        get_activity, get_activities, get_activity_stats,
+    )
+    from core.orchestrator_telemetry import (
+        telemetry_subscribers, recent_telemetry,
+        emit_event, get_stats_with_divisions,
+    )
+    from workers.scheduler import (
+        scheduler_loop, get_scheduler_status, get_scheduler_history,
+    )
+    from workers.monitor import (
+        monitor_loop, get_monitor_status, get_monitor_items,
+        get_monitor_alerts, monitor_alert_subscribers,
+    )
+    from workers.fiscal_monitor import (
+        fiscal_monitor_loop, get_fiscal_monitor_status,
+        fiscal_alert_subscribers, fiscal_contract_subscribers,
+        _detect_anomalies,
+    )
+    print("[BOOT] handlers + workers OK", flush=True)
+
+    from storage.fiscal_storage import (
+        get_contracts as fiscal_get_contracts,
+        get_fiscal_alerts as fiscal_get_alerts_storage,
+        get_fiscal_stats as fiscal_get_stats_storage,
+        get_contractor_profile as fiscal_get_contractor,
+        get_fiscal_reports as fiscal_get_reports_storage,
+        get_report as fiscal_get_report,
+    )
+    from storage.strategy_storage import (
+        get_latest_strategy, get_strategies as get_all_strategies,
+        get_strategy_directives as get_strategy_directives_text,
+    )
+    from storage.content_storage import (
+        get_drafts as content_get_drafts,
+        get_content_calendar as content_get_calendar,
+        approve_draft as content_approve_draft,
+        reject_draft as content_reject_draft,
+        mark_published as content_mark_published,
+        get_content_stats as content_get_stats,
+        create_draft as content_create_draft,
+    )
+    from storage.video_storage import (
+        get_video_briefs as video_get_briefs,
+        get_weekly_plan as video_get_weekly_plan,
+    )
+    from clients.calendar_client import (
+        get_upcoming_events as calendar_get_events,
+        get_daily_agenda as calendar_get_agenda,
+        get_electoral_calendar as calendar_get_electoral,
+    )
+    from storage.analytics_storage import get_daily_metrics, get_metrics_summary
+    from db import connect_db, close_db, ensure_indexes
+    from features.alerts import (
+        get_alerts as alerts_get_all, mark_alert_read, mark_all_read,
+        delete_alert as alerts_delete, get_unread_count,
+    )
+    from features.calendar_events import (
+        create_event as ce_create, update_event as ce_update,
+        delete_event as ce_delete,
+    )
+    from features.daily_brief import (
+        get_briefs, get_brief_by_id, DailyBriefGenerator,
+        get_subscribers, add_subscriber, toggle_subscriber, remove_subscriber,
+    )
+    from features.compliance_engine import ComplianceEngine
+    from features.compliance_audit import get_latest_audit
+    from features.profiler import PoliticalProfiler
+    from features.conversations import (
+        save_conversation, get_conversation, list_conversations,
+        delete_conversation,
+    )
+    from handlers.legal_handler import (
+        legal_scan_loop, get_legal_monitor_status, legal_alert_subscribers,
+        get_opponent_legal_actions_map, get_weekly_legal_report,
+    )
+    from storage.legal_storage import (
+        get_alerts as legal_get_alerts, get_norms as legal_get_norms,
+        get_risks as legal_get_risks, get_communications as legal_get_communications,
+        update_communication_status as legal_update_comm_status,
+        get_cases as legal_get_cases, get_legal_stats,
+    )
+    print("[BOOT] storage + features OK", flush=True)
+
+except Exception as boot_err:
+    print(f"[BOOT] FATAL - Import fallo: {boot_err}", flush=True)
+    import traceback
+    traceback.print_exc()
+    sys.exit(1)
+
+print("[BOOT] TODOS los imports OK", flush=True)
 
 
 # ---- Application Lifespan ----
