@@ -32,5 +32,5 @@ export default withAuth(
 );
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/territorio/:path*", "/actores/:path*", "/comentarios/:path*", "/paloma-os/:path*", "/whatsapp/:path*", "/seguridad/:path*", "/seguridad", "/briefs/:path*", "/calendario/:path*", "/alertas/:path*", "/redes-sociales/:path*", "/agentes-control/:path*", "/agentes-juridicos/:path*", "/contenido/:path*", "/video-strategy/:path*", "/agenda/:path*", "/mensajes/:path*"],
+  matcher: ["/dashboard/:path*", "/territorio/:path*", "/actores/:path*", "/comentarios/:path*", "/paloma-os/:path*", "/whatsapp/:path*", "/telegram/:path*", "/telegram", "/seguridad/:path*", "/seguridad", "/briefs/:path*", "/calendario/:path*", "/alertas/:path*", "/redes-sociales/:path*", "/agentes-control/:path*", "/agentes-juridicos/:path*", "/contenido/:path*", "/video-strategy/:path*", "/agenda/:path*", "/mensajes/:path*", "/astrologia/:path*", "/astrologia"],
 };

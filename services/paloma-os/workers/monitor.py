@@ -12,6 +12,7 @@ from pathlib import Path
 from config import BASE_DIR, SOCIAL_MEDIA_KEYWORDS
 from features.activity_log import create_activity, complete_activity
 from core.orchestrator_telemetry import emit_event
+from handlers.social_media_handler import _process_and_store
 from logger import get_logger
 
 logger = get_logger("monitor")
@@ -100,6 +101,23 @@ def _save_alert(alert: dict):
         "agent_name": "Monitor Proactivo",
         "context": alert.get("type", "general"),
     })
+
+    # Dispatch to Telegram (fire-and-forget)
+    try:
+        from features.notifications import dispatch_alert
+        # Normalize fields for dispatch_alert format
+        telegram_alert = {
+            "title": alert.get("title", ""),
+            "message": alert.get("message", "")[:500],
+            "severity": alert.get("severity", "info"),
+            "category": alert.get("category", alert.get("type", "general")),
+            "timestamp": alert.get("created_at", ""),
+            "source_name": alert.get("source_name", ""),
+            "source_url": alert.get("source_url", ""),
+        }
+        asyncio.create_task(dispatch_alert(telegram_alert))
+    except Exception:
+        pass
 
 
 def _save_digest(digest: dict):
@@ -541,6 +559,54 @@ def _save_content_from_analysis(response: str, items: list[dict], timestamp: str
             logger.warning(f"[Monitor] No se pudo guardar brief de video: {e}")
 
 
+# ---- News → Sentiment Pipeline Bridge ----
+
+_DOMAIN_TO_SOURCE = {
+    "www.eltiempo.com": "eltiempo",
+    "www.semana.com": "semana",
+    "www.elespectador.com": "elespectador",
+    "www.rcnradio.com": "rcnradio",
+    "caracol.com.co": "caracol",
+    "news.google.com": "google_news",
+    "www.bluradio.com": "bluradio",
+    "www.wradio.com.co": "wradio",
+}
+
+
+async def _feed_news_to_sentiment(items: list[dict]):
+    """Alimenta items de noticias al pipeline de sentimiento de redes sociales
+    para que reciban analisis de sentimiento, deteccion de entidades, y storage unificado."""
+    fed = 0
+    for item in items:
+        feed_domain = item.get("feed", "")
+        source_name = item.get("source", "")
+        # Normalizar dominio a nombre de periodico
+        news_source = _DOMAIN_TO_SOURCE.get(feed_domain, "")
+        if not news_source and source_name:
+            # Intentar extraer de source (ej. "freshrss:eltiempo.com")
+            for domain, ns in _DOMAIN_TO_SOURCE.items():
+                if domain.replace("www.", "") in source_name.lower():
+                    news_source = ns
+                    break
+        if not news_source:
+            news_source = feed_domain or "unknown"
+
+        comment = {
+            "platform": "news",
+            "source_type": "news",
+            "news_source": news_source,
+            "author": news_source,
+            "text": f"{item.get('title', '')}. {item.get('text', '')}".strip(". "),
+            "url": item.get("url", ""),
+            "keyword": item.get("keyword", ""),
+        }
+        result = await _process_and_store(comment)
+        if result:
+            fed += 1
+    if fed:
+        logger.info(f"[Monitor] {fed} noticias alimentadas al pipeline de sentimiento")
+
+
 # ---- Monitor Loop ----
 
 async def monitor_loop(orchestrator):
@@ -583,6 +649,9 @@ async def monitor_loop(orchestrator):
 
             collected_count = len(rss_items) + len(search_items)
             logger.info(f"[Monitor] Ciclo {cycle_count}: {collected_count} items recolectados, {len(pending)} pendientes de analisis")
+
+            # Phase 2.5: Feed news items into sentiment pipeline
+            await _feed_news_to_sentiment(rss_items + search_items)
 
             # Phase 3: LLM Analysis (every N cycles to save tokens)
             if cycle_count % ANALYSIS_EVERY_N_CYCLES == 0 and pending:

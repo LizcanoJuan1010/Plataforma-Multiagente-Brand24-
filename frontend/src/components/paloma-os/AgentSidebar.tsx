@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronRight, HelpCircle } from "lucide-react";
+import { ChevronDown, ChevronRight, HelpCircle, Zap } from "lucide-react";
 import type { Division, Agent, SelectedAgent } from "@/types/paloma-os";
 
 const DIVISION_ICONS: Record<string, string> = {
@@ -54,6 +54,8 @@ interface AgentSidebarProps {
   expandedDivisions: Record<string, boolean>;
   onToggleDivision: (divId: string) => void;
   totalAgents: number;
+  isOrchestratorMode?: boolean;
+  onSelectOrchestrator?: () => void;
 }
 
 export function AgentSidebar({
@@ -63,6 +65,8 @@ export function AgentSidebar({
   expandedDivisions,
   onToggleDivision,
   totalAgents,
+  isOrchestratorMode,
+  onSelectOrchestrator,
 }: AgentSidebarProps) {
   return (
     <div className="w-[280px] shrink-0 bg-[#0B1120] border-r border-[#1e3054] flex flex-col h-full">
@@ -75,7 +79,7 @@ export function AgentSidebar({
             </svg>
           </div>
           <div>
-            <h1 className="text-sm font-bold text-white">PalomaOS</h1>
+            <h1 className="text-sm font-bold text-white">Condor AI</h1>
             <p className="text-[10px] text-slate-500">{totalAgents} agentes disponibles</p>
           </div>
         </div>
@@ -83,6 +87,32 @@ export function AgentSidebar({
 
       {/* Divisions */}
       <div className="flex-1 overflow-y-auto py-2">
+        {/* Chat Unificado entry */}
+        {onSelectOrchestrator && (
+          <div className="px-3 mb-2">
+            <button
+              onClick={onSelectOrchestrator}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all ${
+                isOrchestratorMode
+                  ? "bg-gradient-to-r from-cyan-500/15 to-violet-500/15 border border-cyan-500/30"
+                  : "hover:bg-white/5 border border-transparent"
+              }`}
+            >
+              <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-cyan-500/30 to-violet-500/30 flex items-center justify-center shrink-0">
+                <Zap size={12} className="text-cyan-400" />
+              </div>
+              <div className="min-w-0">
+                <p className={`text-xs font-bold truncate ${
+                  isOrchestratorMode ? "text-cyan-400" : "text-slate-300"
+                }`}>
+                  Chat Unificado
+                </p>
+                <p className="text-[10px] text-slate-500 truncate">Ruteo automatico</p>
+              </div>
+            </button>
+          </div>
+        )}
+
         {divisions.map((div) => (
           <div key={div.id} className="mb-1">
             <button

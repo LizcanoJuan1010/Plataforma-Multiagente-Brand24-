@@ -24,7 +24,21 @@ except ImportError:
     TrendReq = None
     TrendsRSS = None
 
+try:
+    from serpapi import GoogleSearch as SerpApiSearch
+except ImportError:
+    SerpApiSearch = None
+
+from config import SERPAPI_KEY
+
 from core.memory import add_memory
+from core.astrology_tools import (
+    calculate_natal_chart as _astro_natal,
+    calculate_transits as _astro_transits,
+    calculate_synastry as _astro_synastry,
+    calculate_horary as _astro_horary,
+    get_daily_positions as _astro_daily,
+)
 
 try:
     from features.news_feeds import search_news as _news_search_fn
@@ -857,6 +871,78 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
         },
     },
+    # ---- LinkedIn ----
+    "linkedin_search_posts": {
+        "type": "function",
+        "function": {
+            "name": "linkedin_search_posts",
+            "description": (
+                "Busca posts publicos de LinkedIn por keyword via DuckDuckGo. "
+                "Retorna posts con autor, texto y URL. Gratis, sin API key. "
+                "Util para monitorear menciones politicas y opinion profesional."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Termino de busqueda (ej. 'Paloma Valencia', 'elecciones Colombia 2026')",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Numero maximo de resultados (default: 10)",
+                        "default": 10,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    "linkedin_post_comments": {
+        "type": "function",
+        "function": {
+            "name": "linkedin_post_comments",
+            "description": (
+                "Busca discusion y menciones relacionadas a un tema o URL de LinkedIn. "
+                "Usa DuckDuckGo para encontrar conversaciones publicas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "post_url": {
+                        "type": "string",
+                        "description": "URL del post de LinkedIn o tema de busqueda",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Numero maximo de resultados (default: 20)",
+                        "default": 20,
+                    },
+                },
+                "required": ["post_url"],
+            },
+        },
+    },
+    "linkedin_profile_info": {
+        "type": "function",
+        "function": {
+            "name": "linkedin_profile_info",
+            "description": (
+                "Busca actividad publica de una persona en LinkedIn via DuckDuckGo. "
+                "Retorna posts y menciones recientes. Util para monitorear figuras politicas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "profile_name": {
+                        "type": "string",
+                        "description": "Nombre de la persona (ej. 'Paloma Valencia', 'Gustavo Petro')",
+                    },
+                },
+                "required": ["profile_name"],
+            },
+        },
+    },
     "whatsapp_compliance_check": {
         "type": "function",
         "function": {
@@ -942,12 +1028,13 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "type": "function",
         "function": {
             "name": "secop_recent_contracts",
-            "description": "Obtiene los contratos mas recientes publicados en SECOP II.",
+            "description": "Obtiene contratos/registros fiscales recientes de multiples fuentes: SECOP I/II, SIIF, SPI, CHIP, PACO.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "hours": {"type": "integer", "description": "Horas hacia atras (default 24)", "default": 24},
                     "limit": {"type": "integer", "description": "Max resultados (default 50)", "default": 50},
+                    "source": {"type": "string", "description": "Filtrar por fuente: secop, siif, spi, chip, paco. Sin filtro retorna todas.", "enum": ["secop", "siif", "spi", "chip", "paco"]},
                 },
                 "required": [],
             },
@@ -1695,6 +1782,237 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
         },
     },
+    # ── Astrologia ──
+    "ephemeris_natal": {
+        "type": "function",
+        "function": {
+            "name": "ephemeris_natal",
+            "description": (
+                "Calcula una carta natal completa con posiciones planetarias, casas, aspectos y dignidades. "
+                "Requiere fecha de nacimiento (YYYY-MM-DD), hora (HH:MM) y ciudad."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "Fecha de nacimiento formato YYYY-MM-DD"},
+                    "time": {"type": "string", "description": "Hora de nacimiento formato HH:MM"},
+                    "city": {"type": "string", "description": "Ciudad de nacimiento (ej: Bogota, Ciudad de Mexico)"},
+                    "name": {"type": "string", "description": "Nombre de la persona", "default": "Consultante"},
+                },
+                "required": ["date", "time", "city"],
+            },
+        },
+    },
+    "ephemeris_transits": {
+        "type": "function",
+        "function": {
+            "name": "ephemeris_transits",
+            "description": (
+                "Calcula los transitos planetarios actuales sobre una carta natal. "
+                "Muestra aspectos entre planetas en transito y planetas natales, retrogradaciones activas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "natal_date": {"type": "string", "description": "Fecha de nacimiento formato YYYY-MM-DD"},
+                    "natal_time": {"type": "string", "description": "Hora de nacimiento formato HH:MM"},
+                    "natal_city": {"type": "string", "description": "Ciudad de nacimiento"},
+                    "transit_date": {"type": "string", "description": "Fecha del transito YYYY-MM-DD (vacio = hoy)", "default": ""},
+                    "name": {"type": "string", "description": "Nombre de la persona", "default": "Consultante"},
+                },
+                "required": ["natal_date", "natal_time", "natal_city"],
+            },
+        },
+    },
+    "ephemeris_synastry": {
+        "type": "function",
+        "function": {
+            "name": "ephemeris_synastry",
+            "description": (
+                "Calcula la sinastria (compatibilidad) entre dos personas. "
+                "Muestra aspectos cruzados entre ambas cartas natales."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "person1_date": {"type": "string", "description": "Fecha nacimiento persona 1 YYYY-MM-DD"},
+                    "person1_time": {"type": "string", "description": "Hora nacimiento persona 1 HH:MM"},
+                    "person1_city": {"type": "string", "description": "Ciudad nacimiento persona 1"},
+                    "person1_name": {"type": "string", "description": "Nombre persona 1"},
+                    "person2_date": {"type": "string", "description": "Fecha nacimiento persona 2 YYYY-MM-DD"},
+                    "person2_time": {"type": "string", "description": "Hora nacimiento persona 2 HH:MM"},
+                    "person2_city": {"type": "string", "description": "Ciudad nacimiento persona 2"},
+                    "person2_name": {"type": "string", "description": "Nombre persona 2"},
+                },
+                "required": ["person1_date", "person1_time", "person1_city", "person1_name",
+                             "person2_date", "person2_time", "person2_city", "person2_name"],
+            },
+        },
+    },
+    "ephemeris_horary": {
+        "type": "function",
+        "function": {
+            "name": "ephemeris_horary",
+            "description": (
+                "Genera una carta horaria para el momento actual de la pregunta. "
+                "Usada en astrologia horaria para responder preguntas directas (si/no)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "description": "Ciudad donde se hace la pregunta"},
+                    "question": {"type": "string", "description": "La pregunta del consultante", "default": ""},
+                },
+                "required": ["city"],
+            },
+        },
+    },
+    "ephemeris_daily": {
+        "type": "function",
+        "function": {
+            "name": "ephemeris_daily",
+            "description": (
+                "Obtiene las posiciones planetarias actuales, fase lunar, retrogradaciones "
+                "y clima astrologico del dia."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "description": "Ciudad de referencia", "default": "Bogota"},
+                },
+                "required": [],
+            },
+        },
+    },
+    # ---- RAG Tools (consulta integral de datos del sistema) ----
+    "rag_search_news": {
+        "type": "function",
+        "function": {
+            "name": "rag_search_news",
+            "description": (
+                "Busca noticias y items del monitor de medios. Retorna titulo, fuente, "
+                "fecha, resumen y sentimiento. Si no se pasa query, retorna las mas recientes."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Palabras clave de busqueda (opcional)", "default": ""},
+                    "days": {"type": "integer", "description": "Dias hacia atras (default: 7)", "default": 7},
+                    "limit": {"type": "integer", "description": "Maximo de resultados (default: 10)", "default": 10},
+                },
+                "required": [],
+            },
+        },
+    },
+    "rag_search_social": {
+        "type": "function",
+        "function": {
+            "name": "rag_search_social",
+            "description": (
+                "Busca comentarios y menciones en redes sociales (Twitter, Instagram, TikTok, "
+                "Facebook, noticias). Filtra por plataforma y/o texto."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Palabras clave de busqueda (opcional)", "default": ""},
+                    "platform": {"type": "string", "description": "Filtrar por plataforma: twitter, instagram, tiktok, facebook, news (opcional)", "default": ""},
+                    "days": {"type": "integer", "description": "Dias hacia atras (default: 7)", "default": 7},
+                    "limit": {"type": "integer", "description": "Maximo de resultados (default: 10)", "default": 10},
+                },
+                "required": [],
+            },
+        },
+    },
+    "rag_get_briefs": {
+        "type": "function",
+        "function": {
+            "name": "rag_get_briefs",
+            "description": (
+                "Obtiene los briefings diarios de inteligencia recientes. Incluye semaforo, "
+                "resumen ejecutivo, top noticias y acciones recomendadas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "Dias hacia atras (default: 7)", "default": 7},
+                    "limit": {"type": "integer", "description": "Maximo de briefings (default: 5)", "default": 5},
+                },
+                "required": [],
+            },
+        },
+    },
+    "rag_search_profiles": {
+        "type": "function",
+        "function": {
+            "name": "rag_search_profiles",
+            "description": (
+                "Busca perfiles politicos en la base de datos de OSINT. Busca por nombre, "
+                "partido, cargo o temas clave. Retorna influencia, tendencia, riesgo y recomendaciones."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Nombre, partido o tema a buscar (opcional)", "default": ""},
+                    "limit": {"type": "integer", "description": "Maximo de perfiles (default: 5)", "default": 5},
+                },
+                "required": [],
+            },
+        },
+    },
+    "rag_get_dashboard_summary": {
+        "type": "function",
+        "function": {
+            "name": "rag_get_dashboard_summary",
+            "description": (
+                "Genera un snapshot completo del estado actual del sistema: alertas activas, "
+                "semaforo, sentimiento en redes, calendario electoral y estadisticas del monitor."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        },
+    },
+    "rag_search_alerts": {
+        "type": "function",
+        "function": {
+            "name": "rag_search_alerts",
+            "description": (
+                "Busca alertas del sistema por texto y/o severidad. Incluye alertas de crisis, "
+                "legales, fiscales, monitor y briefing."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Palabras clave de busqueda (opcional)", "default": ""},
+                    "severity": {"type": "string", "description": "Filtrar por severidad: info, warning, critical (opcional)", "default": ""},
+                    "limit": {"type": "integer", "description": "Maximo de alertas (default: 10)", "default": 10},
+                },
+                "required": [],
+            },
+        },
+    },
+    "rag_search_legal_fiscal": {
+        "type": "function",
+        "function": {
+            "name": "rag_search_legal_fiscal",
+            "description": (
+                "Busca alertas legales y fiscales del sistema. Incluye alertas de riesgo legal, "
+                "anomalias en contratos publicos y denuncias fiscales."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Palabras clave de busqueda (opcional)", "default": ""},
+                    "type_filter": {"type": "string", "description": "Filtrar por tipo: legal, fiscal, o vacio para ambos", "default": ""},
+                    "limit": {"type": "integer", "description": "Maximo de resultados (default: 10)", "default": 10},
+                },
+                "required": [],
+            },
+        },
+    },
 }
 
 # Mapeo: nombre de "servidor" MCP -> herramientas que contiene
@@ -1718,6 +2036,9 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "meta": [
         "facebook_page_comments", "facebook_reply_comment",
         "instagram_media_comments", "instagram_reply_comment",
+    ],
+    "linkedin": [
+        "linkedin_search_posts", "linkedin_post_comments", "linkedin_profile_info",
     ],
     "fiscal": [
         "secop_search_contracts", "secop_contract_detail", "secop_contractor_history",
@@ -1751,6 +2072,15 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "google_sheets": ["read_module", "search_actor", "get_module_stats"],
     "reports": ["fiscal_generate_report"],
     "alerts": ["create_alert", "get_alerts"],
+    "ephemeris_calculate": [
+        "ephemeris_natal", "ephemeris_transits", "ephemeris_synastry",
+        "ephemeris_horary", "ephemeris_daily",
+    ],
+    "rag": [
+        "rag_search_news", "rag_search_social", "rag_get_briefs",
+        "rag_search_profiles", "rag_get_dashboard_summary",
+        "rag_search_alerts", "rag_search_legal_fiscal",
+    ],
 }
 
 
@@ -2011,7 +2341,37 @@ async def _google_trends(arguments: dict) -> str:
     except Exception as e:
         pytrends_error = str(e)
 
-    # Fallback: busqueda web cuando Google Trends API no responde
+    # Fallback 1: SerpApi (mas estable que pytrends)
+    if SerpApiSearch and SERPAPI_KEY:
+        try:
+            loop = asyncio.get_running_loop()
+            def _serpapi_trends():
+                params = {
+                    "engine": "google_trends",
+                    "q": ",".join(keywords),
+                    "geo": geo,
+                    "date": "today 3-m",
+                    "api_key": SERPAPI_KEY,
+                }
+                search = SerpApiSearch(params)
+                return search.get_dict()
+            result = await loop.run_in_executor(None, _serpapi_trends)
+            interest = result.get("interest_over_time", {})
+            timeline = interest.get("timeline_data", [])
+            if timeline:
+                lines = [f"## Google Trends (via SerpApi): {', '.join(keywords)}"]
+                lines.append(f"Region: {geo or 'Global'}\n")
+                for point in timeline[-10:]:
+                    date = point.get("date", "?")
+                    values = []
+                    for val in point.get("values", []):
+                        values.append(f"{val.get('query', '?')}: {val.get('value', '?')}")
+                    lines.append(f"{date} | {' | '.join(values)}")
+                return "\n".join(lines)
+        except Exception:
+            pass
+
+    # Fallback 2: busqueda web cuando Google Trends API no responde
     return await _trends_fallback_search(keywords, geo, pytrends_error)
 
 
@@ -2921,7 +3281,7 @@ async def _youtube_video_stats(arguments: dict) -> str:
 
 # ---- Meta (Facebook + Instagram) Tool Implementations ----
 
-_META_GRAPH_URL = "https://graph.facebook.com/v19.0"
+_META_GRAPH_URL = "https://graph.facebook.com/v21.0"
 
 
 async def _meta_api_get(endpoint: str, params: dict | None = None) -> dict:
@@ -3102,6 +3462,106 @@ async def _instagram_reply_comment(arguments: dict) -> str:
         return f"Error respondiendo en Instagram: {e}"
 
 
+# ---- LinkedIn Tools ----
+
+async def _linkedin_search_posts(arguments: dict) -> str:
+    """Busca posts publicos de LinkedIn por keyword via DuckDuckGo."""
+    query = arguments.get("query", "")
+    max_results = arguments.get("max_results", 10)
+    if not query:
+        return "Error: se requiere una consulta de busqueda."
+
+    try:
+        from clients.linkedin_client import linkedin_client
+    except ImportError:
+        return "Error: cliente LinkedIn no disponible."
+
+    if not linkedin_client.is_configured:
+        return "Error: ddgs no instalado (pip install ddgs)."
+
+    try:
+        posts = await linkedin_client.search_posts(query, max_results)
+        if not posts:
+            return f"Sin resultados de LinkedIn para '{query}'."
+
+        lines = []
+        for i, post in enumerate(posts, 1):
+            author = post.get("author", "?")
+            text = post.get("text", "")[:500]
+            url = post.get("url", "")
+            lines.append(
+                f"**{i}. {author}**\n"
+                f"{text}\n"
+                f"URL: {url}"
+            )
+        return f"## LinkedIn - '{query}' ({len(posts)} resultados)\n\n" + "\n\n---\n\n".join(lines)
+    except Exception as e:
+        return f"Error buscando en LinkedIn: {e}"
+
+
+async def _linkedin_post_comments(arguments: dict) -> str:
+    """Busca menciones y discusion sobre un tema de LinkedIn via DDG + Google News RSS."""
+    post_url = arguments.get("post_url", "")
+    max_results = arguments.get("max_results", 20)
+    if not post_url:
+        return "Error: se requiere post_url o tema de busqueda."
+
+    try:
+        from clients.linkedin_client import linkedin_client
+    except ImportError:
+        return "Error: cliente LinkedIn no disponible."
+
+    if not linkedin_client.is_configured:
+        return "Error: ddgs no instalado (pip install ddgs)."
+
+    try:
+        # Buscar discusion alrededor del tema/URL
+        query = post_url if "linkedin.com" not in post_url else post_url.split("/")[-1]
+        results = await linkedin_client.search_posts(query, max_results)
+        if not results:
+            return f"Sin discusion encontrada para: {post_url}"
+
+        lines = []
+        for i, r in enumerate(results, 1):
+            author = r.get("author", "?")
+            text = r.get("text", "")[:300]
+            url = r.get("url", "")
+            lines.append(f"**{i}. {author}**\n{text}\nURL: {url}")
+        return f"## Discusion LinkedIn ({len(results)} resultados)\n\n" + "\n\n".join(lines)
+    except Exception as e:
+        return f"Error buscando discusion en LinkedIn: {e}"
+
+
+async def _linkedin_profile_info(arguments: dict) -> str:
+    """Busca actividad publica de un perfil de LinkedIn via DuckDuckGo."""
+    profile_name = arguments.get("profile_name", "")
+    if not profile_name:
+        return "Error: se requiere profile_name (nombre de la persona)."
+
+    try:
+        from clients.linkedin_client import linkedin_client
+    except ImportError:
+        return "Error: cliente LinkedIn no disponible."
+
+    if not linkedin_client.is_configured:
+        return "Error: ddgs no instalado (pip install ddgs)."
+
+    try:
+        results = await linkedin_client.search_profile_activity(profile_name, max_results=10)
+        if not results:
+            return f"Sin actividad publica encontrada para: {profile_slug}"
+
+        lines = [f"## Actividad LinkedIn - {profile_slug}\n"]
+        for i, post in enumerate(results, 1):
+            text = post.get("text", "")[:300]
+            url = post.get("url", "")
+            lines.append(f"**{i}.** {text}\nURL: {url}")
+
+        return "\n\n".join(lines)
+    except Exception as e:
+        return f"Error buscando perfil en LinkedIn: {e}"
+
+
 # ---- Legal Tools ----
 
 async def _legal_search(arguments: dict) -> str:
@@ -3222,28 +3682,49 @@ async def _secop_contractor_history(arguments: dict) -> str:
 
 
 async def _secop_recent_contracts(arguments: dict) -> str:
-    """Contratos recientes de SECOP II."""
+    """Contratos/registros fiscales recientes de multiples fuentes."""
     if not secop_recent:
         return "Error: modulo secop_client no disponible."
     try:
-        results = await secop_recent(
-            hours=arguments.get("hours", 24),
-            limit=arguments.get("limit", 50),
-        )
+        source_filter = arguments.get("source")
+        hours = arguments.get("hours", 24)
+        limit = arguments.get("limit", 50)
+
+        # Fetch from storage (already collected by fiscal_monitor from all sources)
+        try:
+            from storage.fiscal_storage import get_contracts
+            results = get_contracts(days=max(1, hours // 24 + 1), limit=limit * 2)
+            if source_filter:
+                results = [c for c in results if c.get("source", "secop") == source_filter]
+            results = results[:limit]
+        except ImportError:
+            # Fallback to direct SECOP II query
+            results = await secop_recent(hours=hours, limit=limit)
+
         if not results:
-            return "No se encontraron contratos recientes."
-        lines = [f"## Contratos recientes SECOP II ({len(results)})\n"]
+            src_label = f" ({source_filter})" if source_filter else ""
+            return f"No se encontraron registros fiscales recientes{src_label}."
+
+        # Group by source for summary
+        source_counts: dict[str, int] = {}
+        for c in results:
+            src = c.get("source", "secop")
+            source_counts[src] = source_counts.get(src, 0) + 1
+
+        src_summary = ", ".join(f"{k}: {v}" for k, v in sorted(source_counts.items()))
+        lines = [f"## Registros fiscales recientes ({len(results)}) — Fuentes: {src_summary}\n"]
         for c in results[:20]:
             valor = c.get("valor_del_contrato", "N/A")
             if isinstance(valor, (int, float)):
                 valor = f"${valor:,.0f}"
+            src = c.get("source", "secop").upper()
             lines.append(
-                f"- **{c.get('nombre_entidad', 'N/A')}** -> {c.get('proveedor_adjudicado', 'N/A')}\n"
+                f"- [{src}] **{c.get('nombre_entidad', 'N/A')}** -> {c.get('proveedor_adjudicado', 'N/A')}\n"
                 f"  {valor} COP | {c.get('modalidad_de_contratacion', 'N/A')} | {c.get('fecha_de_firma', 'N/A')}"
             )
         return "\n".join(lines)
     except Exception as e:
-        return f"Error obteniendo contratos recientes: {e}"
+        return f"Error obteniendo registros fiscales recientes: {e}"
 
 
 async def _datos_gov_query(arguments: dict) -> str:
@@ -3782,6 +4263,94 @@ async def _get_alerts_tool() -> str:
     return json.dumps(alerts, ensure_ascii=False, default=str)
 
 
+# ---- Astrology wrappers ----
+
+async def _ephemeris_natal(date: str, time: str, city: str, name: str = "Consultante") -> str:
+    return await _astro_natal(date=date, time=time, city=city, name=name)
+
+async def _ephemeris_transits(natal_date: str, natal_time: str, natal_city: str,
+                              transit_date: str = "", name: str = "Consultante") -> str:
+    return await _astro_transits(natal_date=natal_date, natal_time=natal_time,
+                                  natal_city=natal_city, transit_date=transit_date, name=name)
+
+async def _ephemeris_synastry(person1_date: str, person1_time: str, person1_city: str, person1_name: str,
+                              person2_date: str, person2_time: str, person2_city: str, person2_name: str) -> str:
+    return await _astro_synastry(
+        person1_date=person1_date, person1_time=person1_time, person1_city=person1_city, person1_name=person1_name,
+        person2_date=person2_date, person2_time=person2_time, person2_city=person2_city, person2_name=person2_name,
+    )
+
+async def _ephemeris_horary(city: str, question: str = "") -> str:
+    return await _astro_horary(city=city, question=question)
+
+async def _ephemeris_daily(city: str = "Bogota") -> str:
+    return await _astro_daily(city=city)
+
+
+# ---- RAG tool wrappers ----
+
+try:
+    from core.rag_tools import (
+        rag_search_news as _rag_search_news_fn,
+        rag_search_social as _rag_search_social_fn,
+        rag_get_briefs as _rag_get_briefs_fn,
+        rag_search_profiles as _rag_search_profiles_fn,
+        rag_get_dashboard_summary as _rag_get_dashboard_summary_fn,
+        rag_search_alerts as _rag_search_alerts_fn,
+        rag_search_legal_fiscal as _rag_search_legal_fiscal_fn,
+    )
+except ImportError:
+    _rag_search_news_fn = None
+    _rag_search_social_fn = None
+    _rag_get_briefs_fn = None
+    _rag_search_profiles_fn = None
+    _rag_get_dashboard_summary_fn = None
+    _rag_search_alerts_fn = None
+    _rag_search_legal_fiscal_fn = None
+
+
+async def _rag_search_news(arguments: dict) -> str:
+    if _rag_search_news_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_search_news_fn(**arguments)
+
+
+async def _rag_search_social(arguments: dict) -> str:
+    if _rag_search_social_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_search_social_fn(**arguments)
+
+
+async def _rag_get_briefs(arguments: dict) -> str:
+    if _rag_get_briefs_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_get_briefs_fn(**arguments)
+
+
+async def _rag_search_profiles(arguments: dict) -> str:
+    if _rag_search_profiles_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_search_profiles_fn(**arguments)
+
+
+async def _rag_get_dashboard_summary() -> str:
+    if _rag_get_dashboard_summary_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_get_dashboard_summary_fn()
+
+
+async def _rag_search_alerts(arguments: dict) -> str:
+    if _rag_search_alerts_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_search_alerts_fn(**arguments)
+
+
+async def _rag_search_legal_fiscal(arguments: dict) -> str:
+    if _rag_search_legal_fiscal_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_search_legal_fiscal_fn(**arguments)
+
+
 # ---- Tool Dispatch ----
 
 _TOOL_DISPATCH = {
@@ -3815,6 +4384,10 @@ _TOOL_DISPATCH = {
     "facebook_reply_comment": _facebook_reply_comment,
     "instagram_media_comments": _instagram_media_comments,
     "instagram_reply_comment": _instagram_reply_comment,
+    # LinkedIn
+    "linkedin_search_posts": _linkedin_search_posts,
+    "linkedin_post_comments": _linkedin_post_comments,
+    "linkedin_profile_info": _linkedin_profile_info,
     # Legal
     "legal_search": _legal_search,
     "legal_get_alerts": _legal_get_alerts,
@@ -3865,13 +4438,27 @@ _TOOL_DISPATCH = {
     # Alerts
     "create_alert": _create_alert_tool,
     "get_alerts": _get_alerts_tool,
+    # Astrology (ephemeris)
+    "ephemeris_natal": _ephemeris_natal,
+    "ephemeris_transits": _ephemeris_transits,
+    "ephemeris_synastry": _ephemeris_synastry,
+    "ephemeris_horary": _ephemeris_horary,
+    "ephemeris_daily": _ephemeris_daily,
+    # RAG (consulta integral de datos)
+    "rag_search_news": _rag_search_news,
+    "rag_search_social": _rag_search_social,
+    "rag_get_briefs": _rag_get_briefs,
+    "rag_search_profiles": _rag_search_profiles,
+    "rag_get_dashboard_summary": _rag_get_dashboard_summary,
+    "rag_search_alerts": _rag_search_alerts,
+    "rag_search_legal_fiscal": _rag_search_legal_fiscal,
 }
 
 # Tools that receive agent_id as second parameter
 _AGENT_ID_TOOLS = {"save_memory", "create_alert"}
 
 # Tools that take no arguments
-_NO_ARGS_TOOLS = {"list_documents", "social_get_pending", "legal_get_alerts", "legal_risk_summary", "get_strategy_directives", "get_daily_inputs", "get_trending_hooks", "crisis_history", "get_alerts"}
+_NO_ARGS_TOOLS = {"list_documents", "social_get_pending", "legal_get_alerts", "legal_risk_summary", "get_strategy_directives", "get_daily_inputs", "get_trending_hooks", "crisis_history", "get_alerts", "rag_get_dashboard_summary"}
 
 
 # Reference to MCP manager (set by app.py after startup)

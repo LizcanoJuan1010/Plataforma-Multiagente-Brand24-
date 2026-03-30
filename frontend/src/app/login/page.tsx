@@ -5,6 +5,7 @@ import { signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { Lock, Mail, Loader2, Info, Eye, EyeOff } from "lucide-react";
 import Image from "next/image";
+import { CondorIcon } from "@/components/icons/CondorIcon";
 import { VantaBackground } from "@/components/vanta/VantaBackground";
 import { loginSchema } from "@/lib/validations";
 import { toast } from "sonner";
@@ -55,10 +56,8 @@ export default function LoginPage() {
         <div className="w-full max-w-sm mx-auto">
           {/* Logo */}
           <div className="mb-10 group cursor-pointer inline-block">
-             <div className="w-16 h-16 bg-gradient-to-br from-campaign-primary to-campaign-dark rounded-2xl flex items-center justify-center shadow-lg shadow-campaign-primary/30 group-hover:scale-105 transition-transform duration-300 relative overflow-hidden">
-                <Image src="/logo.jpg" alt="Logo Paloma Valencia" fill className="object-cover" />
-                <span className="font-black text-2xl text-white tracking-tighter">PV</span>
-                <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+             <div className="group-hover:scale-105 transition-transform duration-300">
+                <CondorIcon size={64} />
              </div>
           </div>
 

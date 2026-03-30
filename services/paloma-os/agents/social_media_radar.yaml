@@ -14,6 +14,7 @@ tools:
   - firecrawl
   - visualization
   - memory
+  - rag
 system_prompt: |
   Eres el RADAR POLITICO de la campana presidencial de Paloma Valencia.
 

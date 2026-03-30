@@ -12,6 +12,7 @@ tools:
   - google_sheets
   - news
   - alerts
+  - rag
 quick_actions:
   - label: "Verificar afirmacion"
     prompt: "Verifica la siguiente afirmacion: "

@@ -269,7 +269,7 @@ async def _analyze_with_llm(data: dict) -> dict:
         f"- Alertas activas: {json.dumps(alerts_summary, ensure_ascii=False)}\n\n"
         f"- Estadisticas: {json.dumps(data.get('monitor_stats', {}), ensure_ascii=False)}\n\n"
         f"- Dias para la eleccion: {calendar.get('days_to_election', '?')}\n"
-        f"- Fase actual: {calendar.get('current_phase', {}).get('name', '?') if calendar.get('current_phase') else '?'}\n\n"
+        f"- Fase actual: {calendar.get('current_phase', {}).get('name', '?') if isinstance(calendar.get('current_phase'), dict) else calendar.get('current_phase', '?')}\n\n"
         f"--- DATOS PARA PREDICCION DE CRISIS ---\n"
         f"- Historial de crisis: {crisis_history[:500] if crisis_history else 'Sin historial registrado.'}\n\n"
         f"- Alertas fiscales recientes: {json.dumps(fiscal_summary, ensure_ascii=False) if fiscal_summary else 'Ninguna.'}\n\n"
@@ -500,6 +500,15 @@ class DailyBriefGenerator:
             # 7. Distribute via email
             emails_sent = await _send_to_subscribers(analysis, html, pdf_bytes)
 
+            # 7b. Distribute via Telegram
+            telegram_sent = 0
+            try:
+                from features.notifications import dispatch_brief
+                tg_result = await dispatch_brief(analysis, html, pdf_bytes)
+                telegram_sent = tg_result.get("telegram_sent", 0)
+            except Exception as tg_err:
+                print(f"[DailyBrief] Error Telegram: {tg_err}")
+
             # 8. Create system alert
             await create_alert(
                 agent_id="daily_brief",
@@ -515,6 +524,7 @@ class DailyBriefGenerator:
                 "date": saved["date"],
                 "semaforo": analysis.get("semaforo", "?"),
                 "emails_sent": emails_sent,
+                "telegram_sent": telegram_sent,
                 "pdf_generated": len(pdf_bytes) > 0,
             }
             print(f"[DailyBrief] Completado: {result}")
@@ -604,6 +614,38 @@ async def get_brief_by_id(brief_id: str) -> dict | None:
         except (json.JSONDecodeError, OSError):
             continue
     return None
+
+
+async def send_existing_brief(brief_id: str) -> dict:
+    """Send an already-generated brief to all active subscribers."""
+    brief = await get_brief_by_id(brief_id)
+    if not brief:
+        return {"status": "error", "reason": "Brief no encontrado"}
+
+    html = brief.get("html", "")
+    if not html:
+        # Try to re-render from data
+        data = brief.get("data", brief)
+        html = render_brief_html(data)
+
+    pdf_bytes = render_brief_pdf(html)
+    emails_sent = await _send_to_subscribers(brief.get("data", brief), html, pdf_bytes)
+
+    # Also send via Telegram
+    telegram_sent = 0
+    try:
+        from features.notifications import dispatch_brief
+        tg_result = await dispatch_brief(brief.get("data", brief), html, pdf_bytes)
+        telegram_sent = tg_result.get("telegram_sent", 0)
+    except Exception as tg_err:
+        print(f"[DailyBrief] Error Telegram en send_existing: {tg_err}")
+
+    return {
+        "status": "sent",
+        "brief_id": brief_id,
+        "emails_sent": emails_sent,
+        "telegram_sent": telegram_sent,
+    }
 
 
 async def get_latest_brief() -> dict | None:

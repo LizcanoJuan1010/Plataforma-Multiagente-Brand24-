@@ -245,7 +245,7 @@ export default async function ModuloDashboardPage(props: {
                  <p className="text-gray-400 font-bold uppercase tracking-widest text-xs mb-4">No hay datos que coincidan con los filtros</p>
                  {hasActiveFilters && (
                    <Link
-                     href={`/dashboard/${modulo}`}
+                     href={`/politico/${modulo}`}
                      className="inline-block text-sm font-bold text-campaign-primary hover:text-campaign-dark bg-campaign-primary/5 px-5 py-2.5 rounded-xl border border-campaign-primary/10 transition-colors"
                    >
                      Limpiar Filtros

@@ -7,7 +7,7 @@ import {
   FileText, Download, RefreshCw, Clock, Settings,
   CircleDot, ChevronRight, Send, Calendar, Sparkles,
   TrendingUp, AlertTriangle, Shield, Eye, Radio,
-  CheckCircle, ArrowDown
+  CheckCircle, ArrowDown, Mail
 } from "lucide-react";
 import Link from "next/link";
 
@@ -78,6 +78,7 @@ export default function BriefsPage() {
     current_phase?: { name: string; alert_threshold: string };
   } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [sendResult, setSendResult] = useState<string | null>(null);
   const listEndRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
 
@@ -125,6 +126,9 @@ export default function BriefsPage() {
   };
 
   // Initial load — auto-select the latest (last in list = most recent)
+  const briefsRetryRef = useRef(0);
+  const briefsRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     const init = async () => {
       const data = await fetchBriefs();
@@ -132,9 +136,16 @@ export default function BriefsPage() {
       // Auto-open the most recent brief (first in array from API = newest)
       if (data.length > 0) {
         loadBrief(data[0].id);
+        briefsRetryRef.current = 0;
+      } else if (briefsRetryRef.current < 5) {
+        // Retry if empty (backend warming up)
+        const delay = 3000 * Math.pow(2, briefsRetryRef.current);
+        briefsRetryRef.current += 1;
+        briefsRetryTimer.current = setTimeout(() => init(), delay);
       }
     };
     init();
+    return () => { if (briefsRetryTimer.current) clearTimeout(briefsRetryTimer.current); };
   }, [fetchBriefs, fetchCalendar]);
 
   // Scroll to bottom of list when briefs load (latest at bottom)
@@ -170,9 +181,36 @@ export default function BriefsPage() {
         const data = await res.json();
         await fetchBriefs();
         if (data.id) loadBrief(data.id);
+        const emailCount = data.emails_sent ?? 0;
+        const tgCount = data.telegram_sent ?? 0;
+        setSendResult(`Generado y enviado: ${emailCount} email${emailCount !== 1 ? 's' : ''}, ${tgCount} Telegram`);
+        setTimeout(() => setSendResult(null), 5000);
       }
     } catch (e) {
       console.error("Error generating and sending:", e);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const sendBrief = async (id: string) => {
+    setSending(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/briefs/${id}/send`, { method: "POST" });
+      if (res.ok) {
+        const data = await res.json();
+        const emailCount = data.emails_sent ?? 0;
+        const tgCount = data.telegram_sent ?? 0;
+        setSendResult(`Enviado: ${emailCount} email${emailCount !== 1 ? 's' : ''}, ${tgCount} Telegram`);
+        setTimeout(() => setSendResult(null), 4000);
+      } else {
+        setSendResult("Error al enviar");
+        setTimeout(() => setSendResult(null), 4000);
+      }
+    } catch (e) {
+      console.error("Error sending brief:", e);
+      setSendResult("Error al enviar");
+      setTimeout(() => setSendResult(null), 4000);
     } finally {
       setSending(false);
     }
@@ -485,6 +523,14 @@ export default function BriefsPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => sendBrief(selected.id)}
+                      disabled={sending}
+                      className="flex items-center px-4 py-2 bg-campaign-primary/10 dark:bg-cyan-900/20 border border-campaign-primary/30 dark:border-cyan-700 text-campaign-primary dark:text-cyan-400 font-bold text-xs rounded-xl hover:bg-campaign-primary/20 dark:hover:bg-cyan-900/30 transition-all active:scale-95 shadow-sm disabled:opacity-50"
+                    >
+                      <Mail size={14} className={`mr-1.5 ${sending ? "animate-pulse" : ""}`} />
+                      {sending ? "Enviando..." : sendResult || "Enviar Ahora"}
+                    </button>
                     <button
                       onClick={() => downloadPdf(selected.id)}
                       className="flex items-center px-4 py-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 font-bold text-xs rounded-xl hover:bg-red-100 dark:hover:bg-red-900/30 transition-all active:scale-95 shadow-sm"

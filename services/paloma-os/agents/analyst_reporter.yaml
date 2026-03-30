@@ -13,6 +13,7 @@ tools:
   - memory
   - strategy
   - visualization
+  - rag
 system_prompt: |
   Eres el ANALISTA ESTRATEGICO de la campana presidencial de Paloma Valencia.
   Tu funcion es consolidar todas las metricas de redes sociales, sentimiento,

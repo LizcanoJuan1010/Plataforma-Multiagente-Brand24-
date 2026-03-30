@@ -8,11 +8,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from db import get_db
+from collections import OrderedDict
 
 MONITOR_DIR = Path(__file__).resolve().parent / "monitor_data"
 
-# In-memory seen hashes (bounded to last 48h worth, typically < 5000)
-_seen_hashes: set[str] = set()
+# In-memory seen hashes - OrderedDict para eviccion LRU O(1)
+_seen_hashes: OrderedDict[str, None] = OrderedDict()
+_MAX_SEEN = 10_000
 
 
 def content_hash(title: str, source: str = "") -> str:
@@ -26,13 +28,13 @@ def is_seen(h: str) -> bool:
 
 
 def mark_seen(h: str) -> None:
-    _seen_hashes.add(h)
-    # Bound memory: if over 10k, clear oldest half (simple strategy)
-    if len(_seen_hashes) > 10_000:
-        # Can't order a set, just clear half randomly
-        to_remove = list(_seen_hashes)[:5000]
-        for item in to_remove:
-            _seen_hashes.discard(item)
+    if h in _seen_hashes:
+        _seen_hashes.move_to_end(h)
+    else:
+        _seen_hashes[h] = None
+        # Evictar los mas viejos con O(1) por pop
+        while len(_seen_hashes) > _MAX_SEEN:
+            _seen_hashes.popitem(last=False)
 
 
 # ---- Items (Tier 1-2 collected & scored items) ----

@@ -46,6 +46,7 @@ def _save_json(path: Path, data: list):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, str(path))
+        os.chmod(str(path), 0o644)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -84,31 +85,37 @@ def create_draft(
 def get_drafts(
     platform: str | None = None, date: str | None = None, limit: int = 50
 ) -> list[dict]:
+    """Obtiene drafts filtrados. Single-pass filter + heapq para top-N."""
+    import heapq
     drafts = _load_json(DRAFTS_FILE)
-    if platform:
-        drafts = [d for d in drafts if d.get("platform") == platform]
-    if date:
-        drafts = [d for d in drafts if d.get("created_at", "").startswith(date)]
-    return sorted(drafts, key=lambda x: x.get("created_at", ""), reverse=True)[:limit]
+    if not drafts:
+        return []
+
+    def matches(d: dict) -> bool:
+        if platform and d.get("platform") != platform:
+            return False
+        if date and not d.get("created_at", "").startswith(date):
+            return False
+        return True
+
+    filtered = (d for d in drafts if matches(d))
+    return heapq.nlargest(limit, filtered, key=lambda x: x.get("created_at", ""))
 
 
 # ---- Calendar ----
 
 def get_content_calendar(date: str | None = None) -> dict:
+    """Calendario de contenido. Single-pass: agrupa por plataforma en una iteracion."""
     today = date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     drafts = _load_json(DRAFTS_FILE)
-    # Include all drafts for the given date (by scheduled_time or created_at)
-    day_drafts = []
+    platforms: dict[str, list] = {p: [] for p in VALID_PLATFORMS}
     for d in drafts:
         scheduled = d.get("scheduled_time", "")
         created = d.get("created_at", "")
         if scheduled.startswith(today) or created.startswith(today):
-            day_drafts.append(d)
-    platforms = {p: [] for p in VALID_PLATFORMS}
-    for d in day_drafts:
-        plat = d.get("platform", "")
-        if plat in platforms:
-            platforms[plat].append(d)
+            plat = d.get("platform", "")
+            if plat in platforms:
+                platforms[plat].append(d)
     return {"date": today, "platforms": platforms}
 
 
@@ -175,27 +182,34 @@ def mark_published(draft_id: str) -> dict | None:
 # ---- Stats ----
 
 def get_content_stats(days: int = 7) -> dict:
+    """Estadisticas de contenido. Single-pass: cuenta todo en una iteracion."""
     drafts = _load_json(DRAFTS_FILE)
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    recent = [d for d in drafts if d.get("created_at", "") >= cutoff]
 
-    by_platform = {}
-    for p in VALID_PLATFORMS:
-        plat_drafts = [d for d in recent if d.get("platform") == p]
-        by_platform[p] = {
-            "total": len(plat_drafts),
-            "draft": len([d for d in plat_drafts if d.get("status") == "draft"]),
-            "approved": len([d for d in plat_drafts if d.get("status") == "approved"]),
-            "rejected": len([d for d in plat_drafts if d.get("status") == "rejected"]),
-            "published": len([d for d in plat_drafts if d.get("status") == "published"]),
-        }
+    # Single-pass: cuenta global y por plataforma simultaneamente
+    STATUSES = ("draft", "approved", "rejected", "published")
+    totals = {s: 0 for s in STATUSES}
+    by_platform: dict[str, dict[str, int]] = {
+        p: {"total": 0, **{s: 0 for s in STATUSES}} for p in VALID_PLATFORMS
+    }
+    total_recent = 0
+
+    for d in drafts:
+        if d.get("created_at", "") < cutoff:
+            continue
+        total_recent += 1
+        status = d.get("status", "")
+        if status in totals:
+            totals[status] += 1
+        plat = d.get("platform", "")
+        if plat in by_platform:
+            by_platform[plat]["total"] += 1
+            if status in totals:
+                by_platform[plat][status] += 1
 
     return {
         "periodo_dias": days,
-        "total_drafts": len(recent),
-        "draft": len([d for d in recent if d.get("status") == "draft"]),
-        "approved": len([d for d in recent if d.get("status") == "approved"]),
-        "rejected": len([d for d in recent if d.get("status") == "rejected"]),
-        "published": len([d for d in recent if d.get("status") == "published"]),
+        "total_drafts": total_recent,
+        **totals,
         "by_platform": by_platform,
     }

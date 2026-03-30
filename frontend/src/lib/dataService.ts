@@ -273,20 +273,24 @@ export async function getGlobalMetrics() {
      departmentsCoverage: new Set<string>(),
   };
 
-  for (const mod of modules) {
-     const records = await getPoliticalRecordsByModule(mod);
-     metrics.totalRecords += records.length;
-     metrics.byModule[mod] = records.length;
-     
-     records.forEach(r => {
-        if (!r.party || r.party.trim() === '') metrics.missingParty++;
-        if (!r.hasContact && !r.hasNetwork) metrics.missingContactNetwork++;
-        if (r.department && r.department.trim() !== '') metrics.departmentsCoverage.add(r.department.trim());
-     });
+  // Fetch all modules in parallel - Google Sheets API handles concurrent reads
+  const results = await Promise.allSettled(
+    modules.map((mod) => getPoliticalRecordsByModule(mod))
+  );
 
-     // Sligh delay to prevent 429 Quota Exceeded on initial large load
-     await new Promise(resolve => setTimeout(resolve, 600));
-  }
+  results.forEach((result, i) => {
+    if (result.status !== 'fulfilled') return;
+    const records = result.value;
+    const mod = modules[i];
+    metrics.totalRecords += records.length;
+    metrics.byModule[mod] = records.length;
+
+    for (const r of records) {
+      if (!r.party || r.party.trim() === '') metrics.missingParty++;
+      if (!r.hasContact && !r.hasNetwork) metrics.missingContactNetwork++;
+      if (r.department && r.department.trim() !== '') metrics.departmentsCoverage.add(r.department.trim());
+    }
+  });
 
   return {
     ...metrics,

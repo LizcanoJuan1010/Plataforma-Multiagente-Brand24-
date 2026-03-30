@@ -7,7 +7,7 @@ import {
   TrendingDown, TrendingUp, Minus, Calendar, Hash,
   MessageSquare, Twitter, Youtube, Instagram, Facebook,
   Video, Sparkles, Copy, Check, Loader2, X, ChevronDown,
-  Scale, Eye, Zap, FileText,
+  Scale, Eye, Zap, FileText, Send,
 } from "lucide-react";
 import type { CrisisAlert } from "@/types/whatsapp";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
@@ -63,7 +63,11 @@ function getCategory(alert: CrisisAlert): string {
   if (title.startsWith("[OPORTUNIDAD]")) return "oportunidad";
   if (title.startsWith("[MENCION]")) return "mencion";
   if (title.startsWith("[TENDENCIA]")) return "tendencia";
-  const src = (alert as unknown as Record<string, unknown>)._source as string;
+  // Use explicit category from API if available
+  const extra = alert as unknown as Record<string, unknown>;
+  const apiCategory = extra.category as string;
+  if (apiCategory && ["legal", "fiscal", "monitor", "crisis", "oportunidad", "mencion", "tendencia"].includes(apiCategory)) return apiCategory;
+  const src = extra._source as string;
   if (src === "legal" || src === "fiscal" || src === "monitor" || src === "system") return src;
   const cat = alert.sourceGroup || "";
   if (["legal", "fiscal", "monitor", "crisis", "oportunidad", "mencion", "tendencia"].includes(cat)) return cat;
@@ -110,7 +114,9 @@ function mapAlert(raw: Record<string, unknown>): CrisisAlert {
     monitor_keywords: (raw.monitor_keywords as string[]) || undefined,
     monitor_score: raw.monitor_score ? Number(raw.monitor_score) : undefined,
   };
-  if (raw._source) (mapped as unknown as Record<string, unknown>)._source = raw._source;
+  const extra = mapped as unknown as Record<string, unknown>;
+  if (raw._source) extra._source = raw._source;
+  if (raw.category) extra.category = raw.category;
   return mapped;
 }
 
@@ -128,6 +134,10 @@ export default function CentroDeAlertasPage() {
   const [generatingPost, setGeneratingPost] = useState(false);
   const [generatedPost, setGeneratedPost] = useState("");
   const [copiedText, setCopiedText] = useState(false);
+  const [postRefineInput, setPostRefineInput] = useState("");
+  const [refiningPost, setRefiningPost] = useState(false);
+  const [scriptRefineInput, setScriptRefineInput] = useState("");
+  const [refiningScript, setRefiningScript] = useState(false);
 
   const seenKeysRef = useRef(new Set<string>());
   const prevAlertCountRef = useRef(0);
@@ -148,24 +158,35 @@ export default function CentroDeAlertasPage() {
     return true;
   }
 
-  useEffect(() => {
-    fetch("/api/alerts?limit=100")
-      .then(r => r.json())
-      .then(data => {
-        const stored = data.alerts || data;
-        if (Array.isArray(stored) && stored.length > 0) {
-          const mapped = stored.map(mapAlert);
-          mapped.forEach((a: CrisisAlert) => seenKeysRef.current.add(alertKey(a)));
-          setAlerts(mapped);
-          prevAlertCountRef.current = mapped.length;
-        }
-      })
-      .catch(() => {});
+  const retryRef2 = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-    fetch("/api/whatsapp/alerts/history")
-      .then(r => r.json())
-      .then(data => { if (Array.isArray(data)) data.map(mapAlert).forEach((a: CrisisAlert) => addAlertIfNew(a)); })
-      .catch(() => {});
+  const fetchInitialAlerts = useRef(() => {
+    Promise.all([
+      fetch("/api/alerts?limit=100").then(r => r.json()).catch(() => []),
+      fetch("/api/whatsapp/alerts/history").then(r => r.json()).catch(() => []),
+    ]).then(([alertsData, waHistory]) => {
+      const stored = alertsData.alerts || alertsData;
+      if (Array.isArray(stored) && stored.length > 0) {
+        const mapped = stored.map(mapAlert);
+        mapped.forEach((a: CrisisAlert) => seenKeysRef.current.add(alertKey(a)));
+        setAlerts(mapped);
+        prevAlertCountRef.current = mapped.length;
+      }
+      if (Array.isArray(waHistory)) waHistory.map(mapAlert).forEach((a: CrisisAlert) => addAlertIfNew(a));
+
+      // Retry if empty (backend may still be warming up)
+      const total = (Array.isArray(stored) ? stored.length : 0) + (Array.isArray(waHistory) ? waHistory.length : 0);
+      if (total === 0 && retryRef2.current < 5) {
+        const delay = 3000 * Math.pow(2, retryRef2.current);
+        retryRef2.current += 1;
+        retryTimerRef.current = setTimeout(() => fetchInitialAlerts.current(), delay);
+      }
+    });
+  });
+
+  useEffect(() => {
+    fetchInitialAlerts.current();
 
     const es = new EventSource(`${getSSEBaseUrl()}/api/whatsapp/alerts`);
     es.addEventListener("alert", (e) => {
@@ -187,7 +208,7 @@ export default function CentroDeAlertasPage() {
     esMonitor.onopen = () => setMonitorConnected(true);
     esMonitor.onerror = () => setMonitorConnected(false);
 
-    return () => { es.close(); esMonitor.close(); };
+    return () => { es.close(); esMonitor.close(); if (retryTimerRef.current) clearTimeout(retryTimerRef.current); };
   }, []);
 
   // Reset when modal changes
@@ -200,29 +221,37 @@ export default function CentroDeAlertasPage() {
   async function generatePost() {
     if (!modalAlert) return;
     setGeneratingPost(true);
+    setGeneratedPost("");
     const platformNames: Record<string, string> = {
       twitter: "Twitter/X (max 280 caracteres)", instagram: "Instagram (caption con emojis y hashtags)",
       facebook: "Facebook (post detallado)", youtube: "YouTube Community", tiktok: "TikTok (caption viral)",
     };
+    const prompt = `Genera un post para ${platformNames[selectedPlatform]} sobre esta noticia, en tono estrategico.\n\nNoticia: ${modalAlert.triggerMessage}\nContexto: ${modalAlert.aiAnalysis.slice(0, 500)}\n\nEl post debe posicionar al candidato como lider en el tema.\n\nIMPORTANTE: NO uses herramientas. NO llames a create_draft_post. Solo responde con el texto del post listo para copiar y pegar, sin explicaciones adicionales.`;
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agent_id: "content_writer",
-          message: `Genera un post para ${platformNames[selectedPlatform]} sobre esta noticia, en la voz de Paloma Valencia.\n\nNoticia: ${modalAlert.triggerMessage}\nContexto: ${modalAlert.aiAnalysis.slice(0, 500)}\n\nEl post debe posicionar a Paloma como lider en el tema. Incluye #ConFirmezaYCorazon. Solo devuelve el post.`,
-        }),
+      const sseBase = getSSEBaseUrl();
+      const params = new URLSearchParams({ agent_id: "content_writer", message: prompt });
+      const eventSource = new EventSource(`${sseBase}/api/chat/stream?${params}`);
+      let full = "";
+      eventSource.addEventListener("token", (e) => {
+        full += e.data;
+        setGeneratedPost(full);
       });
-      const data = await res.json();
-      const postContent = data.response || "Error";
-      setGeneratedPost(postContent);
+      eventSource.addEventListener("text", (e) => {
+        full += e.data;
+        setGeneratedPost(full);
+      });
+      await new Promise<void>((resolve, reject) => {
+        eventSource.addEventListener("done", () => { eventSource.close(); resolve(); });
+        eventSource.onerror = () => { eventSource.close(); if (!full) reject(new Error("SSE failed")); else resolve(); };
+      });
 
       // Registrar en calendario de contenido para auditoria
-      if (postContent && postContent !== "Error") {
+      if (full && full !== "Error") {
         fetch("/api/content/register", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             platform: selectedPlatform,
-            content: postContent,
+            content: full,
             type: "post",
             alert_title: modalAlert.triggerMessage,
             source_url: modalAlert.source_url || "",
@@ -230,32 +259,40 @@ export default function CentroDeAlertasPage() {
           }),
         }).catch(() => {});
       }
-    } catch { setGeneratedPost("Error de conexion"); }
+    } catch { setGeneratedPost((prev) => prev || "Error de conexion"); }
     setGeneratingPost(false);
   }
 
   async function generateScript() {
     if (!modalAlert) return;
     setGeneratingScript(true);
+    setGeneratedScript("");
+    const prompt = `Genera un guion de video (30-60 seg) para TikTok/Reels. El candidato se posiciona como lider.\n\nNoticia: ${modalAlert.triggerMessage}\nContexto: ${modalAlert.aiAnalysis.slice(0, 500)}\n\nFormato:\n- HOOK (3 seg)\n- CUERPO (20-40 seg)\n- CTA (5 seg)\n- TEXTO EN PANTALLA\n- MUSICA/TONO\n\nIMPORTANTE: NO uses herramientas. Solo devuelve el guion directamente, sin explicaciones adicionales.`;
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agent_id: "video_director",
-          message: `Genera un guion de video (30-60 seg) para TikTok/Reels. Paloma Valencia se posiciona como lider.\n\nNoticia: ${modalAlert.triggerMessage}\nContexto: ${modalAlert.aiAnalysis.slice(0, 500)}\n\nFormato:\n- HOOK (3 seg)\n- CUERPO (20-40 seg)\n- CTA (5 seg)\n- TEXTO EN PANTALLA\n- MUSICA/TONO`,
-        }),
+      const sseBase = getSSEBaseUrl();
+      const params = new URLSearchParams({ agent_id: "video_director", message: prompt });
+      const eventSource = new EventSource(`${sseBase}/api/chat/stream?${params}`);
+      let full = "";
+      eventSource.addEventListener("token", (e) => {
+        full += e.data;
+        setGeneratedScript(full);
       });
-      const data = await res.json();
-      const scriptContent = data.response || "Error";
-      setGeneratedScript(scriptContent);
+      eventSource.addEventListener("text", (e) => {
+        full += e.data;
+        setGeneratedScript(full);
+      });
+      await new Promise<void>((resolve, reject) => {
+        eventSource.addEventListener("done", () => { eventSource.close(); resolve(); });
+        eventSource.onerror = () => { eventSource.close(); if (!full) reject(new Error("SSE failed")); else resolve(); };
+      });
 
       // Registrar guion en calendario de contenido
-      if (scriptContent && scriptContent !== "Error") {
+      if (full && full !== "Error") {
         fetch("/api/content/register", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             platform: "tiktok",
-            content: scriptContent,
+            content: full,
             type: "reel",
             alert_title: modalAlert.triggerMessage,
             source_url: modalAlert.source_url || "",
@@ -263,7 +300,7 @@ export default function CentroDeAlertasPage() {
           }),
         }).catch(() => {});
       }
-    } catch { setGeneratedScript("Error de conexion"); }
+    } catch { setGeneratedScript((prev) => prev || "Error de conexion"); }
     setGeneratingScript(false);
   }
 
@@ -271,6 +308,48 @@ export default function CentroDeAlertasPage() {
     await navigator.clipboard.writeText(text);
     setCopiedText(true);
     setTimeout(() => setCopiedText(false), 2000);
+  }
+
+  async function refinePost() {
+    if (!postRefineInput.trim() || !generatedPost) return;
+    setRefiningPost(true);
+    const prompt = `Aqui esta un post que generaste:\n\n"${generatedPost}"\n\nEl usuario pide este cambio: ${postRefineInput}\n\nDevuelve SOLO el post modificado, sin explicaciones.`;
+    try {
+      const sseBase = getSSEBaseUrl();
+      const params = new URLSearchParams({ agent_id: "content_writer", message: prompt });
+      const eventSource = new EventSource(`${sseBase}/api/chat/stream?${params}`);
+      let full = "";
+      setGeneratedPost("");
+      eventSource.addEventListener("token", (e) => { full += e.data; setGeneratedPost(full); });
+      eventSource.addEventListener("text", (e) => { full += e.data; setGeneratedPost(full); });
+      await new Promise<void>((resolve) => {
+        eventSource.addEventListener("done", () => { eventSource.close(); resolve(); });
+        eventSource.onerror = () => { eventSource.close(); resolve(); };
+      });
+    } catch { /* keep current post */ }
+    setPostRefineInput("");
+    setRefiningPost(false);
+  }
+
+  async function refineScript() {
+    if (!scriptRefineInput.trim() || !generatedScript) return;
+    setRefiningScript(true);
+    const prompt = `Aqui esta un guion de video que generaste:\n\n"${generatedScript}"\n\nEl usuario pide este cambio: ${scriptRefineInput}\n\nDevuelve SOLO el guion modificado, sin explicaciones.`;
+    try {
+      const sseBase = getSSEBaseUrl();
+      const params = new URLSearchParams({ agent_id: "video_director", message: prompt });
+      const eventSource = new EventSource(`${sseBase}/api/chat/stream?${params}`);
+      let full = "";
+      setGeneratedScript("");
+      eventSource.addEventListener("token", (e) => { full += e.data; setGeneratedScript(full); });
+      eventSource.addEventListener("text", (e) => { full += e.data; setGeneratedScript(full); });
+      await new Promise<void>((resolve) => {
+        eventSource.addEventListener("done", () => { eventSource.close(); resolve(); });
+        eventSource.onerror = () => { eventSource.close(); resolve(); };
+      });
+    } catch { /* keep current script */ }
+    setScriptRefineInput("");
+    setRefiningScript(false);
   }
 
   /* ─── Derived data ─── */
@@ -285,6 +364,60 @@ export default function CentroDeAlertasPage() {
   const sortedFiltered = [...filtered].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   const criticalCount = alerts.filter(a => a.severity >= 4).length;
+
+  // ── Dashboard analytics ──
+  const severityCounts: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  const sentimentCounts = { positive: 0, negative: 0, neutral: 0, unknown: 0 };
+  const sourceCounts: Record<string, number> = {};
+  const dateCounts: Record<string, number> = {};
+
+  alerts.forEach(a => {
+    const sev = Math.max(1, Math.min(5, a.severity || 3));
+    severityCounts[sev] = (severityCounts[sev] || 0) + 1;
+    if (a.sentiment === "positive") sentimentCounts.positive++;
+    else if (a.sentiment === "negative") sentimentCounts.negative++;
+    else if (a.sentiment === "neutral") sentimentCounts.neutral++;
+    else sentimentCounts.unknown++;
+    const src = a.source_name || a.senderName || "Desconocida";
+    sourceCounts[src] = (sourceCounts[src] || 0) + 1;
+    const d = new Date(a.timestamp);
+    if (!isNaN(d.getTime())) {
+      const dateKey = d.toLocaleDateString("es-CO", { day: "2-digit", month: "short" });
+      dateCounts[dateKey] = (dateCounts[dateKey] || 0) + 1;
+    }
+  });
+
+  const topSources = Object.entries(sourceCounts).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const topDates = Object.entries(dateCounts).slice(-7);
+  const maxDateCount = Math.max(...topDates.map(d => d[1]), 1);
+
+  // Donut SVG arcs
+  const donutEntries = Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]);
+  const donutTotal = alerts.length || 1;
+  const donutHex: Record<string, string> = {
+    crisis: "#ef4444", oportunidad: "#22c55e", mencion: "#3b82f6",
+    legal: "#a855f7", fiscal: "#f59e0b", monitor: "#06b6d4",
+    tendencia: "#6366f1", system: "#64748b", neutral: "#9ca3af",
+  };
+  function buildDonutArcs() {
+    const arcs: { d: string; color: string; cat: string; count: number; pct: number }[] = [];
+    let cum = -90;
+    const R = 60, r = 38;
+    donutEntries.forEach(([cat, count]) => {
+      const pct = count / donutTotal;
+      const ang = pct * 360;
+      const s = (cum * Math.PI) / 180, e = ((cum + ang) * Math.PI) / 180;
+      const la = ang > 180 ? 1 : 0;
+      const x1 = 80 + R * Math.cos(s), y1 = 80 + R * Math.sin(s);
+      const x2 = 80 + R * Math.cos(e), y2 = 80 + R * Math.sin(e);
+      const x3 = 80 + r * Math.cos(e), y3 = 80 + r * Math.sin(e);
+      const x4 = 80 + r * Math.cos(s), y4 = 80 + r * Math.sin(s);
+      if (ang > 0.5) arcs.push({ d: `M${x1},${y1} A${R},${R} 0 ${la} 1 ${x2},${y2} L${x3},${y3} A${r},${r} 0 ${la} 0 ${x4},${y4} Z`, color: donutHex[cat] || "#9ca3af", cat, count, pct });
+      cum += ang;
+    });
+    return arcs;
+  }
+  const donutArcs = buildDonutArcs();
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
@@ -356,15 +489,154 @@ export default function CentroDeAlertasPage() {
           })}
       </div>
 
+      {/* ─── Dashboard ─── */}
+      {alerts.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+          {/* ── Donut: Alertas por Categoria ── */}
+          <div className="lg:col-span-4 bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+            <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-500 mb-4 flex items-center gap-1.5">
+              <BarChart3 size={11} /> Alertas por Categoria
+            </h3>
+            <div className="flex items-center gap-4">
+              {/* SVG Donut */}
+              <svg viewBox="0 0 160 160" className="w-32 h-32 flex-shrink-0">
+                {donutArcs.length > 0 ? donutArcs.map((arc, i) => (
+                  <path key={i} d={arc.d} fill={arc.color} opacity={0.85} className="transition-opacity hover:opacity-100">
+                    <title>{(categoryConfig[arc.cat] || categoryConfig.neutral).label}: {arc.count} ({Math.round(arc.pct * 100)}%)</title>
+                  </path>
+                )) : (
+                  <circle cx="80" cy="80" r="60" fill="none" stroke="currentColor" strokeWidth="22" className="text-gray-100 dark:text-gray-800" />
+                )}
+                <text x="80" y="74" textAnchor="middle" className="fill-campaign-text dark:fill-white text-2xl font-black">{alerts.length}</text>
+                <text x="80" y="92" textAnchor="middle" className="fill-campaign-text-sec dark:fill-slate-400 text-[10px]">alertas</text>
+              </svg>
+              {/* Legend */}
+              <div className="space-y-1.5 min-w-0 flex-1">
+                {donutEntries.slice(0, 6).map(([cat, count]) => {
+                  const conf = categoryConfig[cat] || categoryConfig.neutral;
+                  return (
+                    <div key={cat} className="flex items-center gap-2">
+                      <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${conf.dotColor}`} />
+                      <span className="text-xs text-campaign-text-sec dark:text-slate-400 truncate flex-1">{conf.label}</span>
+                      <span className="text-xs font-black text-campaign-text dark:text-white">{count}</span>
+                      <span className="text-[10px] text-campaign-text-sec/40 w-8 text-right">{Math.round((count / donutTotal) * 100)}%</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Severity + Sentiment cards ── */}
+          <div className="lg:col-span-4 space-y-4">
+            {/* Severity distribution */}
+            <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+              <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-500 mb-3 flex items-center gap-1.5">
+                <AlertTriangle size={11} /> Distribucion por Severidad
+              </h3>
+              <div className="space-y-2">
+                {([5, 4, 3, 2, 1] as const).map(level => {
+                  const sev = severityColors[level];
+                  const count = severityCounts[level] || 0;
+                  const pct = alerts.length > 0 ? (count / alerts.length) * 100 : 0;
+                  return (
+                    <div key={level} className="flex items-center gap-2">
+                      <span className={`w-2 h-2 rounded-full ${sev.dot}`} />
+                      <span className={`text-[10px] font-bold w-14 ${sev.text}`}>{sev.label}</span>
+                      <div className="flex-1 h-2 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden">
+                        <div className={`h-full rounded-full ${sev.dot} transition-all`} style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="text-[10px] font-black text-campaign-text dark:text-white w-6 text-right">{count}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sentiment */}
+            <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+              <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-500 mb-3 flex items-center gap-1.5">
+                <Target size={11} /> Sentimiento General
+              </h3>
+              <div className="grid grid-cols-3 gap-3">
+                {([
+                  { key: "negative" as const, label: "Negativo", color: "text-red-500", bg: "bg-red-50 dark:bg-red-900/20", icon: TrendingDown },
+                  { key: "neutral" as const, label: "Neutral", color: "text-gray-400", bg: "bg-gray-50 dark:bg-gray-800", icon: Minus },
+                  { key: "positive" as const, label: "Positivo", color: "text-green-500", bg: "bg-green-50 dark:bg-green-900/20", icon: TrendingUp },
+                ]).map(s => (
+                  <div key={s.key} className={`${s.bg} rounded-xl p-3 text-center`}>
+                    <s.icon size={14} className={`mx-auto ${s.color} mb-1`} />
+                    <div className={`text-lg font-black ${s.color}`}>{sentimentCounts[s.key]}</div>
+                    <div className="text-[9px] font-bold uppercase tracking-wider text-campaign-text-sec/50">{s.label}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Top Fuentes + Timeline ── */}
+          <div className="lg:col-span-4 space-y-4">
+            {/* Top sources */}
+            <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+              <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-500 mb-3 flex items-center gap-1.5">
+                <Newspaper size={11} /> Top Fuentes
+              </h3>
+              <div className="space-y-2">
+                {topSources.length > 0 ? topSources.map(([src, count], i) => {
+                  const pct = alerts.length > 0 ? (count / alerts.length) * 100 : 0;
+                  return (
+                    <div key={i} className="flex items-center gap-2">
+                      <span className="text-[10px] text-campaign-text-sec dark:text-slate-400 truncate flex-1 min-w-0">{src}</span>
+                      <div className="w-16 h-1.5 rounded-full bg-gray-100 dark:bg-gray-800 overflow-hidden flex-shrink-0">
+                        <div className="h-full rounded-full bg-cyan-500 transition-all" style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="text-[10px] font-black text-campaign-text dark:text-white w-5 text-right flex-shrink-0">{count}</span>
+                    </div>
+                  );
+                }) : (
+                  <p className="text-[10px] text-campaign-text-sec/30">Sin datos de fuentes</p>
+                )}
+              </div>
+            </div>
+
+            {/* Timeline by date */}
+            <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+              <h3 className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-500 mb-3 flex items-center gap-1.5">
+                <Calendar size={11} /> Alertas por Fecha
+              </h3>
+              {topDates.length > 0 ? (
+                <div className="flex items-end gap-1.5 h-16">
+                  {topDates.map(([date, count], i) => (
+                    <div key={i} className="flex-1 flex flex-col items-center gap-1">
+                      <span className="text-[9px] font-black text-campaign-text dark:text-white">{count}</span>
+                      <div
+                        className="w-full rounded-t-md bg-gradient-to-t from-cyan-500 to-cyan-400 dark:from-cyan-600 dark:to-cyan-400 transition-all"
+                        style={{ height: `${Math.max(4, (count / maxDateCount) * 48)}px` }}
+                      />
+                      <span className="text-[8px] text-campaign-text-sec/40 truncate w-full text-center">{date}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[10px] text-campaign-text-sec/30">Sin datos temporales</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ─── Alerts Table ─── */}
       <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] overflow-hidden">
         {/* Table header */}
         <div className="grid grid-cols-12 gap-2 px-5 py-3 border-b border-gray-100 dark:border-[#1e3054] text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-600">
           <div className="col-span-1">Sev</div>
-          <div className="col-span-2">Tipo</div>
-          <div className="col-span-5">Titulo</div>
+          <div className="col-span-1">Tipo</div>
+          <div className="col-span-4">Titulo</div>
           <div className="col-span-2">Fuente</div>
-          <div className="col-span-2 text-right">Tiempo</div>
+          <div className="col-span-1">Sentimiento</div>
+          <div className="col-span-2">Keywords</div>
+          <div className="col-span-1 text-right">Tiempo</div>
         </div>
 
         {/* Table rows */}
@@ -392,15 +664,15 @@ export default function CentroDeAlertasPage() {
                 </div>
 
                 {/* Category */}
-                <div className="col-span-2">
-                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold ${catConf.bg} ${catConf.text}`}>
+                <div className="col-span-1">
+                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[10px] font-bold ${catConf.bg} ${catConf.text}`}>
                     <catConf.icon size={9} />
                     {catConf.label}
                   </span>
                 </div>
 
                 {/* Title */}
-                <div className="col-span-5">
+                <div className="col-span-4">
                   <p className="text-sm font-bold text-campaign-text dark:text-white truncate">
                     {cleanTitle(alert.triggerMessage)}
                   </p>
@@ -413,8 +685,36 @@ export default function CentroDeAlertasPage() {
                   </span>
                 </div>
 
+                {/* Sentiment */}
+                <div className="col-span-1">
+                  {alert.sentiment ? (
+                    <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold ${
+                      alert.sentiment === "positive" ? "text-green-500" :
+                      alert.sentiment === "negative" ? "text-red-500" : "text-gray-400"
+                    }`}>
+                      {alert.sentiment === "positive" ? <TrendingUp size={9} /> :
+                       alert.sentiment === "negative" ? <TrendingDown size={9} /> : <Minus size={9} />}
+                      {alert.sentiment === "positive" ? "Pos" : alert.sentiment === "negative" ? "Neg" : "Neu"}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-campaign-text-sec/30">—</span>
+                  )}
+                </div>
+
+                {/* Keywords */}
+                <div className="col-span-2 flex gap-1 overflow-hidden">
+                  {(alert.keywords || alert.monitor_keywords || []).slice(0, 2).map((kw, ki) => (
+                    <span key={ki} className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gray-100 dark:bg-gray-800 text-campaign-text-sec dark:text-slate-400 truncate max-w-[80px]">
+                      {kw}
+                    </span>
+                  ))}
+                  {!(alert.keywords?.length || alert.monitor_keywords?.length) && (
+                    <span className="text-[10px] text-campaign-text-sec/30">—</span>
+                  )}
+                </div>
+
                 {/* Time */}
-                <div className="col-span-2 text-right">
+                <div className="col-span-1 text-right">
                   <span className="text-[10px] text-campaign-text-sec/60 dark:text-slate-500 flex items-center gap-1 justify-end">
                     <Clock size={9} /> {timeAgo(alert.timestamp)}
                   </span>
@@ -575,12 +875,31 @@ export default function CentroDeAlertasPage() {
                       {generatingPost ? <><Loader2 size={12} className="animate-spin" /> Generando...</> : <><Sparkles size={12} /> Generar post</>}
                     </button>
                     {generatedPost && (
-                      <div className="mt-3 bg-white dark:bg-[#0f1729] rounded-xl p-3 relative border border-gray-100 dark:border-[#1e3054]">
-                        <p className="text-sm text-campaign-text dark:text-white whitespace-pre-wrap leading-relaxed pr-8">{generatedPost}</p>
-                        <button onClick={() => copyToClipboard(generatedPost)} className="absolute top-2 right-2 p-1 rounded-md bg-gray-100 dark:bg-gray-800 hover:shadow transition-all" title="Copiar">
-                          {copiedText ? <Check size={12} className="text-green-500" /> : <Copy size={12} className="text-campaign-text-sec" />}
-                        </button>
-                      </div>
+                      <>
+                        <div className="mt-3 bg-white dark:bg-[#0f1729] rounded-xl p-3 relative border border-gray-100 dark:border-[#1e3054]">
+                          <p className="text-sm text-campaign-text dark:text-white whitespace-pre-wrap leading-relaxed pr-8">{generatedPost}</p>
+                          <button onClick={() => copyToClipboard(generatedPost)} className="absolute top-2 right-2 p-1 rounded-md bg-gray-100 dark:bg-gray-800 hover:shadow transition-all" title="Copiar">
+                            {copiedText ? <Check size={12} className="text-green-500" /> : <Copy size={12} className="text-campaign-text-sec" />}
+                          </button>
+                        </div>
+                        {!generatingPost && (
+                          <div className="mt-2 flex gap-1.5">
+                            <input
+                              type="text"
+                              value={postRefineInput}
+                              onChange={(e) => setPostRefineInput(e.target.value)}
+                              onKeyDown={(e) => e.key === "Enter" && !refiningPost && refinePost()}
+                              placeholder="Pedir cambios... ej: hazlo mas corto, agrega datos"
+                              className="flex-1 px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] text-campaign-text dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-campaign-primary"
+                            />
+                            <button onClick={refinePost} disabled={refiningPost || !postRefineInput.trim()}
+                              className="px-2.5 py-1.5 rounded-lg bg-campaign-primary text-white disabled:opacity-40 hover:bg-campaign-primary/90 transition-all"
+                            >
+                              {refiningPost ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
 
@@ -595,12 +914,31 @@ export default function CentroDeAlertasPage() {
                       {generatingScript ? <><Loader2 size={12} className="animate-spin" /> Generando...</> : <><Video size={12} /> Generar guion (30-60s)</>}
                     </button>
                     {generatedScript && (
-                      <div className="mt-3 bg-white dark:bg-[#0f1729] rounded-xl p-3 relative border border-gray-100 dark:border-[#1e3054]">
-                        <p className="text-sm text-campaign-text dark:text-white whitespace-pre-wrap leading-relaxed pr-8">{generatedScript}</p>
-                        <button onClick={() => copyToClipboard(generatedScript)} className="absolute top-2 right-2 p-1 rounded-md bg-gray-100 dark:bg-gray-800 hover:shadow transition-all" title="Copiar">
-                          {copiedText ? <Check size={12} className="text-green-500" /> : <Copy size={12} className="text-campaign-text-sec" />}
-                        </button>
-                      </div>
+                      <>
+                        <div className="mt-3 bg-white dark:bg-[#0f1729] rounded-xl p-3 relative border border-gray-100 dark:border-[#1e3054]">
+                          <p className="text-sm text-campaign-text dark:text-white whitespace-pre-wrap leading-relaxed pr-8">{generatedScript}</p>
+                          <button onClick={() => copyToClipboard(generatedScript)} className="absolute top-2 right-2 p-1 rounded-md bg-gray-100 dark:bg-gray-800 hover:shadow transition-all" title="Copiar">
+                            {copiedText ? <Check size={12} className="text-green-500" /> : <Copy size={12} className="text-campaign-text-sec" />}
+                          </button>
+                        </div>
+                        {!generatingScript && (
+                          <div className="mt-2 flex gap-1.5">
+                            <input
+                              type="text"
+                              value={scriptRefineInput}
+                              onChange={(e) => setScriptRefineInput(e.target.value)}
+                              onKeyDown={(e) => e.key === "Enter" && !refiningScript && refineScript()}
+                              placeholder="Pedir cambios... ej: mas dramatico, agrega CTA"
+                              className="flex-1 px-3 py-1.5 rounded-lg text-xs bg-white dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] text-campaign-text dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                            />
+                            <button onClick={refineScript} disabled={refiningScript || !scriptRefineInput.trim()}
+                              className="px-2.5 py-1.5 rounded-lg bg-purple-500 text-white disabled:opacity-40 hover:bg-purple-600 transition-all"
+                            >
+                              {refiningScript ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

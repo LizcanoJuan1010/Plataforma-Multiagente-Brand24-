@@ -7,12 +7,12 @@ export function NavbarTabs() {
   const pathname = usePathname();
 
   const tabs = [
-    { name: 'General', href: '/dashboard' },
-    { name: 'Senado', href: '/dashboard/senado' },
-    { name: 'Camara', href: '/dashboard/camara' },
-    { name: 'Diputados', href: '/dashboard/diputados' },
-    { name: 'Concejales', href: '/dashboard/concejales' },
-    { name: 'Ediles', href: '/dashboard/ediles' },
+    { name: 'General', href: '/politico' },
+    { name: 'Senado', href: '/politico/senado' },
+    { name: 'Camara', href: '/politico/camara' },
+    { name: 'Diputados', href: '/politico/diputados' },
+    { name: 'Concejales', href: '/politico/concejales' },
+    { name: 'Ediles', href: '/politico/ediles' },
   ];
 
   return (

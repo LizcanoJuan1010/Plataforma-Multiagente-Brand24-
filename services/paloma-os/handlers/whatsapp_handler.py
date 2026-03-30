@@ -9,8 +9,9 @@ import re
 from collections import deque
 from datetime import datetime, timezone
 
-# Lock por telefono para evitar respuestas duplicadas concurrentes
-_phone_locks: dict[str, asyncio.Lock] = {}
+# Lock por telefono para evitar respuestas duplicadas concurrentes (LRU via OrderedDict)
+from collections import OrderedDict
+_phone_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
 _MAX_PHONE_LOCKS = 1000
 
 # Rate limiting: max respuestas por usuario por hora
@@ -104,33 +105,36 @@ def sanitize_user_input(text: str) -> str:
 
 
 def _get_phone_lock(phone: str) -> asyncio.Lock:
-    """Obtiene o crea un lock por telefono."""
-    if phone not in _phone_locks:
-        if len(_phone_locks) > _MAX_PHONE_LOCKS:
-            # Limpiar locks viejos
-            oldest = list(_phone_locks.keys())[:_MAX_PHONE_LOCKS // 2]
-            for k in oldest:
-                del _phone_locks[k]
-        _phone_locks[phone] = asyncio.Lock()
+    """Obtiene o crea un lock por telefono. Usa OrderedDict como LRU cache."""
+    if phone in _phone_locks:
+        _phone_locks.move_to_end(phone)
+        return _phone_locks[phone]
+    if len(_phone_locks) > _MAX_PHONE_LOCKS:
+        # Evictar el mas viejo (O(1) con OrderedDict)
+        _phone_locks.popitem(last=False)
+    _phone_locks[phone] = asyncio.Lock()
     return _phone_locks[phone]
 
 
 def _check_rate_limit(phone: str) -> bool:
-    """Verifica rate limit. Retorna True si puede responder."""
+    """Verifica rate limit usando deque para O(1) cleanup."""
     import time
+    from collections import deque
     now = time.time()
     hour_ago = now - 3600
 
     if phone not in _response_timestamps:
-        _response_timestamps[phone] = []
+        _response_timestamps[phone] = deque()
 
-    # Limpiar timestamps viejos
-    _response_timestamps[phone] = [t for t in _response_timestamps[phone] if t > hour_ago]
+    timestamps = _response_timestamps[phone]
+    # O(k) amortizado: solo elimina los expirados del frente
+    while timestamps and timestamps[0] <= hour_ago:
+        timestamps.popleft()
 
-    if len(_response_timestamps[phone]) >= _MAX_RESPONSES_PER_HOUR:
+    if len(timestamps) >= _MAX_RESPONSES_PER_HOUR:
         return False
 
-    _response_timestamps[phone].append(now)
+    timestamps.append(now)
     return True
 
 

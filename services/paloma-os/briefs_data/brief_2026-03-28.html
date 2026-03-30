@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Briefing Diario - PalomaOS</title>
+<style>
+  /* Reset & Base */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+    background: #f4f5f7;
+    color: #1a1a2e;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Container */
+  .container {
+    max-width: 680px;
+    margin: 0 auto;
+    background: #ffffff;
+  }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    padding: 32px 40px;
+    color: #ffffff;
+  }
+  .header-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+  .logo {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+  .logo span { color: #06b6d4; }
+  .countdown-badge {
+    background: rgba(6, 182, 212, 0.15);
+    border: 1px solid rgba(6, 182, 212, 0.3);
+    color: #06b6d4;
+    padding: 6px 16px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .header-date {
+    font-size: 14px;
+    color: #94a3b8;
+    margin-bottom: 4px;
+  }
+  .header-title {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+
+  /* Semaforo */
+  .semaforo-section {
+    padding: 24px 40px;
+    border-bottom: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .semaforo-dot {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .semaforo-verde { background: #22c55e; box-shadow: 0 0 16px rgba(34, 197, 94, 0.4); }
+  .semaforo-amarillo { background: #eab308; box-shadow: 0 0 16px rgba(234, 179, 8, 0.4); }
+  .semaforo-rojo { background: #ef4444; box-shadow: 0 0 16px rgba(239, 68, 68, 0.4); }
+  .semaforo-text {
+    font-size: 15px;
+    color: #475569;
+  }
+  .semaforo-label {
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 2px;
+  }
+  .semaforo-verde-label { color: #16a34a; }
+  .semaforo-amarillo-label { color: #ca8a04; }
+  .semaforo-rojo-label { color: #dc2626; }
+
+  /* Sections */
+  .section {
+    padding: 28px 40px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .section:last-child { border-bottom: none; }
+  .section-title {
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #64748b;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-icon {
+    display: inline-block;
+    width: 20px;
+    text-align: center;
+  }
+
+  /* Resumen */
+  .resumen-text {
+    font-size: 16px;
+    color: #334155;
+    line-height: 1.7;
+  }
+
+  /* News Table */
+  .news-item {
+    padding: 12px 0;
+    border-bottom: 1px solid #f1f5f9;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .news-item:last-child { border-bottom: none; }
+  .sentiment-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    margin-top: 7px;
+  }
+  .sentiment-positivo { background: #22c55e; }
+  .sentiment-neutro { background: #94a3b8; }
+  .sentiment-negativo { background: #ef4444; }
+  .news-content {
+    flex: 1;
+  }
+  .news-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #1e293b;
+    margin-bottom: 2px;
+  }
+  .news-meta {
+    font-size: 12px;
+    color: #94a3b8;
+  }
+
+  /* Alert Items */
+  .alert-item {
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    font-size: 14px;
+  }
+  .alert-critical {
+    background: #fef2f2;
+    border-left: 3px solid #ef4444;
+    color: #991b1b;
+  }
+  .alert-warning {
+    background: #fffbeb;
+    border-left: 3px solid #eab308;
+    color: #92400e;
+  }
+  .alert-info {
+    background: #f0f9ff;
+    border-left: 3px solid #3b82f6;
+    color: #1e40af;
+  }
+  .alert-severity {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  /* Crisis Prediction */
+  .prediction-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .prediction-dot {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .prediction-verde { background: #22c55e; box-shadow: 0 0 12px rgba(34, 197, 94, 0.3); }
+  .prediction-amarillo { background: #eab308; box-shadow: 0 0 12px rgba(234, 179, 8, 0.3); }
+  .prediction-naranja { background: #f97316; box-shadow: 0 0 12px rgba(249, 115, 22, 0.3); }
+  .prediction-rojo { background: #ef4444; box-shadow: 0 0 12px rgba(239, 68, 68, 0.3); }
+  .prediction-label {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .prediction-verde-label { color: #16a34a; }
+  .prediction-amarillo-label { color: #ca8a04; }
+  .prediction-naranja-label { color: #ea580c; }
+  .prediction-rojo-label { color: #dc2626; }
+  .prediction-summary {
+    font-size: 14px;
+    color: #475569;
+  }
+
+  .risk-item {
+    padding: 10px 14px;
+    background: #f8fafc;
+    border-radius: 8px;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    border-left: 3px solid #94a3b8;
+  }
+  .risk-alta { border-left-color: #ef4444; }
+  .risk-media { border-left-color: #eab308; }
+  .risk-baja { border-left-color: #22c55e; }
+  .risk-content { flex: 1; }
+  .risk-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #1e293b;
+    margin-bottom: 3px;
+  }
+  .risk-meta {
+    font-size: 11px;
+    color: #94a3b8;
+  }
+  .risk-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.3px;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .risk-badge-alta { background: #fef2f2; color: #dc2626; }
+  .risk-badge-media { background: #fffbeb; color: #ca8a04; }
+  .risk-badge-baja { background: #f0fdf4; color: #16a34a; }
+
+  .signal-tag {
+    display: inline-block;
+    padding: 5px 12px;
+    background: #fef3c7;
+    border: 1px solid #fde68a;
+    border-radius: 14px;
+    font-size: 12px;
+    color: #92400e;
+    margin: 0 5px 6px 0;
+    font-weight: 500;
+  }
+
+  .date-item {
+    padding: 6px 0;
+    font-size: 13px;
+    color: #475569;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .date-bullet {
+    color: #f97316;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .scenario-box {
+    padding: 14px 18px;
+    border-radius: 10px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    margin-top: 12px;
+  }
+  .scenario-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #64748b;
+    margin-bottom: 4px;
+  }
+  .scenario-text {
+    font-size: 14px;
+    color: #334155;
+  }
+  .scenario-prob {
+    font-size: 12px;
+    font-weight: 600;
+    color: #06b6d4;
+    margin-top: 4px;
+  }
+
+  /* Tendencias */
+  .trend-tag {
+    display: inline-block;
+    padding: 6px 14px;
+    background: #f1f5f9;
+    border-radius: 16px;
+    font-size: 13px;
+    color: #475569;
+    margin: 0 6px 8px 0;
+    font-weight: 500;
+  }
+
+  /* Acciones */
+  .action-item {
+    padding: 10px 0;
+    font-size: 14px;
+    color: #334155;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .action-bullet {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #06b6d4;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  /* Footer */
+  .footer {
+    background: #f8fafc;
+    padding: 20px 40px;
+    text-align: center;
+    font-size: 12px;
+    color: #94a3b8;
+    border-top: 1px solid #e2e8f0;
+  }
+  .footer a { color: #06b6d4; text-decoration: none; }
+
+  /* Phase badge */
+  .phase-badge {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    margin-left: 8px;
+  }
+  .phase-normal { background: #dcfce7; color: #166534; }
+  .phase-elevated { background: #fef9c3; color: #854d0e; }
+  .phase-maximum { background: #fed7aa; color: #9a3412; }
+  .phase-critical { background: #fecaca; color: #991b1b; }
+
+  /* Responsive */
+  @media (max-width: 600px) {
+    .header, .section, .footer, .semaforo-section { padding-left: 20px; padding-right: 20px; }
+    .header-title { font-size: 22px; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <!-- Header -->
+  <div class="header">
+    <div class="header-top">
+      <div class="logo">Paloma<span>OS</span></div>
+      <div class="countdown-badge">63 dias para la eleccion</div>
+    </div>
+    <div class="header-date">28 de March de 2026, 22:06 UTC</div>
+    <div class="header-title">Briefing de Inteligencia Diario</div>
+  </div>
+
+  <!-- Semaforo -->
+  <div class="semaforo-section">
+    
+    <div class="semaforo-dot semaforo-verde"></div>
+    <div>
+      <div class="semaforo-label semaforo-verde-label">
+        Estado: VERDE
+      </div>
+      <div class="semaforo-text">Sin alertas críticas y sentimiento estable, con actividad de noticias baja en las últimas 24 horas.</div>
+    </div>
+    
+    <div style="margin-left: auto;">
+      <span class="phase-badge phase-normal">
+        
+      </span>
+    </div>
+    
+  </div>
+
+  <!-- Resumen Ejecutivo -->
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">📋</span> Resumen Ejecutivo
+    </div>
+    <div class="resumen-text">El panorama general del día muestra un entorno tranquilo para la campaña de Paloma Valencia, con ausencia de noticias relevantes y alertas activas en las últimas 24 horas. Los indicadores cuantitativos reflejan estabilidad, con un Risk Score bajo de 11.2/100 y tendencias de sentimiento normales. Sin embargo, se mantiene una alerta legal de nivel medio sobre la elección de la fiscal general, que aunque no impacta directamente a la candidata, podría generar contexto político. La fase de campaña intensa continúa con 63 días para las elecciones, requiriendo vigilancia proactiva ante posibles riesgos emergentes.</div>
+  </div>
+
+  <!-- Top Noticias -->
+  
+
+  <!-- Alertas Activas -->
+  
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">🔔</span> Alertas Activas
+    </div>
+    
+    <div class="alert-item alert-warning">
+      <span class="alert-severity">WARNING</span> —
+      Consejo de Estado deja en firme elección de Luz Adriana Camargo como fiscal general de Colombia
+    </div>
+    
+  </div>
+  
+
+  <!-- Prediccion de Crisis -->
+  
+  
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">🔮</span> Prediccion de Crisis — Alerta Temprana
+    </div>
+
+    <!-- Nivel de alerta predictivo -->
+    <div class="prediction-header">
+      <div class="prediction-dot prediction-verde"></div>
+      <div>
+        <div class="prediction-label prediction-verde-label">
+          Nivel Predictivo: VERDE
+        </div>
+        <div class="prediction-summary">No hay señales anómalas detectadas; vigilancia normal con indicadores cuantitativos estables.</div>
+      </div>
+    </div>
+
+    <!-- Top Riesgos -->
+    
+    <div style="margin-top: 16px; margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
+      Riesgos Identificados
+    </div>
+    
+    <div class="risk-item risk-media">
+      <div class="risk-content">
+        <div class="risk-title">Emergencia de noticias negativas inesperadas debido a la baja actividad actual, aprovechando el vacío informativo.</div>
+        <div class="risk-meta">Fuente: análisis de tendencias de sentimiento y volumen bajo · Ventana: 24h</div>
+      </div>
+      <span class="risk-badge risk-badge-media">media</span>
+    </div>
+    
+    <div class="risk-item risk-baja">
+      <div class="risk-content">
+        <div class="risk-title">Amplificación de la alerta legal sobre la fiscal general en medios, generando contexto político adverso.</div>
+        <div class="risk-meta">Fuente: alertas legales activas · Ventana: 48h</div>
+      </div>
+      <span class="risk-badge risk-badge-baja">baja</span>
+    </div>
+    
+    <div class="risk-item risk-baja">
+      <div class="risk-content">
+        <div class="risk-title">Crisis reputacional por asociación con temas legales o fiscales no relacionados directamente, dada la fase de campaña intensa.</div>
+        <div class="risk-meta">Fuente: historial de crisis y contexto electoral · Ventana: 72h</div>
+      </div>
+      <span class="risk-badge risk-badge-baja">baja</span>
+    </div>
+    
+    
+
+    <!-- Senales Debiles -->
+    
+    <div style="margin-top: 16px; margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
+      Senales Debiles Detectadas
+    </div>
+    <div>
+      
+      <span class="signal-tag">⚡ Volumen bajo de noticias en las últimas 24 horas, lo que podría indicar un período de calma antes de actividad aumentada.</span>
+      
+      <span class="signal-tag">⚡ Tendencia de sentimiento con fluctuaciones menores en los últimos días, aunque dentro de rangos normales.</span>
+      
+    </div>
+    
+
+    <!-- Fechas Sensibles -->
+    
+    <div style="margin-top: 16px; margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
+      Fechas Sensibles Proximas
+    </div>
+    
+    <div class="date-item">
+      <span class="date-bullet">📅</span>
+      <span>Elecciones presidenciales en 63 días, fase de campaña intensa actual.</span>
+    </div>
+    
+    
+
+    <!-- Escenario Principal -->
+    
+    <div class="scenario-box">
+      <div class="scenario-label">Escenario mas probable: MODERADO</div>
+      <div class="scenario-text">Continúa la estabilidad mediática con bajo riesgo de crisis, pero se mantiene la posibilidad de eventos imprevistos debido al contexto electoral y alertas legales vigentes.</div>
+      <div class="scenario-prob">Probabilidad estimada: 70%</div>
+    </div>
+    
+  </div>
+  
+
+  <!-- Tendencias -->
+  
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">📈</span> Tendencias Detectadas
+    </div>
+    <div>
+      
+      <span class="trend-tag">estabilidad en el entorno mediático</span>
+      
+      <span class="trend-tag">baja actividad de noticias en campaña</span>
+      
+    </div>
+  </div>
+  
+
+  <!-- Acciones Recomendadas -->
+  
+  <div class="section">
+    <div class="section-title">
+      <span class="section-icon">✅</span> Acciones Recomendadas
+    </div>
+    
+    <div class="action-item">
+      <div class="action-bullet">1</div>
+      <div>Monitorear continuamente el entorno legal y fiscal por posibles implicaciones indirectas en la campaña.</div>
+    </div>
+    
+    <div class="action-item">
+      <div class="action-bullet">2</div>
+      <div>Reforzar la estrategia de comunicación proactiva para capitalizar el período de calma mediática.</div>
+    </div>
+    
+    <div class="action-item">
+      <div class="action-bullet">3</div>
+      <div>Preparar respuestas rápidas ante cualquier alerta emergente, dado el contexto de campaña intensa.</div>
+    </div>
+    
+  </div>
+  
+
+  <!-- Footer -->
+  <div class="footer">
+    Generado por PalomaOS el 28 de March de 2026, 22:06 UTC · Briefing automatico de inteligencia<br>
+    Este informe es confidencial y de uso exclusivo del equipo de campana.
+  </div>
+</div>
+</body>
+</html>

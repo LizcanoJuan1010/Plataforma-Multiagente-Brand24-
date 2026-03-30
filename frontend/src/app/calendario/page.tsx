@@ -265,7 +265,7 @@ export default function CalendarioPage() {
     if (event.link) lines.push(`Link: ${event.link}`);
     const stat = statusConfig[event.status] || statusConfig.pendiente;
     lines.push(`Estado: ${stat.label}`);
-    lines.push("", "— Calendario PalomaOS");
+    lines.push("", "— Calendario Condor AI");
 
     const text = lines.join("\n");
 

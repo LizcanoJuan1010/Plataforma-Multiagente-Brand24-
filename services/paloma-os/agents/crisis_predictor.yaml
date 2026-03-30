@@ -21,6 +21,7 @@ tools:
   - google_trends
   - memory
   - visualization
+  - rag
 quick_actions:
   - label: "Escaneo de amenazas"
     prompt: "Realiza un escaneo completo de todas las fuentes de datos (redes sociales, noticias, alertas legales, fiscales, tendencias) y genera un reporte de nivel de alerta actual con las amenazas detectadas, senales debiles y ventanas de accion."

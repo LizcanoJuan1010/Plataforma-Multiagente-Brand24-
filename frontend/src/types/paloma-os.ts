@@ -1,4 +1,4 @@
-// PalomaOS Agent System Types
+// Condor AI Agent System Types
 
 export interface Division {
   id: string;
@@ -19,10 +19,58 @@ export interface SelectedAgent extends Agent {
   divisionName: string;
 }
 
+export interface AgentSelectedPayload {
+  agent_id: string;
+  agent_name: string;
+  agent_color: string;
+}
+
+export interface PlanPayload {
+  agent_id: string;
+  agent_name: string;
+  agent_color: string;
+  agent_emoji: string;
+  task: string;
+}
+
+export interface AgentActivatedPayload extends PlanPayload {
+  step: number;
+  total_steps: number;
+}
+
+export interface AgentCompletedPayload {
+  agent_id: string;
+  agent_name: string;
+}
+
+export interface AgentStep {
+  agent_id: string;
+  agent_name: string;
+  agent_color: string;
+  agent_emoji: string;
+  task: string;
+  status: "pending" | "active" | "completed";
+  tools: ToolExecution[];
+  response: string;
+}
+
+export interface FileAttachment {
+  id: string;
+  name: string;
+  size: number;
+  content_type: string;
+  char_count?: number;
+  page_count?: number | null;
+  thumbnail_url?: string | null;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   tools?: ToolExecution[];
+  routedAgent?: AgentSelectedPayload;
+  agentSteps?: AgentStep[];
+  files?: FileAttachment[];
 }
 
 export interface ToolExecution {

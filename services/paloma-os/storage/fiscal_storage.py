@@ -1,8 +1,8 @@
 """
-PalomaOS - Storage JSON para datos fiscales y de contratacion.
+PalomaOS - Storage para datos fiscales y de contratacion.
+MongoDB primary, JSON fallback si no hay conexion.
 Almacena contratos de SECOP, alertas fiscales, perfiles de contratistas,
 analisis diarios y reportes de denuncia.
-Mismo patron que social_media_storage.py (archivos JSON en disco).
 """
 import json
 import os
@@ -13,6 +13,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from config import FISCAL_DATA_DIR
+from db import get_db
 
 
 # ---- Helpers ----
@@ -33,15 +34,21 @@ def _today_str() -> str:
 
 def _load_json(filepath: Path) -> list:
     if filepath.exists():
-        with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return []
     return []
 
 
 def _load_json_dict(filepath: Path) -> dict:
     if filepath.exists():
-        with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return {}
     return {}
 
 
@@ -55,6 +62,7 @@ def _save_json(filepath: Path, data):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, str(filepath))
+        os.chmod(str(filepath), 0o644)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -72,7 +80,7 @@ def _append_json(filepath: Path, entry: dict, max_entries: int = 0):
 # ---- Contracts ----
 
 def save_contract(contract: dict):
-    """Guarda un contrato recopilado de SECOP en archivo diario."""
+    """Guarda un contrato (sync, JSON)."""
     directory = _ensure_dir("contracts")
     filepath = directory / f"{_today_str()}.json"
     if "id" not in contract:
@@ -80,6 +88,35 @@ def save_contract(contract: dict):
     if "collected_at" not in contract:
         contract["collected_at"] = _now_iso()
     _append_json(filepath, contract, max_entries=1000)
+
+
+async def save_contracts_batch(contracts: list[dict]):
+    """Guarda batch de contratos. MongoDB primary, JSON fallback."""
+    if not contracts:
+        return
+    for c in contracts:
+        if "id" not in c:
+            c["id"] = str(uuid.uuid4())[:12]
+        if "collected_at" not in c:
+            c["collected_at"] = _now_iso()
+        c["_date"] = _today_str()
+
+    db = get_db()
+    if db is not None:
+        try:
+            await db["fiscal_contracts"].insert_many(contracts, ordered=False)
+            return
+        except Exception:
+            pass
+
+    # JSON fallback
+    directory = _ensure_dir("contracts")
+    filepath = directory / f"{_today_str()}.json"
+    existing = _load_json(filepath)
+    existing.extend(contracts)
+    if len(existing) > 1000:
+        existing = existing[-1000:]
+    _save_json(filepath, existing)
 
 
 def update_contract_flags(flagged_contract: dict):
@@ -91,7 +128,6 @@ def update_contract_flags_batch(flagged_contracts: list[dict]):
     """Batch update: persiste anomaly_flags/score/severity para multiples contratos."""
     if not flagged_contracts:
         return
-    # Build lookup by id
     flags_by_id: dict[str, dict] = {}
     for c in flagged_contracts:
         cid = c.get("id")
@@ -122,6 +158,36 @@ def update_contract_flags_batch(flagged_contracts: list[dict]):
             _save_json(filepath, contracts)
 
 
+async def update_contract_flags_batch_async(flagged_contracts: list[dict]):
+    """MongoDB primary, JSON fallback."""
+    if not flagged_contracts:
+        return
+
+    db = get_db()
+    if db is not None:
+        try:
+            from pymongo import UpdateOne
+            ops = []
+            for c in flagged_contracts:
+                cid = c.get("id")
+                if cid:
+                    ops.append(UpdateOne(
+                        {"id": cid},
+                        {"$set": {
+                            "anomaly_flags": c.get("anomaly_flags", []),
+                            "anomaly_score": c.get("anomaly_score", 0),
+                            "anomaly_severity": c.get("anomaly_severity", "media"),
+                        }},
+                    ))
+            if ops:
+                await db["fiscal_contracts"].bulk_write(ops, ordered=False)
+            return
+        except Exception:
+            pass
+
+    update_contract_flags_batch(flagged_contracts)
+
+
 def get_contracts(
     days: int = 7,
     entity: str | None = None,
@@ -129,34 +195,59 @@ def get_contracts(
     min_value: float | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    """Obtiene contratos filtrados de los ultimos N dias."""
+    """Obtiene contratos filtrados (sync, JSON)."""
+    return _get_contracts_json(days, entity, contractor_nit, min_value, limit)
+
+
+async def get_contracts_async(
+    days: int = 7,
+    entity: str | None = None,
+    contractor_nit: str | None = None,
+    min_value: float | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            query: dict = {"collected_at": {"$gte": cutoff}}
+            if entity:
+                query["nombre_entidad"] = {"$regex": entity, "$options": "i"}
+            if contractor_nit:
+                query["documento_proveedor"] = contractor_nit
+            if min_value is not None:
+                query["valor_del_contrato"] = {"$gte": min_value}
+            cursor = db["fiscal_contracts"].find(
+                query, {"_id": 0}
+            ).sort("fecha_de_firma", -1).limit(limit)
+            return await cursor.to_list(length=limit)
+        except Exception:
+            pass
+
+    return _get_contracts_json(days, entity, contractor_nit, min_value, limit)
+
+
+def _get_contracts_json(days, entity, contractor_nit, min_value, limit) -> list[dict]:
     directory = _ensure_dir("contracts")
-    all_contracts = []
+    all_contracts: list[dict] = []
     today = datetime.now(timezone.utc).date()
+    entity_lower = entity.lower() if entity is not None else None
 
     for i in range(days):
         date = today - timedelta(days=i)
         filepath = directory / f"{date.isoformat()}.json"
-        all_contracts.extend(_load_json(filepath))
+        if not filepath.exists():
+            continue
+        for c in _load_json(filepath):
+            if entity_lower is not None and entity_lower not in c.get("nombre_entidad", "").lower():
+                continue
+            if contractor_nit is not None and c.get("documento_proveedor") != contractor_nit:
+                continue
+            if min_value is not None and float(c.get("valor_del_contrato") or 0) < min_value:
+                continue
+            all_contracts.append(c)
 
-    # Filtros
-    if entity is not None:
-        all_contracts = [
-            c for c in all_contracts
-            if entity.lower() in c.get("nombre_entidad", "").lower()
-        ]
-    if contractor_nit is not None:
-        all_contracts = [
-            c for c in all_contracts
-            if c.get("documento_proveedor") == contractor_nit
-        ]
-    if min_value is not None:
-        all_contracts = [
-            c for c in all_contracts
-            if float(c.get("valor_del_contrato") or 0) >= min_value
-        ]
-
-    # Ordenar por fecha_de_firma descendente
     all_contracts.sort(key=lambda c: c.get("fecha_de_firma", ""), reverse=True)
     return all_contracts[:limit]
 
@@ -164,19 +255,74 @@ def get_contracts(
 # ---- Alerts ----
 
 def save_fiscal_alert(alert: dict):
-    """Guarda una alerta fiscal en archivo diario por severidad."""
+    """Guarda una alerta fiscal (sync, JSON + Telegram dispatch)."""
     directory = _ensure_dir("alerts")
     filepath = directory / f"{_today_str()}.json"
     if "id" not in alert:
         alert["id"] = str(uuid.uuid4())[:12]
     if "created_at" not in alert:
         alert["created_at"] = _now_iso()
-    # Validar campos requeridos
     alert.setdefault("severity", "info")
     alert.setdefault("title", "")
     alert.setdefault("description", "")
     alert.setdefault("contracts", [])
     _append_json(filepath, alert)
+
+    # Dispatch to Telegram (fire-and-forget)
+    try:
+        import asyncio
+        from features.notifications import dispatch_alert
+        sev = alert.get("severity", "info")
+        severity_map = {"critica": "critical", "alta": "critical", "media": "warning", "baja": "info"}
+        telegram_alert = {
+            "title": alert.get("title", "Alerta Fiscal"),
+            "message": alert.get("description", "")[:500],
+            "severity": severity_map.get(sev, sev),
+            "category": "fiscal",
+            "timestamp": alert.get("created_at", ""),
+        }
+        asyncio.create_task(dispatch_alert(telegram_alert))
+    except Exception:
+        pass
+
+
+async def save_fiscal_alert_async(alert: dict):
+    """MongoDB primary, JSON fallback."""
+    if "id" not in alert:
+        alert["id"] = str(uuid.uuid4())[:12]
+    if "created_at" not in alert:
+        alert["created_at"] = _now_iso()
+    alert.setdefault("severity", "info")
+    alert.setdefault("title", "")
+    alert.setdefault("description", "")
+    alert.setdefault("contracts", [])
+
+    db = get_db()
+    if db is not None:
+        try:
+            await db["fiscal_alerts"].insert_one(alert)
+        except Exception:
+            # Fall through to JSON
+            _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+    else:
+        _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+
+    # Dispatch to Telegram
+    try:
+        from features.notifications import dispatch_alert
+        sev = alert.get("severity", "info")
+        severity_map = {"critica": "critical", "alta": "critical", "media": "warning", "baja": "info"}
+        telegram_alert = {
+            "title": alert.get("title", "Alerta Fiscal"),
+            "message": alert.get("description", "")[:500],
+            "severity": severity_map.get(sev, sev),
+            "category": "fiscal",
+            "timestamp": alert.get("created_at", ""),
+        }
+        import asyncio
+        asyncio.create_task(dispatch_alert(telegram_alert))
+    except Exception:
+        pass
 
 
 def get_fiscal_alerts(
@@ -184,21 +330,48 @@ def get_fiscal_alerts(
     severity: str | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    """Obtiene alertas fiscales filtradas de los ultimos N dias."""
+    """Obtiene alertas fiscales (sync, JSON)."""
+    return _get_fiscal_alerts_json(days, severity, limit)
+
+
+async def get_fiscal_alerts_async(
+    days: int = 7,
+    severity: str | None = None,
+    limit: int = 50,
+) -> list[dict]:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            query: dict = {"created_at": {"$gte": cutoff}}
+            if severity:
+                query["severity"] = severity
+            cursor = db["fiscal_alerts"].find(
+                query, {"_id": 0}
+            ).sort("created_at", -1).limit(limit)
+            return await cursor.to_list(length=limit)
+        except Exception:
+            pass
+
+    return _get_fiscal_alerts_json(days, severity, limit)
+
+
+def _get_fiscal_alerts_json(days, severity, limit) -> list[dict]:
     directory = _ensure_dir("alerts")
-    all_alerts = []
+    all_alerts: list[dict] = []
     today = datetime.now(timezone.utc).date()
 
     for i in range(days):
         date = today - timedelta(days=i)
         filepath = directory / f"{date.isoformat()}.json"
-        all_alerts.extend(_load_json(filepath))
+        if not filepath.exists():
+            continue
+        for a in _load_json(filepath):
+            if severity is not None and a.get("severity") != severity:
+                continue
+            all_alerts.append(a)
 
-    # Filtros
-    if severity is not None:
-        all_alerts = [a for a in all_alerts if a.get("severity") == severity]
-
-    # Ordenar por created_at descendente
     all_alerts.sort(key=lambda a: a.get("created_at", ""), reverse=True)
     return all_alerts[:limit]
 
@@ -206,7 +379,7 @@ def get_fiscal_alerts(
 # ---- Contractors ----
 
 def save_contractor_profile(nit: str, data: dict):
-    """Guarda o actualiza el perfil/dossier de un contratista por NIT."""
+    """Guarda o actualiza el perfil de un contratista por NIT."""
     directory = _ensure_dir("contractors")
     filepath = directory / f"{nit}.json"
     existing = _load_json_dict(filepath)
@@ -217,7 +390,7 @@ def save_contractor_profile(nit: str, data: dict):
 
 
 def get_contractor_profile(nit: str) -> dict | None:
-    """Obtiene el perfil de un contratista por NIT. Retorna None si no existe."""
+    """Obtiene el perfil de un contratista por NIT."""
     directory = _ensure_dir("contractors")
     filepath = directory / f"{nit}.json"
     if not filepath.exists():
@@ -242,7 +415,7 @@ def save_analysis(analysis: dict):
 # ---- Reports ----
 
 def save_report(report: dict) -> str:
-    """Guarda un reporte de denuncia. Retorna el report_id."""
+    """Guarda un reporte de denuncia."""
     directory = _ensure_dir("reports")
     report_id = report.get("id", str(uuid.uuid4())[:12])
     report["id"] = report_id
@@ -254,7 +427,7 @@ def save_report(report: dict) -> str:
 
 
 def get_fiscal_reports(limit: int = 20) -> list[dict]:
-    """Lista todos los reportes de denuncia, ordenados por fecha descendente."""
+    """Lista reportes de denuncia."""
     directory = _ensure_dir("reports")
     reports = []
     for filepath in sorted(directory.glob("*.json")):
@@ -266,7 +439,7 @@ def get_fiscal_reports(limit: int = 20) -> list[dict]:
 
 
 def get_report(report_id: str) -> dict | None:
-    """Obtiene un reporte de denuncia por ID. Retorna None si no existe."""
+    """Obtiene un reporte por ID."""
     directory = _ensure_dir("reports")
     filepath = directory / f"{report_id}.json"
     if not filepath.exists():
@@ -275,12 +448,8 @@ def get_report(report_id: str) -> dict | None:
     return data if data else None
 
 
-def update_report_status(
-    report_id: str,
-    status: str,
-    notes: str = "",
-) -> dict | None:
-    """Actualiza el estado de un reporte (draft -> reviewed -> submitted)."""
+def update_report_status(report_id: str, status: str, notes: str = "") -> dict | None:
+    """Actualiza el estado de un reporte."""
     directory = _ensure_dir("reports")
     filepath = directory / f"{report_id}.json"
     if not filepath.exists():
@@ -292,13 +461,8 @@ def update_report_status(
     if notes:
         data["status_notes"] = notes
 
-    # Guardar historial de cambios de estado
     history = data.get("status_history", [])
-    history.append({
-        "status": status,
-        "notes": notes,
-        "changed_at": _now_iso(),
-    })
+    history.append({"status": status, "notes": notes, "changed_at": _now_iso()})
     data["status_history"] = history
 
     _save_json(filepath, data)
@@ -308,80 +472,145 @@ def update_report_status(
 # ---- Stats ----
 
 def get_fiscal_stats(hours: int = 24) -> dict:
-    """Obtiene estadisticas agregadas de contratacion fiscal."""
+    """Estadisticas agregadas (sync, JSON)."""
+    return _get_fiscal_stats_json(hours)
+
+
+async def get_fiscal_stats_async(hours: int = 24) -> dict:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+            # Contracts aggregation
+            pipeline = [
+                {"$match": {"collected_at": {"$gte": cutoff}}},
+                {"$group": {
+                    "_id": None,
+                    "total_contracts": {"$sum": 1},
+                    "total_value": {"$sum": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
+                }},
+            ]
+            contracts_result = await db["fiscal_contracts"].aggregate(pipeline).to_list(1)
+
+            # Entity counts
+            entity_pipeline = [
+                {"$match": {"collected_at": {"$gte": cutoff}}},
+                {"$group": {"_id": "$nombre_entidad", "count": {"$sum": 1}}},
+                {"$sort": {"count": -1}},
+                {"$limit": 10},
+            ]
+            entities = await db["fiscal_contracts"].aggregate(entity_pipeline).to_list(10)
+
+            # Contractor counts
+            contractor_pipeline = [
+                {"$match": {"collected_at": {"$gte": cutoff}, "documento_proveedor": {"$ne": ""}}},
+                {"$group": {
+                    "_id": "$documento_proveedor",
+                    "count": {"$sum": 1},
+                    "name": {"$first": "$proveedor_adjudicado"},
+                }},
+                {"$sort": {"count": -1}},
+                {"$limit": 10},
+            ]
+            contractors = await db["fiscal_contracts"].aggregate(contractor_pipeline).to_list(10)
+
+            # Alerts
+            alert_pipeline = [
+                {"$match": {"created_at": {"$gte": cutoff}}},
+                {"$group": {"_id": "$severity", "count": {"$sum": 1}}},
+            ]
+            alert_results = await db["fiscal_alerts"].aggregate(alert_pipeline).to_list(10)
+            sev_counts = {r["_id"]: r["count"] for r in alert_results}
+            total_alerts = sum(sev_counts.values())
+
+            cr = contracts_result[0] if contracts_result else {}
+            return {
+                "total_contracts": cr.get("total_contracts", 0),
+                "total_alerts": total_alerts,
+                "alerts_by_severity": {
+                    "critica": sev_counts.get("critica", 0),
+                    "media": sev_counts.get("media", 0),
+                    "info": sev_counts.get("info", 0),
+                },
+                "total_value": cr.get("total_value", 0),
+                "top_entities": [
+                    {"name": e["_id"] or "desconocida", "count": e["count"]}
+                    for e in entities
+                ],
+                "top_contractors": [
+                    {"nit": c["_id"], "name": c.get("name", c["_id"]), "count": c["count"]}
+                    for c in contractors
+                ],
+                "period_hours": hours,
+            }
+        except Exception:
+            pass
+
+    return _get_fiscal_stats_json(hours)
+
+
+def _get_fiscal_stats_json(hours: int) -> dict:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     cutoff_iso = cutoff.isoformat()
-
-    # Calcular dias a recorrer basado en horas
-    days = (hours // 24) + 2  # +2 para cubrir bordes de zona horaria
-
-    # Recopilar contratos del periodo
-    directory = _ensure_dir("contracts")
-    contracts = []
+    days = (hours // 24) + 2
     today = datetime.now(timezone.utc).date()
+
+    directory = _ensure_dir("contracts")
+    total_contracts = 0
+    total_value = 0.0
+    entity_counter: Counter = Counter()
+    contractor_counter: Counter = Counter()
+    contractor_names: dict[str, str] = {}
 
     for i in range(days):
         date = today - timedelta(days=i)
         filepath = directory / f"{date.isoformat()}.json"
-        contracts.extend(_load_json(filepath))
+        if not filepath.exists():
+            continue
+        for c in _load_json(filepath):
+            if c.get("collected_at", "") < cutoff_iso:
+                continue
+            total_contracts += 1
+            total_value += float(c.get("valor_del_contrato", 0) or 0)
+            entity_counter[c.get("nombre_entidad", "desconocida")] += 1
+            nit = c.get("documento_proveedor", "")
+            if nit:
+                contractor_counter[nit] += 1
+                contractor_names[nit] = c.get("proveedor_adjudicado", nit)
 
-    # Filtrar por periodo
-    contracts = [
-        c for c in contracts
-        if c.get("collected_at", "") >= cutoff_iso
-    ]
-
-    # Recopilar alertas del periodo
     alert_dir = _ensure_dir("alerts")
-    alerts = []
+    total_alerts = 0
+    severity_counter: Counter = Counter()
 
     for i in range(days):
         date = today - timedelta(days=i)
         filepath = alert_dir / f"{date.isoformat()}.json"
-        alerts.extend(_load_json(filepath))
-
-    alerts = [
-        a for a in alerts
-        if a.get("created_at", "") >= cutoff_iso
-    ]
-
-    # Conteo de alertas por severidad
-    severity_counter = Counter(a.get("severity", "info") for a in alerts)
-
-    # Valor total de contratos
-    total_value = sum(float(c.get("valor_del_contrato", 0) or 0) for c in contracts)
-
-    # Top entidades
-    entity_counter = Counter(c.get("nombre_entidad", "desconocida") for c in contracts)
-    top_entities = [
-        {"name": name, "count": count}
-        for name, count in entity_counter.most_common(10)
-    ]
-
-    # Top contratistas
-    contractor_counter = Counter()
-    contractor_names = {}
-    for c in contracts:
-        nit = c.get("documento_proveedor", "")
-        if nit:
-            contractor_counter[nit] += 1
-            contractor_names[nit] = c.get("proveedor_adjudicado", nit)
-
-    top_contractors = [
-        {"nit": nit, "name": contractor_names.get(nit, nit), "count": count}
-        for nit, count in contractor_counter.most_common(10)
-    ]
+        if not filepath.exists():
+            continue
+        for a in _load_json(filepath):
+            if a.get("created_at", "") < cutoff_iso:
+                continue
+            total_alerts += 1
+            severity_counter[a.get("severity", "info")] += 1
 
     return {
-        "total_contracts": len(contracts),
-        "total_alerts": len(alerts),
+        "total_contracts": total_contracts,
+        "total_alerts": total_alerts,
         "alerts_by_severity": {
             "critica": severity_counter.get("critica", 0),
             "media": severity_counter.get("media", 0),
             "info": severity_counter.get("info", 0),
         },
         "total_value": total_value,
-        "top_entities": top_entities,
-        "top_contractors": top_contractors,
+        "top_entities": [
+            {"name": name, "count": count}
+            for name, count in entity_counter.most_common(10)
+        ],
+        "top_contractors": [
+            {"nit": nit, "name": contractor_names.get(nit, nit), "count": count}
+            for nit, count in contractor_counter.most_common(10)
+        ],
         "period_hours": hours,
     }

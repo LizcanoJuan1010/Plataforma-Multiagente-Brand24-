@@ -10,6 +10,7 @@ tools:
   - news
   - google_sheets
   - memory
+  - rag
 quick_actions:
   - label: "Perfilar actor"
     prompt: "Genera un perfil de inteligencia completo para un actor politico."

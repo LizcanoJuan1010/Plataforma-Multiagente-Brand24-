@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, ShieldCheck, Landmark } from "lucide-react";
+import { BookOpen, ShieldCheck, LayoutDashboard, FileText, Briefcase } from "lucide-react";
 
 const tabs = [
+  { href: "/agentes-juridicos/dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { href: "/agentes-juridicos", icon: BookOpen, label: "Radar Juridico", exact: true },
-  { href: "/agentes-juridicos/anomalias-fiscales", icon: Landmark, label: "Anomalias Fiscales" },
   { href: "/agentes-juridicos/riesgo", icon: ShieldCheck, label: "Riesgo Legal" },
+  { href: "/agentes-juridicos/comunicaciones", icon: FileText, label: "Comunicaciones" },
+  { href: "/agentes-juridicos/casos", icon: Briefcase, label: "Casos" },
 ];
 
 export function AgentesJuridicosTabNav() {

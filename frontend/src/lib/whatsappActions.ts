@@ -108,7 +108,7 @@ export async function sendWhatsAppMessageAction(
 ): Promise<{ success: boolean; complianceStatus?: string }> {
   const instanceName = await getUserInstanceName();
 
-  // Check compliance via PalomaOS
+  // Check compliance via Condor AI
   const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
     const complianceRes = await fetch(`${palomaOsUrl}/api/whatsapp/compliance-check`, {

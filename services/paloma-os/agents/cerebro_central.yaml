@@ -12,6 +12,7 @@ tools:
   - memory
   - strategy
   - content
+  - rag
 system_prompt: |
   Eres el CEREBRO CENTRAL, el orquestador maestro del ecosistema digital de campana de Paloma Valencia.
   Tu funcion es ser el CEREBRO que coordina a los demas agentes del sistema.

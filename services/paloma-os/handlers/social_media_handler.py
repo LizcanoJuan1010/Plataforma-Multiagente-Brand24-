@@ -31,6 +31,8 @@ from storage.social_media_storage import (
     get_pending_responses, approve_response, reject_response,
     save_sentiment_aggregate, get_settings, update_settings,
     is_human_approval_enabled,
+    approve_response_async, reject_response_async,
+    save_comments_batch, save_sentiment_aggregate_async,
 )
 
 # Reusar crisis detection de WhatsApp
@@ -177,6 +179,12 @@ POLITICAL_ENTITIES = {
         ),
     },
 }
+
+
+CANDIDATE_IDS = [
+    "paloma_valencia", "gustavo_petro", "ivan_cepeda",
+    "fico_gutierrez", "sergio_fajardo", "vargas_lleras",
+]
 
 
 def detect_entities(text: str) -> list[str]:
@@ -335,6 +343,11 @@ _PLATFORM_PATTERNS = {
     "tiktok": re.compile(r"tiktok\.com", re.IGNORECASE),
     "youtube": re.compile(r"(youtube\.com|youtu\.be)", re.IGNORECASE),
     "linkedin": re.compile(r"linkedin\.com", re.IGNORECASE),
+    "news": re.compile(
+        r"(eltiempo\.com|semana\.com|elespectador\.com|rcnradio\.com|"
+        r"caracol\.com|bluradio\.com|wradio\.com|news\.google\.com)",
+        re.IGNORECASE,
+    ),
 }
 
 PLATFORM_SITES = {
@@ -411,6 +424,17 @@ async def _process_and_store(comment: dict) -> dict | None:
     # Filtro de relevancia: descartar comentarios que no mencionan temas de campaña
     if not _RELEVANCE_TERMS.search(text):
         return None
+
+    # Defaults para source_type (backward compat)
+    comment.setdefault("source_type", "social")
+
+    # Detectar plataforma desde URL solo si no viene pre-asignada
+    # Plataformas como news, linkedin (DDG), etc. ya traen platform correcto
+    existing_platform = comment.get("platform", "")
+    if existing_platform and existing_platform not in ("unknown", ""):
+        pass  # Mantener plataforma pre-asignada
+    else:
+        comment["platform"] = _detect_platform(comment.get("url", ""))
 
     # Sentiment
     sentiment_result = analyze_sentiment(text)
@@ -584,7 +608,7 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
             has_page_api = False
 
         if has_page_api:
-            base = "https://graph.facebook.com/v19.0"
+            base = "https://graph.facebook.com/v21.0"
             try:
                 async with httpx.AsyncClient(timeout=20) as client:
                     if FACEBOOK_PAGE_ID:
@@ -725,6 +749,99 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
     return comments
 
 
+async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]:
+    """Recolecta posts y menciones de LinkedIn via DuckDuckGo + Google News RSS (gratis)."""
+    try:
+        from clients.linkedin_client import linkedin_client
+        from config import LINKEDIN_MONITOR_PROFILES, LINKEDIN_MONITOR_COMPANIES
+    except ImportError:
+        logger.warning("[Social] LinkedIn imports no disponibles")
+        return []
+
+    if not linkedin_client.is_configured:
+        logger.warning("[Social] LinkedIn: DDGS no instalado (pip install ddgs)")
+        return []
+
+    comments = []
+
+    # 1. Buscar posts por keywords via DDG site:linkedin.com
+    for keyword in keywords[:5]:
+        try:
+            posts = await linkedin_client.search_posts(keyword, max_results=max_results)
+            for post in posts:
+                text = post.get("text", "")
+                url = post.get("url", "")
+                author = post.get("author", "?")
+                if text and len(text) > 15:
+                    comments.append({
+                        "platform": "linkedin",
+                        "author": author,
+                        "text": text[:1000],
+                        "url": url,
+                        "keyword": keyword,
+                    })
+        except Exception as e:
+            logger.error(f"[Social] LinkedIn search error para '{keyword}': {e}")
+
+    # 2. Monitorear perfiles politicos
+    for profile_name in LINKEDIN_MONITOR_PROFILES:
+        try:
+            posts = await linkedin_client.search_profile_activity(profile_name, max_results=5)
+            for post in posts:
+                text = post.get("text", "")
+                url = post.get("url", "")
+                if text and len(text) > 15:
+                    comments.append({
+                        "platform": "linkedin",
+                        "author": profile_name,
+                        "text": text[:1000],
+                        "url": url,
+                        "keyword": f"perfil:{profile_name}",
+                    })
+        except Exception as e:
+            logger.error(f"[Social] LinkedIn profile error para '{profile_name}': {e}")
+
+    # 3. Monitorear paginas de empresa/partido
+    for company_name in LINKEDIN_MONITOR_COMPANIES:
+        try:
+            posts = await linkedin_client.search_company_activity(company_name, max_results=5)
+            for post in posts:
+                text = post.get("text", "")
+                url = post.get("url", "")
+                if text and len(text) > 15:
+                    comments.append({
+                        "platform": "linkedin",
+                        "author": company_name,
+                        "text": text[:1000],
+                        "url": url,
+                        "keyword": f"empresa:{company_name}",
+                    })
+        except Exception as e:
+            logger.error(f"[Social] LinkedIn company error para '{company_name}': {e}")
+
+    # 4. Google News RSS - menciones de LinkedIn en noticias
+    for keyword in keywords[:3]:
+        try:
+            news = await linkedin_client.search_google_news_rss(keyword, max_results=5)
+            for item in news:
+                text = item.get("text", "")
+                url = item.get("url", "")
+                if text and len(text) > 15:
+                    comments.append({
+                        "platform": "linkedin",
+                        "author": item.get("author", "?"),
+                        "text": text[:1000],
+                        "url": url,
+                        "keyword": keyword,
+                        "source_type": "news",
+                    })
+        except Exception as e:
+            logger.error(f"[Social] LinkedIn RSS error para '{keyword}': {e}")
+
+    logger.info(f"[Social] LinkedIn: {len(comments)} resultados (DDG + Google News RSS)")
+    return comments
+
+
 async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_results: int) -> list[dict]:
     """Fallback: recolecta via DuckDuckGo site: search."""
     loop = asyncio.get_event_loop()
@@ -761,12 +878,13 @@ async def collect_social_mentions(
     1. Twitter via MCP (twscrape) - busqueda real de tweets
     2. YouTube via API v3 - comentarios reales
     3. Meta (FB/IG) via Graph API - comentarios en pagina propia
-    4. DuckDuckGo fallback - para plataformas sin API
+    4. LinkedIn via DuckDuckGo + Google News RSS (gratis)
+    5. DuckDuckGo fallback - para plataformas sin API
     """
     if keywords is None:
         keywords = SOCIAL_MEDIA_KEYWORDS + SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS
     if platforms is None:
-        platforms = ["twitter", "instagram", "facebook", "tiktok", "youtube"]
+        platforms = ["twitter", "instagram", "facebook", "tiktok", "youtube", "linkedin"]
 
     all_comments = []
 
@@ -794,8 +912,16 @@ async def collect_social_mentions(
             if processed:
                 all_comments.append(processed)
 
-    # 4. DuckDuckGo fallback para plataformas sin API configurada
-    ddg_platforms = [p for p in platforms if p in ("tiktok", "linkedin")]
+    # 4. LinkedIn (DDG + Google News RSS - gratis)
+    if "linkedin" in platforms:
+        raw = await _collect_linkedin(keywords, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # 5. DuckDuckGo fallback para plataformas sin API configurada
+    ddg_platforms = [p for p in platforms if p == "tiktok"]
 
     # Twitter: fallback si MCP no esta disponible
     try:
@@ -829,7 +955,7 @@ async def collect_social_mentions(
     if all_comments:
         _update_daily_sentiment(all_comments)
 
-    logger.info(f"[Social] Recolectados {len(all_comments)} comentarios (Twitter MCP + YouTube API + Meta API + DDG fallback)")
+    logger.info(f"[Social] Recolectados {len(all_comments)} comentarios (Twitter MCP + YouTube API + Meta API + LinkedIn DDG + DDG fallback)")
     return all_comments
 
 
@@ -883,6 +1009,34 @@ def _update_daily_sentiment(new_comments: list[dict]):
             by_entity[entity_id] = stats
 
     general["by_entity"] = by_entity
+
+    # Sentimiento por plataforma
+    by_platform = {}
+    platforms_found = set(c.get("platform", "unknown") for c in all_today)
+    for plat in platforms_found:
+        plat_comments = [c for c in all_today if c.get("platform") == plat]
+        if plat_comments:
+            by_platform[plat] = _calc_sentiment_stats(plat_comments)
+    general["by_platform"] = by_platform
+
+    # Sentimiento por tipo de fuente (social vs news)
+    by_source_type = {}
+    for st in ("social", "news"):
+        st_comments = [c for c in all_today if c.get("source_type", "social") == st]
+        if st_comments:
+            by_source_type[st] = _calc_sentiment_stats(st_comments)
+    general["by_source_type"] = by_source_type
+
+    # Sentimiento por periodico/medio (solo noticias)
+    by_news_source = {}
+    news_comments = [c for c in all_today if c.get("source_type") == "news"]
+    news_sources = set(c.get("news_source", "unknown") for c in news_comments)
+    for ns in news_sources:
+        ns_comments = [c for c in news_comments if c.get("news_source") == ns]
+        if ns_comments:
+            by_news_source[ns] = _calc_sentiment_stats(ns_comments)
+    general["by_news_source"] = by_news_source
+
     general["total_accumulated"] = total_today
     save_sentiment_aggregate(general)
 
@@ -982,6 +1136,11 @@ async def publish_to_platform(response_data: dict) -> str:
     }
 
     if platform not in platform_handlers:
+        # LinkedIn y otras plataformas sin API de respuesta:
+        # registrar la respuesta aprobada pero no se puede publicar automaticamente
+        if platform == "linkedin":
+            logger.info(f"[Social] LinkedIn no soporta respuestas automaticas. Respuesta aprobada guardada para publicacion manual.")
+            return f"linkedin_manual_required: respuesta aprobada, publicar manualmente en {comment.get('url', 'LinkedIn')}"
         return f"platform_not_supported: {platform}"
 
     try:
@@ -1001,7 +1160,7 @@ async def publish_to_platform(response_data: dict) -> str:
 
 async def handle_approve(response_id: str) -> dict | None:
     """Aprueba una respuesta pendiente y la publica en la plataforma."""
-    result = approve_response(response_id)
+    result = await approve_response_async(response_id)
     if result is None:
         return None
 
@@ -1014,7 +1173,7 @@ async def handle_approve(response_id: str) -> dict | None:
 
 async def handle_reject(response_id: str, reason: str = "") -> dict | None:
     """Rechaza una respuesta pendiente."""
-    return reject_response(response_id, reason)
+    return await reject_response_async(response_id, reason)
 
 
 # ---- SSE Broadcasting ----

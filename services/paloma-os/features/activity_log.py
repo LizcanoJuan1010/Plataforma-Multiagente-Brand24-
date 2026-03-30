@@ -120,9 +120,13 @@ def get_activities(
     cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
     results = []
     days = (hours // 24) + 2
+    # Convertir lista a set para O(1) lookup en lugar de O(n) por check
+    agent_ids_set = set(agent_ids) if agent_ids else None
     for days_back in range(days):
         date = datetime.now(timezone.utc) - timedelta(days=days_back)
         path = ACTIVITY_DIR / f"{date.strftime('%Y-%m-%d')}.json"
+        if not path.exists():
+            continue
         for act in _load_file(path):
             try:
                 started = datetime.fromisoformat(act["started_at"])
@@ -130,7 +134,7 @@ def get_activities(
                     continue
                 if agent_id and act.get("agent_id") != agent_id:
                     continue
-                if agent_ids and act.get("agent_id") not in agent_ids:
+                if agent_ids_set and act.get("agent_id") not in agent_ids_set:
                     continue
                 if status and act.get("status") != status:
                     continue
@@ -157,7 +161,8 @@ def get_activity_stats(hours: int = 24, agent_division_map: dict[str, str] | Non
 
     by_agent: dict[str, dict] = {}
     total_tokens = 0
-    durations = []
+    total_duration_sum = 0
+    total_duration_count = 0
     success_count = 0
     completed_count = 0
 
@@ -166,32 +171,38 @@ def get_activity_stats(hours: int = 24, agent_division_map: dict[str, str] | Non
         if aid not in by_agent:
             by_agent[aid] = {
                 "total": 0, "success": 0, "error": 0, "tokens": 0,
-                "durations": [], "last_activity_at": None, "last_status": None,
+                "_dur_sum": 0, "_dur_count": 0,
+                "last_activity_at": None, "last_status": None,
             }
-        by_agent[aid]["total"] += 1
-        by_agent[aid]["tokens"] += act.get("tokens_used", 0)
-        total_tokens += act.get("tokens_used", 0)
+        ba = by_agent[aid]
+        ba["total"] += 1
+        tokens = act.get("tokens_used", 0)
+        ba["tokens"] += tokens
+        total_tokens += tokens
 
         # Track last activity
-        if not by_agent[aid]["last_activity_at"] or act["started_at"] > by_agent[aid]["last_activity_at"]:
-            by_agent[aid]["last_activity_at"] = act["started_at"]
-            by_agent[aid]["last_status"] = act["status"]
+        if not ba["last_activity_at"] or act["started_at"] > ba["last_activity_at"]:
+            ba["last_activity_at"] = act["started_at"]
+            ba["last_status"] = act["status"]
 
         if act["status"] in ("success", "error"):
             completed_count += 1
             if act["status"] == "success":
                 success_count += 1
-                by_agent[aid]["success"] += 1
+                ba["success"] += 1
             else:
-                by_agent[aid]["error"] += 1
-            if act.get("duration_ms"):
-                durations.append(act["duration_ms"])
-                by_agent[aid]["durations"].append(act["duration_ms"])
+                ba["error"] += 1
+            dur = act.get("duration_ms")
+            if dur:
+                total_duration_sum += dur
+                total_duration_count += 1
+                ba["_dur_sum"] += dur
+                ba["_dur_count"] += 1
 
-    # Compute avg_duration per agent and success_rate
+    # Compute avg_duration per agent and success_rate (no extra list allocation)
     for agent_stats in by_agent.values():
-        d = agent_stats.pop("durations", [])
-        agent_stats["avg_duration_ms"] = round(sum(d) / len(d)) if d else None
+        ds, dc = agent_stats.pop("_dur_sum"), agent_stats.pop("_dur_count")
+        agent_stats["avg_duration_ms"] = round(ds / dc) if dc else None
         completed = agent_stats["success"] + agent_stats["error"]
         agent_stats["success_rate"] = round(
             agent_stats["success"] / completed * 100, 1
@@ -221,7 +232,7 @@ def get_activity_stats(hours: int = 24, agent_division_map: dict[str, str] | Non
         "by_agent": by_agent,
         "by_division": by_division,
         "total_tokens": total_tokens,
-        "avg_duration_ms": round(sum(durations) / len(durations)) if durations else 0,
+        "avg_duration_ms": round(total_duration_sum / total_duration_count) if total_duration_count else 0,
         "success_rate": round(success_count / completed_count * 100, 1) if completed_count else 0,
     }
 

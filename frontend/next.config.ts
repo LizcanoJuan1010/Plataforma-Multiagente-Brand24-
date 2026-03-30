@@ -20,14 +20,18 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  compress: false,
+  compress: true,
   async rewrites() {
     const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
     return [
-      // PalomaOS API routes (Next.js route handlers like /api/auth take priority over rewrites)
+      // Condor AI API routes (Next.js route handlers like /api/auth take priority over rewrites)
       { source: "/api/agents", destination: `${palomaOsUrl}/api/agents` },
       { source: "/api/chat", destination: `${palomaOsUrl}/api/chat` },
       { source: "/api/chat/stream", destination: `${palomaOsUrl}/api/chat/stream` },
+      { source: "/api/chat/orchestrator/stream", destination: `${palomaOsUrl}/api/chat/orchestrator/stream` },
+      { source: "/api/chat/astrology/stream", destination: `${palomaOsUrl}/api/chat/astrology/stream` },
+      { source: "/api/chat/upload", destination: `${palomaOsUrl}/api/chat/upload` },
+      { source: "/api/chat/uploads/:path*", destination: `${palomaOsUrl}/api/chat/uploads/:path*` },
       { source: "/api/memory", destination: `${palomaOsUrl}/api/memory` },
       { source: "/api/memory/:path*", destination: `${palomaOsUrl}/api/memory/:path*` },
       // Conversations API
@@ -39,7 +43,7 @@ const nextConfig: NextConfig = {
       // Alerts API
       { source: "/api/alerts", destination: `${palomaOsUrl}/api/alerts` },
       { source: "/api/alerts/:path*", destination: `${palomaOsUrl}/api/alerts/:path*` },
-      // WhatsApp (PalomaOS backend endpoints)
+      // WhatsApp (Condor AI backend endpoints)
       { source: "/api/whatsapp/webhook", destination: `${palomaOsUrl}/api/whatsapp/webhook` },
       { source: "/api/whatsapp/inbound", destination: `${palomaOsUrl}/api/whatsapp/inbound` },
       { source: "/api/whatsapp/alerts", destination: `${palomaOsUrl}/api/whatsapp/alerts` },
@@ -68,6 +72,8 @@ const nextConfig: NextConfig = {
       // Brief Subscribers API
       { source: "/api/brief-subscribers", destination: `${palomaOsUrl}/api/brief-subscribers` },
       { source: "/api/brief-subscribers/:path*", destination: `${palomaOsUrl}/api/brief-subscribers/:path*` },
+      // Telegram Bot API
+      { source: "/api/telegram/:path*", destination: `${palomaOsUrl}/api/telegram/:path*` },
       // Political Profiling API
       { source: "/api/profile/:path*", destination: `${palomaOsUrl}/api/profile/:path*` },
       { source: "/api/profiles/:path*", destination: `${palomaOsUrl}/api/profiles/:path*` },
@@ -90,6 +96,13 @@ const nextConfig: NextConfig = {
       { source: "/api/legal/:path*", destination: `${palomaOsUrl}/api/legal/:path*` },
       // MCP Tools API
       { source: "/api/mcp/:path*", destination: `${palomaOsUrl}/api/mcp/:path*` },
+      // Content API
+      { source: "/api/content/:path*", destination: `${palomaOsUrl}/api/content/:path*` },
+      // Video Strategy API
+      { source: "/api/video/:path*", destination: `${palomaOsUrl}/api/video/:path*` },
+      // Platform Accounts API
+      { source: "/api/accounts", destination: `${palomaOsUrl}/api/accounts` },
+      { source: "/api/accounts/:path*", destination: `${palomaOsUrl}/api/accounts/:path*` },
       // Health check
       { source: "/health", destination: `${palomaOsUrl}/health` },
     ];

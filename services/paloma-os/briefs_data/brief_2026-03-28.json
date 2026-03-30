@@ -1,0 +1,66 @@
+{
+  "id": "841bfb9d5286",
+  "date": "2026-03-28",
+  "data": {
+    "semaforo": "verde",
+    "resumen_semaforo": "Sin alertas críticas y sentimiento estable, con actividad de noticias baja en las últimas 24 horas.",
+    "resumen_ejecutivo": "El panorama general del día muestra un entorno tranquilo para la campaña de Paloma Valencia, con ausencia de noticias relevantes y alertas activas en las últimas 24 horas. Los indicadores cuantitativos reflejan estabilidad, con un Risk Score bajo de 11.2/100 y tendencias de sentimiento normales. Sin embargo, se mantiene una alerta legal de nivel medio sobre la elección de la fiscal general, que aunque no impacta directamente a la candidata, podría generar contexto político. La fase de campaña intensa continúa con 63 días para las elecciones, requiriendo vigilancia proactiva ante posibles riesgos emergentes.",
+    "top_noticias": [],
+    "alertas_activas": [
+      {
+        "titulo": "Consejo de Estado deja en firme elección de Luz Adriana Camargo como fiscal general de Colombia",
+        "severidad": "warning"
+      }
+    ],
+    "tendencias": [
+      "estabilidad en el entorno mediático",
+      "baja actividad de noticias en campaña"
+    ],
+    "acciones_recomendadas": [
+      "Monitorear continuamente el entorno legal y fiscal por posibles implicaciones indirectas en la campaña.",
+      "Reforzar la estrategia de comunicación proactiva para capitalizar el período de calma mediática.",
+      "Preparar respuestas rápidas ante cualquier alerta emergente, dado el contexto de campaña intensa."
+    ],
+    "prediccion_crisis": {
+      "nivel_alerta": "verde",
+      "resumen_nivel": "No hay señales anómalas detectadas; vigilancia normal con indicadores cuantitativos estables.",
+      "top_riesgos": [
+        {
+          "riesgo": "Emergencia de noticias negativas inesperadas debido a la baja actividad actual, aprovechando el vacío informativo.",
+          "probabilidad": "media",
+          "ventana_accion": "24h",
+          "fuente": "análisis de tendencias de sentimiento y volumen bajo"
+        },
+        {
+          "riesgo": "Amplificación de la alerta legal sobre la fiscal general en medios, generando contexto político adverso.",
+          "probabilidad": "baja",
+          "ventana_accion": "48h",
+          "fuente": "alertas legales activas"
+        },
+        {
+          "riesgo": "Crisis reputacional por asociación con temas legales o fiscales no relacionados directamente, dada la fase de campaña intensa.",
+          "probabilidad": "baja",
+          "ventana_accion": "72h",
+          "fuente": "historial de crisis y contexto electoral"
+        }
+      ],
+      "senales_debiles": [
+        "Volumen bajo de noticias en las últimas 24 horas, lo que podría indicar un período de calma antes de actividad aumentada.",
+        "Tendencia de sentimiento con fluctuaciones menores en los últimos días, aunque dentro de rangos normales."
+      ],
+      "fechas_sensibles": [
+        "Elecciones presidenciales en 63 días, fase de campaña intensa actual."
+      ],
+      "escenario_principal": {
+        "tipo": "moderado",
+        "probabilidad": "70%",
+        "descripcion": "Continúa la estabilidad mediática con bajo riesgo de crisis, pero se mantiene la posibilidad de eventos imprevistos debido al contexto electoral y alertas legales vigentes."
+      }
+    },
+    "dias_para_eleccion": 63,
+    "fase_actual": "Campana intensa",
+    "fecha_generacion": "28 de March de 2026, 22:06 UTC"
+  },
+  "created_at": "2026-03-28T22:06:29.729984+00:00",
+  "html_file": "brief_2026-03-28.html"
+}

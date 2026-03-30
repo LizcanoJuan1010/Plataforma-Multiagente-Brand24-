@@ -18,15 +18,21 @@ async def connect_db() -> None:
     if not MONGODB_URI:
         print("[MongoDB] MONGODB_URI no configurado — usando storage JSON local")
         return
-    _client = AsyncIOMotorClient(
-        MONGODB_URI,
-        maxPoolSize=5,
-        serverSelectionTimeoutMS=5000,
-    )
-    _db = _client[MONGODB_DB_NAME]
-    # Verificar conexion
-    await _client.admin.command("ping")
-    print(f"[MongoDB] Conectado a '{MONGODB_DB_NAME}'")
+    try:
+        _client = AsyncIOMotorClient(
+            MONGODB_URI,
+            maxPoolSize=25,
+            minPoolSize=5,
+            serverSelectionTimeoutMS=5000,
+        )
+        _db = _client[MONGODB_DB_NAME]
+        # Verificar conexion
+        await _client.admin.command("ping")
+        print(f"[MongoDB] Conectado a '{MONGODB_DB_NAME}'")
+    except Exception as e:
+        print(f"[MongoDB] No se pudo conectar: {e} — usando storage JSON local")
+        _client = None
+        _db = None
 
 
 async def close_db() -> None:
@@ -183,4 +189,141 @@ async def ensure_indexes() -> None:
     )
     await col.create_index([("status", ASCENDING)], name="status_idx")
 
-    print("[MongoDB] Indices verificados (18 colecciones)")
+    # telegram_subscribers
+    col = _db["telegram_subscribers"]
+    await col.create_index([("chat_id", ASCENDING)], unique=True, name="chat_id_unique")
+    await col.create_index([("id", ASCENDING)], unique=True, name="tg_sub_id_unique")
+    await col.create_index([("active", ASCENDING)], name="tg_active")
+
+    # telegram_conversations (chat history for orchestrator)
+    col = _db["telegram_conversations"]
+    await col.create_index(
+        [("chat_id", ASCENDING)],
+        unique=True, name="tg_conv_chat_unique",
+    )
+
+    # --- Text indexes for RAG (Spanish stemming) ---
+
+    col = _db["monitor_items"]
+    try:
+        await col.create_index(
+            [("title", "text"), ("summary", "text")],
+            name="monitor_items_text",
+            default_language="spanish",
+        )
+    except Exception:
+        pass  # Text index may already exist
+
+    col = _db["profiles"]
+    try:
+        await col.create_index(
+            [("nombre", "text"), ("partido", "text"), ("cargo", "text")],
+            name="profiles_text",
+            default_language="spanish",
+        )
+    except Exception:
+        pass
+
+    col = _db["alerts"]
+    try:
+        await col.create_index(
+            [("title", "text"), ("message", "text")],
+            name="alerts_text",
+            default_language="spanish",
+        )
+    except Exception:
+        pass
+
+    # --- Indexes for social media comments (when migrated to MongoDB) ---
+    col = _db["social_comments"]
+    await col.create_index(
+        [("timestamp", DESCENDING)],
+        name="ts_desc",
+    )
+    await col.create_index(
+        [("platform", ASCENDING), ("timestamp", DESCENDING)],
+        name="platform_ts",
+    )
+    await col.create_index(
+        [("sentiment", ASCENDING), ("timestamp", DESCENDING)],
+        name="sentiment_ts",
+    )
+    await col.create_index(
+        [("source_type", ASCENDING), ("timestamp", DESCENDING)],
+        name="source_type_ts",
+    )
+
+    # --- Indexes for fiscal contracts (when migrated to MongoDB) ---
+    col = _db["fiscal_contracts"]
+    await col.create_index(
+        [("fecha_de_firma", DESCENDING)],
+        name="fecha_firma_desc",
+    )
+    await col.create_index(
+        [("nombre_entidad", ASCENDING), ("fecha_de_firma", DESCENDING)],
+        name="entidad_fecha",
+    )
+    await col.create_index(
+        [("documento_proveedor", ASCENDING), ("fecha_de_firma", DESCENDING)],
+        name="proveedor_fecha",
+    )
+    await col.create_index(
+        [("collected_at", DESCENDING)],
+        name="collected_desc",
+    )
+    await col.create_index(
+        [("anomaly_score", DESCENDING)],
+        name="anomaly_score_desc",
+    )
+
+    # --- Indexes for fiscal alerts ---
+    col = _db["fiscal_alerts"]
+    await col.create_index(
+        [("created_at", DESCENDING)],
+        name="created_desc",
+    )
+    await col.create_index(
+        [("severity", ASCENDING), ("created_at", DESCENDING)],
+        name="severity_created",
+    )
+
+    # --- TTL index for old alerts (auto-expire after 90 days) ---
+    col = _db["alerts"]
+    try:
+        await col.create_index(
+            [("created_at_date", ASCENDING)],
+            name="alerts_ttl",
+            expireAfterSeconds=90 * 86400,
+        )
+    except Exception:
+        pass  # TTL index may already exist or field may not be Date type
+
+    # --- Legal collections ---
+    col = _db["legal_alerts"]
+    await col.create_index([("fecha", DESCENDING)], name="fecha_desc")
+    await col.create_index([("tipo", ASCENDING), ("fecha", DESCENDING)], name="tipo_fecha")
+
+    col = _db["legal_norms"]
+    await col.create_index([("fecha_registro", DESCENDING)], name="fecha_reg_desc")
+
+    col = _db["legal_risks"]
+    await col.create_index([("fecha_identificacion", DESCENDING)], name="fecha_id_desc")
+    await col.create_index([("estado", ASCENDING)], name="estado_idx")
+
+    col = _db["legal_communications"]
+    await col.create_index([("fecha_creacion", DESCENDING)], name="fecha_crea_desc")
+    await col.create_index([("estado", ASCENDING)], name="estado_idx")
+
+    col = _db["legal_cases"]
+    await col.create_index([("fecha_apertura", DESCENDING)], name="fecha_apert_desc")
+    await col.create_index([("estado", ASCENDING), ("tipo", ASCENDING)], name="estado_tipo")
+
+    # --- Social sentiment ---
+    col = _db["social_sentiment"]
+    await col.create_index([("date", DESCENDING)], name="date_desc")
+
+    # --- Social responses ---
+    col = _db["social_responses"]
+    await col.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created")
+
+    print("[MongoDB] Indices verificados (35+ colecciones + text indexes RAG)")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Eye, Users, Clock, Link2, Radio, MessageSquare, Search } from "lucide-react";
 import { getMonitoredGroupsAction, joinGroupAction } from "@/lib/whatsappActions";
 import { useSession } from "next-auth/react";
@@ -90,9 +90,11 @@ export default function MonitoreoPage() {
     }
   };
 
-  const filteredGroups = groups.filter(g =>
-    g.subject.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredGroups = useMemo(() => {
+    if (!searchQuery) return groups;
+    const q = searchQuery.toLowerCase();
+    return groups.filter(g => g.subject.toLowerCase().includes(q));
+  }, [groups, searchQuery]);
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">

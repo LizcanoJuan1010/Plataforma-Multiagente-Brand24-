@@ -15,7 +15,8 @@ import {
   FileSearch,
   Loader2,
 } from "lucide-react";
-import type { AnomalyAnalysis, AnomalyEntity, AnomalyContract } from "@/types/fiscal";
+import { ContractDetailModal } from "@/components/agentes-control/ContractDetailModal";
+import type { AnomalyAnalysis, AnomalyEntity, AnomalyContract, FiscalContract } from "@/types/fiscal";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
@@ -66,7 +67,24 @@ function FlagChip({ flag }: { flag: string }) {
   );
 }
 
-function EntityCard({ entity, defaultOpen }: { entity: AnomalyEntity; defaultOpen: boolean }) {
+function anomalyToFiscal(ac: AnomalyContract, entityName: string): FiscalContract {
+  return {
+    nombre_entidad: entityName,
+    documento_proveedor: ac.documento_proveedor,
+    proveedor_adjudicado: ac.proveedor,
+    valor_del_contrato: ac.valor,
+    modalidad_de_contratacion: ac.modalidad,
+    objeto_del_contrato: ac.objeto,
+    fecha_de_firma: ac.fecha_firma,
+    duraci_n_del_contrato: ac.duracion,
+    proceso_de_compra: ac.proceso,
+    anomaly_score: ac.score,
+    anomaly_severity: ac.severity,
+    anomaly_flags: ac.flags,
+  };
+}
+
+function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyEntity; defaultOpen: boolean; onContractClick: (c: FiscalContract) => void }) {
   const [open, setOpen] = useState(defaultOpen);
 
   return (
@@ -164,7 +182,11 @@ function EntityCard({ entity, defaultOpen }: { entity: AnomalyEntity; defaultOpe
                 </thead>
                 <tbody>
                   {entity.contracts.map((c, i) => (
-                    <tr key={i} className="border-b border-gray-50 dark:border-[#1e3054]/40 hover:bg-gray-50 dark:hover:bg-[#162036]">
+                    <tr
+                      key={i}
+                      onClick={() => onContractClick(anomalyToFiscal(c, entity.entity_name))}
+                      className="border-b border-gray-50 dark:border-[#1e3054]/40 hover:bg-gray-50 dark:hover:bg-[#162036] cursor-pointer"
+                    >
                       <td className="py-2 px-2">
                         <ScoreBadge score={c.score} severity={c.severity} />
                       </td>
@@ -217,6 +239,7 @@ export default function AnomaliasFiscalesPage() {
   const [lastUpdate, setLastUpdate] = useState<string | null>(null);
   const [filterSeverity, setFilterSeverity] = useState<"all" | "critica" | "media">("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedContract, setSelectedContract] = useState<FiscalContract | null>(null);
 
   const fetchData = useCallback(async (showRefreshing = false) => {
     if (showRefreshing) setRefreshing(true);
@@ -419,7 +442,7 @@ export default function AnomaliasFiscalesPage() {
       ) : filtered.length > 0 ? (
         <div className="space-y-3">
           {filtered.map((entity, i) => (
-            <EntityCard key={entity.entity_name} entity={entity} defaultOpen={i === 0} />
+            <EntityCard key={entity.entity_name} entity={entity} defaultOpen={i === 0} onContractClick={setSelectedContract} />
           ))}
         </div>
       ) : (
@@ -459,6 +482,11 @@ export default function AnomaliasFiscalesPage() {
           </p>
         </div>
       </section>
+
+      {/* Contract Detail Modal */}
+      {selectedContract && (
+        <ContractDetailModal contract={selectedContract} onClose={() => setSelectedContract(null)} />
+      )}
     </div>
   );
 }

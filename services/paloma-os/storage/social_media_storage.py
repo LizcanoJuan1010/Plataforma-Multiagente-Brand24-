@@ -1,7 +1,7 @@
 """
-PalomaOS - Storage JSON para datos de redes sociales.
+PalomaOS - Storage para datos de redes sociales.
+MongoDB primary, JSON fallback si no hay conexion.
 Almacena comentarios, sentimiento, respuestas pendientes/aprobadas/rechazadas y settings.
-Mismo patron que whatsapp_storage.py (archivos JSON en disco).
 """
 import json
 import os
@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from config import SOCIAL_MEDIA_DATA_DIR, SOCIAL_MEDIA_HUMAN_APPROVAL
+from db import get_db
 
 
 # ---- Helpers ----
@@ -31,15 +32,21 @@ def _today_str() -> str:
 
 def _load_json(filepath: Path) -> list:
     if filepath.exists():
-        with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return []
     return []
 
 
 def _load_json_dict(filepath: Path) -> dict:
     if filepath.exists():
-        with open(filepath, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return {}
     return {}
 
 
@@ -53,6 +60,7 @@ def _save_json(filepath: Path, data):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, str(filepath))
+        os.chmod(str(filepath), 0o644)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -67,7 +75,7 @@ def _append_json(filepath: Path, entry: dict, max_entries: int = 0):
     _save_json(filepath, data)
 
 
-# ---- Settings ----
+# ---- Settings (sync, JSON-only — lightweight config) ----
 
 _DEFAULT_SETTINGS = {
     "human_approval_enabled": SOCIAL_MEDIA_HUMAN_APPROVAL,
@@ -86,7 +94,6 @@ def _settings_path() -> Path:
 
 
 def get_settings() -> dict:
-    """Lee la configuracion persistente (con cache por mtime)."""
     global _settings_cache, _settings_mtime
     filepath = _settings_path()
     if not filepath.exists():
@@ -104,7 +111,6 @@ def get_settings() -> dict:
 
     _settings_cache = _load_json_dict(filepath)
     _settings_mtime = current_mtime
-    # Merge defaults for any missing keys
     for k, v in _DEFAULT_SETTINGS.items():
         if k not in _settings_cache:
             _settings_cache[k] = v
@@ -112,7 +118,6 @@ def get_settings() -> dict:
 
 
 def update_settings(updates: dict) -> dict:
-    """Actualiza campos de configuracion y persiste."""
     global _settings_cache, _settings_mtime
     settings = get_settings()
     settings.update(updates)
@@ -127,42 +132,128 @@ def is_human_approval_enabled() -> bool:
     return get_settings().get("human_approval_enabled", True)
 
 
-# ---- Comments ----
+# ---- Comments (sync interface — callers are mixed sync/async) ----
 
 def save_comment(comment: dict):
-    """Guarda un comentario de redes sociales en archivo diario."""
-    directory = _ensure_dir("comments")
-    filepath = directory / f"{_today_str()}.json"
+    """Guarda un comentario de redes sociales (sync, JSON only).
+    Para MongoDB, usar save_comment_batch desde contextos async."""
     if "id" not in comment:
         comment["id"] = str(uuid.uuid4())[:12]
     if "collected_at" not in comment:
         comment["collected_at"] = _now_iso()
+    directory = _ensure_dir("comments")
+    filepath = directory / f"{_today_str()}.json"
     _append_json(filepath, comment)
+
+
+async def save_comments_batch(comments: list[dict]):
+    """Guarda batch de comentarios. MongoDB primary, JSON fallback."""
+    if not comments:
+        return
+    for c in comments:
+        if "id" not in c:
+            c["id"] = str(uuid.uuid4())[:12]
+        if "collected_at" not in c:
+            c["collected_at"] = _now_iso()
+        c["_date"] = _today_str()
+
+    db = get_db()
+    if db is not None:
+        try:
+            await db["social_comments"].insert_many(comments, ordered=False)
+            return
+        except Exception:
+            pass  # Fall through to JSON
+
+    # JSON fallback
+    directory = _ensure_dir("comments")
+    filepath = directory / f"{_today_str()}.json"
+    existing = _load_json(filepath)
+    existing.extend(comments)
+    _save_json(filepath, existing)
 
 
 def get_comments(
     days: int = 7,
     platform: str = "all",
     sentiment: str = "all",
+    source_type: str = "all",
+    news_source: str = "all",
+    candidate: str = "all",
     limit: int = 50,
 ) -> list[dict]:
-    """Obtiene comentarios filtrados de los ultimos N dias."""
+    """Obtiene comentarios filtrados (sync). Lee JSON local.
+    Para MongoDB usar get_comments_async."""
+    return _get_comments_json(days, platform, sentiment, source_type,
+                              news_source, candidate, limit)
+
+
+async def get_comments_async(
+    days: int = 7,
+    platform: str = "all",
+    sentiment: str = "all",
+    source_type: str = "all",
+    news_source: str = "all",
+    candidate: str = "all",
+    limit: int = 50,
+) -> list[dict]:
+    """Obtiene comentarios filtrados. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            query: dict = {"collected_at": {"$gte": cutoff}}
+            if platform != "all":
+                query["platform"] = platform
+            if sentiment != "all":
+                query["sentiment"] = sentiment
+            if source_type != "all":
+                query["source_type"] = source_type
+            if news_source != "all":
+                query["news_source"] = news_source
+            if candidate != "all":
+                query["entities"] = candidate
+            cursor = db["social_comments"].find(
+                query, {"_id": 0}
+            ).sort("timestamp", -1).limit(limit)
+            return await cursor.to_list(length=limit)
+        except Exception:
+            pass  # Fall through to JSON
+
+    return _get_comments_json(days, platform, sentiment, source_type,
+                              news_source, candidate, limit)
+
+
+def _get_comments_json(days, platform, sentiment, source_type,
+                        news_source, candidate, limit) -> list[dict]:
     directory = _ensure_dir("comments")
-    all_comments = []
+    all_comments: list[dict] = []
     today = datetime.now(timezone.utc).date()
+
+    check_platform = platform != "all"
+    check_sentiment = sentiment != "all"
+    check_source = source_type != "all"
+    check_news = news_source != "all"
+    check_candidate = candidate != "all"
 
     for i in range(days):
         date = today - timedelta(days=i)
         filepath = directory / f"{date.isoformat()}.json"
-        all_comments.extend(_load_json(filepath))
+        if not filepath.exists():
+            continue
+        for c in _load_json(filepath):
+            if check_platform and c.get("platform") != platform:
+                continue
+            if check_sentiment and c.get("sentiment") != sentiment:
+                continue
+            if check_source and c.get("source_type", "social") != source_type:
+                continue
+            if check_news and c.get("news_source") != news_source:
+                continue
+            if check_candidate and candidate not in c.get("entities", []):
+                continue
+            all_comments.append(c)
 
-    # Filtros
-    if platform != "all":
-        all_comments = [c for c in all_comments if c.get("platform") == platform]
-    if sentiment != "all":
-        all_comments = [c for c in all_comments if c.get("sentiment") == sentiment]
-
-    # Ordenar por timestamp descendente
     all_comments.sort(key=lambda c: c.get("timestamp", ""), reverse=True)
     return all_comments[:limit]
 
@@ -170,16 +261,60 @@ def get_comments(
 # ---- Sentiment History ----
 
 def save_sentiment_aggregate(stats: dict):
-    """Guarda un agregado de sentimiento diario."""
-    directory = _ensure_dir("sentiment")
-    filepath = directory / f"{_today_str()}.json"
+    """Guarda un agregado de sentimiento diario (sync, JSON)."""
     stats["date"] = _today_str()
     stats["updated_at"] = _now_iso()
+    directory = _ensure_dir("sentiment")
+    filepath = directory / f"{_today_str()}.json"
+    _save_json(filepath, stats)
+
+
+async def save_sentiment_aggregate_async(stats: dict):
+    """Guarda sentimiento diario. MongoDB primary, JSON fallback."""
+    stats["date"] = _today_str()
+    stats["updated_at"] = _now_iso()
+
+    db = get_db()
+    if db is not None:
+        try:
+            await db["social_sentiment"].update_one(
+                {"date": stats["date"]},
+                {"$set": stats},
+                upsert=True,
+            )
+            return
+        except Exception:
+            pass
+
+    # JSON fallback
+    directory = _ensure_dir("sentiment")
+    filepath = directory / f"{_today_str()}.json"
     _save_json(filepath, stats)
 
 
 def get_sentiment_history(days: int = 30) -> list[dict]:
-    """Obtiene el historial de sentimiento para graficas."""
+    """Obtiene historial de sentimiento (sync). Lee JSON local.
+    Para MongoDB usar get_sentiment_history_async."""
+    return _get_sentiment_json(days)
+
+
+async def get_sentiment_history_async(days: int = 30) -> list[dict]:
+    """Obtiene historial de sentimiento. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+            cursor = db["social_sentiment"].find(
+                {"date": {"$gte": cutoff}}, {"_id": 0}
+            ).sort("date", 1)
+            return await cursor.to_list(length=days)
+        except Exception:
+            pass
+
+    return _get_sentiment_json(days)
+
+
+def _get_sentiment_json(days: int) -> list[dict]:
     directory = _ensure_dir("sentiment")
     history = []
     today = datetime.now(timezone.utc).date()
@@ -199,19 +334,41 @@ def get_sentiment_history(days: int = 30) -> list[dict]:
 # ---- Pending Responses ----
 
 def save_pending_response(response: dict) -> str:
-    """Guarda una respuesta pendiente de aprobacion. Retorna response_id."""
-    directory = _ensure_dir("pending_responses")
+    """Guarda una respuesta pendiente de aprobacion."""
     response_id = response.get("id", str(uuid.uuid4())[:12])
     response["id"] = response_id
     response["status"] = "pending"
     response["created_at"] = _now_iso()
+
+    directory = _ensure_dir("pending_responses")
+    filepath = directory / f"{response_id}.json"
+    _save_json(filepath, response)
+    return response_id
+
+
+async def save_pending_response_async(response: dict) -> str:
+    """MongoDB primary, JSON fallback."""
+    response_id = response.get("id", str(uuid.uuid4())[:12])
+    response["id"] = response_id
+    response["status"] = "pending"
+    response["created_at"] = _now_iso()
+
+    db = get_db()
+    if db is not None:
+        try:
+            await db["social_responses"].insert_one(response)
+            return response_id
+        except Exception:
+            pass
+
+    directory = _ensure_dir("pending_responses")
     filepath = directory / f"{response_id}.json"
     _save_json(filepath, response)
     return response_id
 
 
 def get_pending_responses() -> list[dict]:
-    """Lista todas las respuestas pendientes de aprobacion."""
+    """Lista respuestas pendientes (sync, JSON)."""
     directory = _ensure_dir("pending_responses")
     responses = []
     for filepath in sorted(directory.glob("*.json")):
@@ -222,8 +379,23 @@ def get_pending_responses() -> list[dict]:
     return responses
 
 
+async def get_pending_responses_async() -> list[dict]:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cursor = db["social_responses"].find(
+                {"status": "pending"}, {"_id": 0}
+            ).sort("created_at", -1)
+            return await cursor.to_list(length=200)
+        except Exception:
+            pass
+
+    return get_pending_responses()
+
+
 def approve_response(response_id: str) -> dict | None:
-    """Aprueba una respuesta: mueve de pending a approved."""
+    """Aprueba una respuesta (sync, JSON)."""
     pending_dir = _ensure_dir("pending_responses")
     filepath = pending_dir / f"{response_id}.json"
     if not filepath.exists():
@@ -233,18 +405,35 @@ def approve_response(response_id: str) -> dict | None:
     data["status"] = "approved"
     data["approved_at"] = _now_iso()
 
-    # Guardar en approved
     approved_dir = _ensure_dir("approved_responses")
     approved_file = approved_dir / f"{_today_str()}.json"
     _append_json(approved_file, data)
 
-    # Eliminar de pending
     filepath.unlink()
     return data
 
 
+async def approve_response_async(response_id: str) -> dict | None:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            result = await db["social_responses"].find_one_and_update(
+                {"id": response_id, "status": "pending"},
+                {"$set": {"status": "approved", "approved_at": _now_iso()}},
+                return_document=True,
+            )
+            if result:
+                result.pop("_id", None)
+                return result
+        except Exception:
+            pass
+
+    return approve_response(response_id)
+
+
 def reject_response(response_id: str, reason: str = "") -> dict | None:
-    """Rechaza una respuesta: mueve de pending a rejected."""
+    """Rechaza una respuesta (sync, JSON)."""
     pending_dir = _ensure_dir("pending_responses")
     filepath = pending_dir / f"{response_id}.json"
     if not filepath.exists():
@@ -255,20 +444,38 @@ def reject_response(response_id: str, reason: str = "") -> dict | None:
     data["rejected_at"] = _now_iso()
     data["rejection_reason"] = reason
 
-    # Guardar en rejected
     rejected_dir = _ensure_dir("rejected_responses")
     rejected_file = rejected_dir / f"{_today_str()}.json"
     _append_json(rejected_file, data)
 
-    # Eliminar de pending
     filepath.unlink()
     return data
+
+
+async def reject_response_async(response_id: str, reason: str = "") -> dict | None:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            result = await db["social_responses"].find_one_and_update(
+                {"id": response_id, "status": "pending"},
+                {"$set": {"status": "rejected", "rejected_at": _now_iso(),
+                          "rejection_reason": reason}},
+                return_document=True,
+            )
+            if result:
+                result.pop("_id", None)
+                return result
+        except Exception:
+            pass
+
+    return reject_response(response_id, reason)
 
 
 # ---- Response Audit ----
 
 def get_response_audit(days: int = 7) -> list[dict]:
-    """Obtiene el log combinado de respuestas aprobadas y rechazadas."""
+    """Log de respuestas aprobadas/rechazadas (sync, JSON)."""
     audit = []
     today = datetime.now(timezone.utc).date()
 
@@ -284,3 +491,22 @@ def get_response_audit(days: int = 7) -> list[dict]:
 
     audit.sort(key=lambda r: r.get("approved_at", r.get("rejected_at", "")), reverse=True)
     return audit
+
+
+async def get_response_audit_async(days: int = 7) -> list[dict]:
+    """MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            cursor = db["social_responses"].find(
+                {"status": {"$in": ["approved", "rejected"]},
+                 "$or": [{"approved_at": {"$gte": cutoff}},
+                         {"rejected_at": {"$gte": cutoff}}]},
+                {"_id": 0}
+            ).sort("approved_at", -1).limit(200)
+            return await cursor.to_list(length=200)
+        except Exception:
+            pass
+
+    return get_response_audit(days)

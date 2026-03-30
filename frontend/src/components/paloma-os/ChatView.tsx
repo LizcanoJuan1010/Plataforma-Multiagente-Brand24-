@@ -4,9 +4,15 @@ import { useState, useRef, useEffect } from "react";
 import { Send, Brain, Trash2, Bot } from "lucide-react";
 import type { SelectedAgent } from "@/types/paloma-os";
 import { useSSEChat } from "@/hooks/useSSEChat";
+import { useFileUpload } from "@/hooks/useFileUpload";
 import { ChatMessage } from "./ChatMessage";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { MemoryPanel } from "./MemoryPanel";
+import {
+  FileAttachmentButton,
+  FilePreviewList,
+  DropZone,
+} from "./FileAttachment";
 
 interface ChatViewProps {
   selectedAgent: SelectedAgent | null;
@@ -30,6 +36,19 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
     agentId: selectedAgent?.id || "",
   });
 
+  const {
+    files: uploadedFiles,
+    addFiles,
+    removeFile,
+    clearFiles,
+    getFileIds,
+    getFileAttachments,
+    handlePaste,
+    hasFiles,
+    isUploading,
+    canAttachMore,
+  } = useFileUpload();
+
   // Auto-scroll unless user scrolled up
   useEffect(() => {
     if (!userScrolledRef.current) {
@@ -46,10 +65,13 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
 
   const handleSend = () => {
     const text = inputText.trim();
-    if (!text || !selectedAgent || isStreaming) return;
+    if (!text || !selectedAgent || isStreaming || isUploading) return;
+    const fileIds = getFileIds();
+    const fileAttachments = getFileAttachments();
     setInputText("");
     userScrolledRef.current = false;
-    sendMessage(text);
+    sendMessage(text, fileIds, fileAttachments);
+    clearFiles();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -62,6 +84,7 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
   // Reset on agent change
   useEffect(() => {
     clearMessages();
+    clearFiles();
     setShowMemory(false);
     setInputText("");
     userScrolledRef.current = false;
@@ -87,7 +110,7 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
   }
 
   return (
-    <div className="flex-1 flex flex-col bg-[#080E1A] relative overflow-hidden">
+    <DropZone onDrop={addFiles} disabled={isStreaming || !canAttachMore}>
       {/* Header */}
       <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-[#1e3054] bg-[#0B1120]">
         <div className="flex items-center gap-3 min-w-0">
@@ -164,23 +187,37 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
 
       {/* Input */}
       <div className="shrink-0 px-5 py-3 border-t border-[#1e3054] bg-[#0B1120]">
-        <div className="flex items-end gap-3">
-          <textarea
-            value={inputText}
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={`Pregunta a ${selectedAgent.name}...`}
-            rows={1}
-            className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 resize-none max-h-32"
-            style={{ minHeight: "44px" }}
-          />
-          <button
-            onClick={handleSend}
-            disabled={!inputText.trim() || isStreaming}
-            className="shrink-0 w-10 h-10 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 disabled:text-slate-500 text-white flex items-center justify-center transition-colors"
-          >
-            <Send size={16} />
-          </button>
+        <div className="space-y-2">
+          {/* File previews */}
+          {hasFiles && (
+            <FilePreviewList files={uploadedFiles} onRemove={removeFile} />
+          )}
+
+          {/* Input row */}
+          <div className="flex items-end gap-2">
+            <FileAttachmentButton
+              onFilesSelected={addFiles}
+              disabled={isStreaming}
+              canAttachMore={canAttachMore}
+            />
+            <textarea
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder={`Pregunta a ${selectedAgent.name}...`}
+              rows={1}
+              className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 resize-none max-h-32"
+              style={{ minHeight: "44px" }}
+            />
+            <button
+              onClick={handleSend}
+              disabled={!inputText.trim() || isStreaming || isUploading}
+              className="shrink-0 w-10 h-10 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 disabled:text-slate-500 text-white flex items-center justify-center transition-colors"
+            >
+              <Send size={16} />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -188,6 +225,6 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
       {showMemory && selectedAgent && (
         <MemoryPanel agentId={selectedAgent.id} onClose={() => setShowMemory(false)} />
       )}
-    </div>
+    </DropZone>
   );
 }

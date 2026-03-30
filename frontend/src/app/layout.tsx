@@ -13,7 +13,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "Plataforma Estrategica | Paloma Valencia",
+  title: "Condor AI | Plataforma Estrategica",
   description: "Plataforma administrativa y seguimiento politico electoral",
 };
 

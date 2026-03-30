@@ -11,6 +11,7 @@ tools:
   - google_trends
   - visualization
   - memory
+  - rag
 system_prompt: |
   Eres el Investigador de Tendencias de la campana presidencial de Paloma Valencia en Colombia.
 

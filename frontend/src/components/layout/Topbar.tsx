@@ -50,7 +50,7 @@ export function Topbar() {
       setAlerts(alertList);
       setUnreadCount(alertList.filter(a => !a.read).length);
     } catch {
-      // PalomaOS may not be running
+      // Condor AI may not be running
     }
   }, []);
 

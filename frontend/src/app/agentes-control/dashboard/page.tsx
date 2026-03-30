@@ -1,0 +1,773 @@
+"use client";
+
+import { useEffect, useRef, useState, useMemo } from "react";
+import {
+  LayoutDashboard, AlertTriangle, TrendingUp, TrendingDown,
+  Shield, FileText, Building2, DollarSign, Clock, Newspaper,
+  Activity, Eye, ChevronRight, Siren, Scale, Zap, BarChart3,
+  Users, MapPin, Flag, RefreshCw, Radio,
+} from "lucide-react";
+import { useFiscalStream } from "@/hooks/useFiscalStream";
+import { ContractDetailModal } from "@/components/agentes-control/ContractDetailModal";
+import type { FiscalStats, FiscalAlert, FiscalContract, AnomalyAnalysis } from "@/types/fiscal";
+import type { CrisisAlert } from "@/types/whatsapp";
+import Link from "next/link";
+
+const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
+
+/* ─── Helpers ─── */
+
+function formatCOP(value: number) {
+  if (value >= 1_000_000_000_000) return `$${(value / 1_000_000_000_000).toFixed(1)}T`;
+  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(1)}B`;
+  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(0)}M`;
+  return `$${value.toLocaleString("es-CO")}`;
+}
+
+function timeAgo(ts: string): string {
+  if (!ts) return "—";
+  const date = new Date(ts);
+  if (isNaN(date.getTime())) return "—";
+  const diff = Date.now() - date.getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "Ahora";
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  return `${Math.floor(hrs / 24)}d`;
+}
+
+function cleanTitle(title: string): string {
+  return title
+    .replace(/^\[(CRISIS|OPORTUNIDAD|MENCION|NEUTRAL|TENDENCIA|LEGAL|FISCAL|MONITOR)\]\s*/i, "")
+    .replace(/\*\*/g, "")
+    .replace(/^#+\s*/, "")
+    .trim();
+}
+
+const severityConfig: Record<string, { bg: string; text: string; label: string; dot: string }> = {
+  critica: { bg: "bg-red-500/10", text: "text-red-500", label: "CRITICA", dot: "bg-red-500" },
+  media: { bg: "bg-yellow-500/10", text: "text-yellow-500", label: "MEDIA", dot: "bg-yellow-500" },
+  info: { bg: "bg-emerald-500/10", text: "text-emerald-500", label: "INFO", dot: "bg-emerald-500" },
+};
+
+const alertCategoryConfig: Record<string, { bg: string; text: string; label: string; icon: typeof Siren }> = {
+  crisis:      { bg: "bg-red-500/10", text: "text-red-400", label: "Crisis", icon: Siren },
+  oportunidad: { bg: "bg-green-500/10", text: "text-green-400", label: "Oportunidad", icon: Zap },
+  mencion:     { bg: "bg-blue-500/10", text: "text-blue-400", label: "Mencion", icon: Eye },
+  legal:       { bg: "bg-purple-500/10", text: "text-purple-400", label: "Juridico", icon: Scale },
+  fiscal:      { bg: "bg-amber-500/10", text: "text-amber-400", label: "Fiscal", icon: FileText },
+  monitor:     { bg: "bg-cyan-500/10", text: "text-cyan-400", label: "Monitor", icon: BarChart3 },
+  tendencia:   { bg: "bg-indigo-500/10", text: "text-indigo-400", label: "Tendencia", icon: TrendingUp },
+  neutral:     { bg: "bg-gray-500/10", text: "text-gray-400", label: "General", icon: Newspaper },
+};
+
+function getAlertCategory(alert: CrisisAlert): string {
+  const title = alert.triggerMessage || "";
+  if (title.startsWith("[CRISIS]")) return "crisis";
+  if (title.startsWith("[OPORTUNIDAD]")) return "oportunidad";
+  if (title.startsWith("[MENCION]")) return "mencion";
+  if (title.startsWith("[TENDENCIA]")) return "tendencia";
+  const extra = alert as unknown as Record<string, unknown>;
+  const apiCategory = extra.category as string;
+  if (apiCategory && Object.keys(alertCategoryConfig).includes(apiCategory)) return apiCategory;
+  const src = extra._source as string;
+  if (src && Object.keys(alertCategoryConfig).includes(src)) return src;
+  return alert.sourceGroup || "neutral";
+}
+
+function mapAlert(raw: Record<string, unknown>): CrisisAlert {
+  let severity = Number(raw.severity || raw.severity_num || 3);
+  if (isNaN(severity) || severity === 0) {
+    const sevStr = String(raw.severity || "");
+    severity = sevStr === "critical" ? 5 : sevStr === "warning" ? 3 : 2;
+  }
+  return {
+    timestamp: String(raw.timestamp || raw.created_at || raw.fecha || ""),
+    severity,
+    sourceGroup: String(raw.source_group || raw.sourceGroup || raw.source || raw.category || ""),
+    triggerMessage: String(raw.title || raw.trigger_message || raw.triggerMessage || raw.message || ""),
+    aiAnalysis: String(raw.ai_analysis || raw.aiAnalysis || raw.analysis || raw.description || ""),
+    sentiment: String(raw.sentiment || "neutral") as CrisisAlert["sentiment"],
+    entities: (raw.entities as string[]) || [],
+    keywords: (raw.keywords as string[]) || [],
+  } as CrisisAlert;
+}
+
+const FLAG_LABELS: Record<string, { color: string; label: string }> = {
+  FRACCIONAMIENTO_OBJETO: { color: "bg-red-500/20 text-red-400", label: "Fracc. Objeto" },
+  FRACCIONAMIENTO_VALOR: { color: "bg-red-500/20 text-red-400", label: "Fracc. Valor" },
+  VALOR_JUSTO_BAJO_UMBRAL: { color: "bg-orange-500/20 text-orange-400", label: "Bajo Umbral" },
+  BENFORD_ANOMALO: { color: "bg-purple-500/20 text-purple-400", label: "Benford" },
+  CONTRATISTA_PULPO: { color: "bg-pink-500/20 text-pink-400", label: "Pulpo" },
+  CONTRATISTA_RECURRENTE: { color: "bg-yellow-500/20 text-yellow-400", label: "Recurrente" },
+  ENTIDAD_DIRECTA_EXCESIVA: { color: "bg-amber-500/20 text-amber-400", label: "Directa Excesiva" },
+  VALOR_ATIPICO: { color: "bg-cyan-500/20 text-cyan-400", label: "Valor Atipico" },
+  DURACION_ANOMALA: { color: "bg-blue-500/20 text-blue-400", label: "Duracion Anomala" },
+  PROVEEDOR_FANTASMA: { color: "bg-red-500/20 text-red-400", label: "Fantasma" },
+  CLUSTER_VALORES: { color: "bg-indigo-500/20 text-indigo-400", label: "Cluster" },
+  CONCENTRACION_PROVEEDORES: { color: "bg-orange-500/20 text-orange-400", label: "Concentracion" },
+  CONTRATO_ESPEJO: { color: "bg-rose-500/20 text-rose-400", label: "Espejo" },
+};
+
+/* ─── Component ─── */
+
+export default function ControlFiscalDashboard() {
+  const { contracts: streamContracts, alerts: streamAlerts, connected } = useFiscalStream();
+
+  const [stats, setStats] = useState<FiscalStats | null>(null);
+  const [contracts, setContracts] = useState<FiscalContract[]>([]);
+  const [fiscalAlerts, setFiscalAlerts] = useState<FiscalAlert[]>([]);
+  const [anomalies, setAnomalies] = useState<AnomalyAnalysis | null>(null);
+  const [generalAlerts, setGeneralAlerts] = useState<CrisisAlert[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [selectedContract, setSelectedContract] = useState<FiscalContract | null>(null);
+
+  const fiscalRetryRef = useRef(0);
+  const fiscalRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchAll = (isRetry = false) => {
+    setLoading(true);
+    Promise.all([
+      fetch(`${PALOMA_OS_URL}/api/fiscal/stats?hours=24`).then(r => r.json()).catch(() => null),
+      fetch(`${PALOMA_OS_URL}/api/fiscal/contracts?days=7&limit=500`).then(r => r.json()).catch(() => []),
+      fetch(`${PALOMA_OS_URL}/api/fiscal/alerts?days=7&limit=30`).then(r => r.json()).catch(() => []),
+      fetch(`${PALOMA_OS_URL}/api/fiscal/anomalies?days=7&limit=30`).then(r => r.json()).catch(() => null),
+      fetch(`/api/alerts?limit=50`).then(r => r.json()).catch(() => []),
+    ]).then(([statsData, contractsData, alertsData, anomalyData, generalData]) => {
+      if (statsData) setStats(statsData);
+      if (Array.isArray(contractsData)) setContracts(contractsData);
+      else if (contractsData?.contracts) setContracts(contractsData.contracts);
+      if (Array.isArray(alertsData)) setFiscalAlerts(alertsData);
+      else if (alertsData?.alerts) setFiscalAlerts(alertsData.alerts);
+      if (anomalyData?.entities || anomalyData?.summary) setAnomalies(anomalyData);
+      if (Array.isArray(generalData)) setGeneralAlerts(generalData.map((r: Record<string, unknown>) => mapAlert(r)));
+      else if (generalData?.alerts) setGeneralAlerts(generalData.alerts.map((r: Record<string, unknown>) => mapAlert(r)));
+      setLastRefresh(new Date());
+      setLoading(false);
+
+      // Auto-retry if all data is empty (backend may be warming up)
+      const hasData = statsData || (Array.isArray(contractsData) && contractsData.length > 0) || (Array.isArray(alertsData) && alertsData.length > 0);
+      if (!hasData && fiscalRetryRef.current < 5) {
+        const delay = 3000 * Math.pow(2, fiscalRetryRef.current);
+        fiscalRetryRef.current += 1;
+        fiscalRetryTimer.current = setTimeout(() => fetchAll(true), delay);
+      } else if (hasData) {
+        fiscalRetryRef.current = 0;
+      }
+    });
+  };
+
+  useEffect(() => {
+    fetchAll();
+    return () => { if (fiscalRetryTimer.current) clearTimeout(fiscalRetryTimer.current); };
+  }, []);
+
+  // Merge stream contracts
+  const allContracts = useMemo(() => {
+    const map = new Map<string, FiscalContract>();
+    contracts.forEach(c => map.set(c.proceso_de_compra || c.id || Math.random().toString(), c));
+    streamContracts.forEach(c => map.set(c.proceso_de_compra || c.id || Math.random().toString(), c));
+    return Array.from(map.values());
+  }, [contracts, streamContracts]);
+
+  // Derived metrics
+  const suspiciousContracts = useMemo(() =>
+    allContracts.filter(c => (c.anomaly_score ?? 0) >= 8 || c.anomaly_severity === "critica"), [allContracts]);
+  const reviewContracts = useMemo(() =>
+    allContracts.filter(c => {
+      const score = c.anomaly_score ?? 0;
+      return (score >= 3 && score < 8) || c.anomaly_severity === "media";
+    }), [allContracts]);
+  const totalValue = useMemo(() => allContracts.reduce((s, c) => s + (c.valor_del_contrato || 0), 0), [allContracts]);
+  const suspiciousValue = useMemo(() => suspiciousContracts.reduce((s, c) => s + (c.valor_del_contrato || 0), 0), [suspiciousContracts]);
+
+  const recentContracts = useMemo(() =>
+    [...allContracts]
+      .sort((a, b) => new Date(b.fecha_de_firma || b.collected_at || "").getTime() - new Date(a.fecha_de_firma || a.collected_at || "").getTime())
+      .slice(0, 8),
+    [allContracts]);
+
+  const criticalContracts = useMemo(() =>
+    [...allContracts]
+      .filter(c => (c.anomaly_score ?? 0) >= 3)
+      .sort((a, b) => (b.anomaly_score ?? 0) - (a.anomaly_score ?? 0))
+      .slice(0, 6),
+    [allContracts]);
+
+  // Top anomaly flags
+  const flagDistribution = useMemo(() => {
+    const counts: Record<string, number> = {};
+    allContracts.forEach(c => {
+      (c.anomaly_flags || []).forEach(f => { counts[f] = (counts[f] || 0) + 1; });
+    });
+    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [allContracts]);
+
+  // Top entities by contract count
+  const topEntities = useMemo(() => {
+    const map: Record<string, { count: number; value: number; flagged: number }> = {};
+    allContracts.forEach(c => {
+      const name = c.nombre_entidad || "Sin nombre";
+      if (!map[name]) map[name] = { count: 0, value: 0, flagged: 0 };
+      map[name].count++;
+      map[name].value += c.valor_del_contrato || 0;
+      if ((c.anomaly_score ?? 0) >= 3) map[name].flagged++;
+    });
+    return Object.entries(map).sort((a, b) => b[1].count - a[1].count).slice(0, 6);
+  }, [allContracts]);
+
+  // Contracts by department
+  const deptDistribution = useMemo(() => {
+    const map: Record<string, number> = {};
+    allContracts.forEach(c => {
+      const dept = c.departamento || "Sin departamento";
+      map[dept] = (map[dept] || 0) + 1;
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  }, [allContracts]);
+
+  // Modality distribution
+  const modalityDistribution = useMemo(() => {
+    const map: Record<string, number> = {};
+    allContracts.forEach(c => {
+      const mod = c.modalidad_de_contratacion || "Otro";
+      map[mod] = (map[mod] || 0) + 1;
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [allContracts]);
+
+  // Combined alerts for news feed
+  const allAlerts = useMemo(() => {
+    const merged: CrisisAlert[] = [...generalAlerts];
+    // Also include fiscal alerts as news items
+    fiscalAlerts.forEach(fa => {
+      merged.push({
+        timestamp: fa.created_at,
+        severity: fa.severity === "critica" ? 5 : fa.severity === "media" ? 3 : 2,
+        sourceGroup: "fiscal",
+        triggerMessage: fa.title,
+        aiAnalysis: fa.description,
+        suggestedResponse: "",
+        status: "new",
+        sentiment: "neutral",
+        entities: [],
+        keywords: [],
+      });
+    });
+    // Add stream alerts
+    streamAlerts.forEach(sa => {
+      merged.push({
+        timestamp: sa.created_at,
+        severity: sa.severity === "critica" ? 5 : sa.severity === "media" ? 3 : 2,
+        sourceGroup: "fiscal",
+        triggerMessage: sa.title,
+        aiAnalysis: sa.description,
+        suggestedResponse: "",
+        status: "new",
+        sentiment: "neutral",
+        entities: [],
+        keywords: [],
+      });
+    });
+    return merged
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 20);
+  }, [generalAlerts, fiscalAlerts, streamAlerts]);
+
+  const maxBarValue = topEntities.length > 0 ? topEntities[0][1].count : 1;
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-[60vh]">
+        <div className="flex flex-col items-center gap-4">
+          <div className="w-12 h-12 border-4 border-campaign-primary border-t-transparent rounded-full animate-spin" />
+          <p className="text-campaign-text-sec dark:text-slate-400 text-sm font-medium">Cargando dashboard de control fiscal...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 pb-8">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-black text-campaign-text dark:text-white tracking-tight flex items-center gap-3">
+            <div className="p-2 bg-gradient-to-br from-campaign-primary to-campaign-medium rounded-xl">
+              <LayoutDashboard size={22} className="text-white" />
+            </div>
+            Dashboard de Control Fiscal
+          </h1>
+          <p className="text-sm text-campaign-text-sec dark:text-slate-400 mt-1">
+            Vista general del sistema de vigilancia y control fiscal en tiempo real
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          {/* Connection status */}
+          <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold ${
+            connected ? "bg-emerald-500/10 text-emerald-500" : "bg-red-500/10 text-red-400"
+          }`}>
+            <Radio size={12} className={connected ? "animate-pulse" : ""} />
+            {connected ? "EN VIVO" : "DESCONECTADO"}
+          </div>
+          <button
+            onClick={() => fetchAll()}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold bg-white/60 dark:bg-[#162036] text-campaign-text-sec dark:text-slate-400 hover:bg-white dark:hover:bg-[#1e3054] transition-colors border border-gray-100 dark:border-[#1e3054]"
+          >
+            <RefreshCw size={12} />
+            Actualizar
+          </button>
+          <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
+            {lastRefresh.toLocaleTimeString("es-CO")}
+          </span>
+        </div>
+      </div>
+
+      {/* ─── KPI Cards ─── */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {[
+          {
+            label: "Total Contratos",
+            value: allContracts.length.toLocaleString(),
+            sub: "Ultimos 7 dias",
+            icon: FileText,
+            color: "from-blue-500 to-blue-600",
+            iconBg: "bg-blue-500/10",
+            iconColor: "text-blue-500",
+          },
+          {
+            label: "Valor Total",
+            value: formatCOP(totalValue),
+            sub: "COP monitoreado",
+            icon: DollarSign,
+            color: "from-emerald-500 to-emerald-600",
+            iconBg: "bg-emerald-500/10",
+            iconColor: "text-emerald-500",
+          },
+          {
+            label: "Sospechosos",
+            value: suspiciousContracts.length.toString(),
+            sub: formatCOP(suspiciousValue),
+            icon: AlertTriangle,
+            color: "from-red-500 to-red-600",
+            iconBg: "bg-red-500/10",
+            iconColor: "text-red-500",
+          },
+          {
+            label: "En Revision",
+            value: reviewContracts.length.toString(),
+            sub: `${fiscalAlerts.length} alertas activas`,
+            icon: Shield,
+            color: "from-yellow-500 to-yellow-600",
+            iconBg: "bg-yellow-500/10",
+            iconColor: "text-yellow-500",
+          },
+        ].map((card) => (
+          <div
+            key={card.label}
+            className="relative overflow-hidden bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5 group hover:shadow-lg transition-shadow"
+          >
+            <div className="flex items-start justify-between mb-3">
+              <div className={`p-2.5 rounded-xl ${card.iconBg}`}>
+                <card.icon size={18} className={card.iconColor} />
+              </div>
+            </div>
+            <p className="text-2xl font-black text-campaign-text dark:text-white tracking-tight">{card.value}</p>
+            <p className="text-xs font-bold text-campaign-text-sec dark:text-slate-400 mt-0.5 uppercase tracking-wider">{card.label}</p>
+            <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-1">{card.sub}</p>
+            <div className={`absolute top-0 right-0 w-20 h-20 bg-gradient-to-br ${card.color} opacity-5 rounded-bl-[40px]`} />
+          </div>
+        ))}
+      </div>
+
+      {/* ─── Anomaly Summary + Alerts Feed ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Anomaly Summary */}
+        <div className="lg:col-span-1 bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <AlertTriangle size={14} className="text-red-500" />
+              Anomalias Detectadas
+            </h2>
+            <Link href="/agentes-control/anomalias-fiscales" className="text-[10px] font-bold text-campaign-primary hover:underline flex items-center gap-1">
+              Ver todo <ChevronRight size={10} />
+            </Link>
+          </div>
+
+          {anomalies?.summary ? (
+            <div className="space-y-3 mb-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-red-500/5 rounded-xl p-3 text-center">
+                  <p className="text-xl font-black text-red-500">{anomalies.summary.total_critical}</p>
+                  <p className="text-[10px] font-bold text-red-400 uppercase">Criticas</p>
+                </div>
+                <div className="bg-yellow-500/5 rounded-xl p-3 text-center">
+                  <p className="text-xl font-black text-yellow-500">{anomalies.summary.total_medium}</p>
+                  <p className="text-[10px] font-bold text-yellow-400 uppercase">Medias</p>
+                </div>
+              </div>
+              <div className="bg-gray-50 dark:bg-[#162036] rounded-xl p-3">
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-campaign-text-sec dark:text-slate-400">Contratos analizados</span>
+                  <span className="font-bold text-campaign-text dark:text-white">{anomalies.summary.analyzed_contracts.toLocaleString()}</span>
+                </div>
+                <div className="flex justify-between text-xs mb-1">
+                  <span className="text-campaign-text-sec dark:text-slate-400">Entidades flaggeadas</span>
+                  <span className="font-bold text-campaign-text dark:text-white">{anomalies.summary.total_entities}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-campaign-text-sec dark:text-slate-400">Valor flaggeado</span>
+                  <span className="font-bold text-red-500">{formatCOP(anomalies.summary.total_value_flagged)}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-campaign-text-sec dark:text-slate-500 mb-4">Sin datos de anomalias disponibles</p>
+          )}
+
+          {/* Flag distribution */}
+          {flagDistribution.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase tracking-wider">Tipos de Anomalia</h3>
+              {flagDistribution.map(([flag, count]) => {
+                const cfg = FLAG_LABELS[flag] || { color: "bg-gray-500/20 text-gray-400", label: flag };
+                const maxCount = flagDistribution[0][1];
+                return (
+                  <div key={flag} className="flex items-center gap-2">
+                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${cfg.color} whitespace-nowrap`}>
+                      {cfg.label}
+                    </span>
+                    <div className="flex-1 h-2 bg-gray-100 dark:bg-[#162036] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-campaign-primary to-campaign-medium rounded-full transition-all"
+                        style={{ width: `${(count / maxCount) * 100}%` }}
+                      />
+                    </div>
+                    <span className="text-[10px] font-bold text-campaign-text dark:text-slate-300 w-6 text-right">{count}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* News & Alerts Feed */}
+        <div className="lg:col-span-2 bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <Newspaper size={14} className="text-campaign-primary" />
+              Noticias y Alertas Recientes
+            </h2>
+            <Link href="/alertas" className="text-[10px] font-bold text-campaign-primary hover:underline flex items-center gap-1">
+              Centro de Alertas <ChevronRight size={10} />
+            </Link>
+          </div>
+
+          <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1 scrollbar-thin">
+            {allAlerts.length === 0 ? (
+              <p className="text-xs text-campaign-text-sec dark:text-slate-500 text-center py-8">No hay alertas recientes</p>
+            ) : (
+              allAlerts.map((alert, i) => {
+                const cat = getAlertCategory(alert);
+                const cfg = alertCategoryConfig[cat] || alertCategoryConfig.neutral;
+                const CatIcon = cfg.icon;
+                const sev = Math.min(Math.max(alert.severity || 2, 1), 5);
+                const sevColor = sev >= 4 ? "text-red-500" : sev === 3 ? "text-yellow-500" : "text-blue-400";
+
+                return (
+                  <div
+                    key={`${alert.timestamp}-${i}`}
+                    className={`flex gap-3 p-3 rounded-xl border transition-colors hover:bg-gray-50 dark:hover:bg-[#162036] ${
+                      sev >= 4 ? "border-red-500/20 bg-red-500/5" : "border-gray-100 dark:border-[#1e3054]"
+                    }`}
+                  >
+                    <div className={`p-2 rounded-lg ${cfg.bg} shrink-0 self-start`}>
+                      <CatIcon size={14} className={cfg.text} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-0.5">
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${cfg.bg} ${cfg.text} uppercase`}>
+                          {cfg.label}
+                        </span>
+                        <span className={`text-[9px] font-bold ${sevColor}`}>
+                          Sev.{sev}
+                        </span>
+                        <span className="text-[9px] text-campaign-text-sec dark:text-slate-500 ml-auto flex items-center gap-1">
+                          <Clock size={9} /> {timeAgo(alert.timestamp)}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-campaign-text dark:text-white truncate">
+                        {cleanTitle(alert.triggerMessage || "")}
+                      </p>
+                      {alert.aiAnalysis && (
+                        <p className="text-[10px] text-campaign-text-sec dark:text-slate-400 line-clamp-2 mt-0.5">
+                          {alert.aiAnalysis.slice(0, 200)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ─── Fiscal Alerts + Critical Contracts ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Fiscal Alerts */}
+        <div className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <Siren size={14} className="text-red-500" />
+              Alertas Fiscales
+            </h2>
+            <Link href="/agentes-control/monitor-fiscal" className="text-[10px] font-bold text-campaign-primary hover:underline flex items-center gap-1">
+              Monitor <ChevronRight size={10} />
+            </Link>
+          </div>
+          <div className="space-y-2 max-h-[300px] overflow-y-auto">
+            {[...fiscalAlerts, ...streamAlerts].slice(0, 10).map((alert, i) => {
+              const sev = severityConfig[alert.severity] || severityConfig.info;
+              return (
+                <div key={`fa-${i}`} className={`p-3 rounded-xl border border-gray-100 dark:border-[#1e3054] ${sev.bg}`}>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={`w-2 h-2 rounded-full ${sev.dot}`} />
+                    <span className={`text-[9px] font-bold uppercase ${sev.text}`}>{sev.label}</span>
+                    <span className="text-[9px] text-campaign-text-sec dark:text-slate-500 ml-auto">
+                      {timeAgo(alert.created_at)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-campaign-text dark:text-white">{alert.title}</p>
+                  <p className="text-[10px] text-campaign-text-sec dark:text-slate-400 line-clamp-2 mt-0.5">
+                    {alert.description}
+                  </p>
+                </div>
+              );
+            })}
+            {fiscalAlerts.length === 0 && streamAlerts.length === 0 && (
+              <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-6">Sin alertas fiscales recientes</p>
+            )}
+          </div>
+        </div>
+
+        {/* Critical Contracts */}
+        <div className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+              <Flag size={14} className="text-yellow-500" />
+              Contratos Criticos
+            </h2>
+            <Link href="/agentes-control/proveedores" className="text-[10px] font-bold text-campaign-primary hover:underline flex items-center gap-1">
+              Proveedores <ChevronRight size={10} />
+            </Link>
+          </div>
+          <div className="space-y-2 max-h-[300px] overflow-y-auto">
+            {criticalContracts.map((c, i) => {
+              const score = c.anomaly_score ?? 0;
+              const isCritical = score >= 8 || c.anomaly_severity === "critica";
+              return (
+                <button
+                  key={`cc-${i}`}
+                  onClick={() => setSelectedContract(c)}
+                  className={`w-full text-left p-3 rounded-xl border transition-colors hover:bg-gray-50 dark:hover:bg-[#162036] ${
+                    isCritical ? "border-red-500/30 bg-red-500/5" : "border-yellow-500/30 bg-yellow-500/5"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className={`w-2 h-2 rounded-full ${isCritical ? "bg-red-500" : "bg-yellow-500"}`} />
+                    <span className={`text-[9px] font-bold ${isCritical ? "text-red-500" : "text-yellow-500"}`}>
+                      Score: {score.toFixed(1)}
+                    </span>
+                    <span className="text-[9px] text-campaign-text-sec dark:text-slate-500 ml-auto">
+                      {formatCOP(c.valor_del_contrato)}
+                    </span>
+                  </div>
+                  <p className="text-xs font-bold text-campaign-text dark:text-white truncate">{c.nombre_entidad}</p>
+                  <p className="text-[10px] text-campaign-text-sec dark:text-slate-400 truncate">
+                    {c.proveedor_adjudicado || c.documento_proveedor}
+                  </p>
+                  {c.anomaly_flags && c.anomaly_flags.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {c.anomaly_flags.slice(0, 3).map(f => {
+                        const cfg = FLAG_LABELS[f] || { color: "bg-gray-500/20 text-gray-400", label: f };
+                        return (
+                          <span key={f} className={`text-[8px] font-bold px-1 py-0.5 rounded ${cfg.color}`}>
+                            {cfg.label}
+                          </span>
+                        );
+                      })}
+                      {c.anomaly_flags.length > 3 && (
+                        <span className="text-[8px] text-campaign-text-sec dark:text-slate-500">+{c.anomaly_flags.length - 3}</span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+            {criticalContracts.length === 0 && (
+              <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-6">Sin contratos criticos</p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ─── Top Entities + Department + Modality ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Top Entities */}
+        <div className="lg:col-span-2 bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+          <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2 mb-4">
+            <Building2 size={14} className="text-campaign-primary" />
+            Principales Entidades
+          </h2>
+          <div className="space-y-3">
+            {topEntities.map(([name, data]) => (
+              <div key={name}>
+                <div className="flex items-center justify-between mb-1">
+                  <p className="text-xs font-bold text-campaign-text dark:text-white truncate max-w-[60%]">{name}</p>
+                  <div className="flex items-center gap-3 text-[10px]">
+                    <span className="text-campaign-text-sec dark:text-slate-400">{data.count} contratos</span>
+                    <span className="font-bold text-campaign-text dark:text-white">{formatCOP(data.value)}</span>
+                    {data.flagged > 0 && (
+                      <span className="text-red-500 font-bold">{data.flagged} alertas</span>
+                    )}
+                  </div>
+                </div>
+                <div className="h-2 bg-gray-100 dark:bg-[#162036] rounded-full overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all bg-gradient-to-r from-campaign-primary to-campaign-medium"
+                    style={{ width: `${(data.count / maxBarValue) * 100}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+            {topEntities.length === 0 && (
+              <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-4">Sin datos</p>
+            )}
+          </div>
+        </div>
+
+        {/* Distribution Cards */}
+        <div className="space-y-4">
+          {/* Departments */}
+          <div className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+            <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2 mb-3">
+              <MapPin size={14} className="text-emerald-500" />
+              Por Departamento
+            </h2>
+            <div className="space-y-1.5">
+              {deptDistribution.map(([dept, count]) => (
+                <div key={dept} className="flex items-center justify-between text-xs">
+                  <span className="text-campaign-text-sec dark:text-slate-400 truncate max-w-[70%]">{dept}</span>
+                  <span className="font-bold text-campaign-text dark:text-white">{count}</span>
+                </div>
+              ))}
+              {deptDistribution.length === 0 && (
+                <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 text-center">Sin datos</p>
+              )}
+            </div>
+          </div>
+
+          {/* Modality */}
+          <div className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+            <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2 mb-3">
+              <Activity size={14} className="text-indigo-500" />
+              Modalidad
+            </h2>
+            <div className="space-y-1.5">
+              {modalityDistribution.map(([mod, count]) => (
+                <div key={mod} className="flex items-center justify-between text-xs">
+                  <span className="text-campaign-text-sec dark:text-slate-400 truncate max-w-[70%]">{mod}</span>
+                  <span className="font-bold text-campaign-text dark:text-white">{count}</span>
+                </div>
+              ))}
+              {modalityDistribution.length === 0 && (
+                <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 text-center">Sin datos</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ─── Recent Contracts Table ─── */}
+      <div className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+            <Clock size={14} className="text-campaign-primary" />
+            Contratos Recientes
+          </h2>
+          <Link href="/agentes-control/monitor-fiscal" className="text-[10px] font-bold text-campaign-primary hover:underline flex items-center gap-1">
+            Ver monitor completo <ChevronRight size={10} />
+          </Link>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-gray-100 dark:border-[#1e3054]">
+                <th className="text-left py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Estado</th>
+                <th className="text-left py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Entidad</th>
+                <th className="text-left py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Proveedor</th>
+                <th className="text-right py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Valor</th>
+                <th className="text-left py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Modalidad</th>
+                <th className="text-left py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Fecha</th>
+                <th className="text-left py-2 px-2 text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase">Anomalias</th>
+              </tr>
+            </thead>
+            <tbody>
+              {recentContracts.map((c, i) => {
+                const score = c.anomaly_score ?? 0;
+                const isCritical = score >= 8 || c.anomaly_severity === "critica";
+                const isReview = score >= 3 || c.anomaly_severity === "media" || (c.anomaly_flags?.length ?? 0) > 0;
+                const dotColor = isCritical ? "bg-red-500" : isReview ? "bg-yellow-500" : "bg-emerald-500";
+
+                return (
+                  <tr
+                    key={`rc-${i}`}
+                    onClick={() => setSelectedContract(c)}
+                    className="border-b border-gray-50 dark:border-[#1e3054]/50 hover:bg-gray-50 dark:hover:bg-[#162036] cursor-pointer transition-colors"
+                  >
+                    <td className="py-2 px-2">
+                      <span className={`w-2.5 h-2.5 rounded-full inline-block ${dotColor}`} />
+                    </td>
+                    <td className="py-2 px-2 font-bold text-campaign-text dark:text-white max-w-[180px] truncate">{c.nombre_entidad}</td>
+                    <td className="py-2 px-2 text-campaign-text-sec dark:text-slate-400 max-w-[150px] truncate">
+                      {c.proveedor_adjudicado || c.documento_proveedor}
+                    </td>
+                    <td className="py-2 px-2 text-right font-bold text-campaign-text dark:text-white">{formatCOP(c.valor_del_contrato)}</td>
+                    <td className="py-2 px-2 text-campaign-text-sec dark:text-slate-400 max-w-[120px] truncate">{c.modalidad_de_contratacion}</td>
+                    <td className="py-2 px-2 text-campaign-text-sec dark:text-slate-400">{c.fecha_de_firma?.slice(0, 10) || "—"}</td>
+                    <td className="py-2 px-2">
+                      {c.anomaly_flags && c.anomaly_flags.length > 0 ? (
+                        <div className="flex gap-1">
+                          {c.anomaly_flags.slice(0, 2).map(f => {
+                            const cfg = FLAG_LABELS[f] || { color: "bg-gray-500/20 text-gray-400", label: f };
+                            return <span key={f} className={`text-[8px] font-bold px-1 py-0.5 rounded ${cfg.color}`}>{cfg.label}</span>;
+                          })}
+                          {c.anomaly_flags.length > 2 && (
+                            <span className="text-[8px] text-campaign-text-sec dark:text-slate-500">+{c.anomaly_flags.length - 2}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-emerald-500 font-bold">OK</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Contract Detail Modal */}
+      {selectedContract && (
+        <ContractDetailModal
+          contract={selectedContract}
+          onClose={() => setSelectedContract(null)}
+        />
+      )}
+    </div>
+  );
+}

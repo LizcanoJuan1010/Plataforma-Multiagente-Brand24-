@@ -8,6 +8,7 @@ import asyncio
 import json
 import yaml
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import AsyncGenerator
 
 from openai import AsyncOpenAI
@@ -101,6 +102,11 @@ def _load_knowledge_base() -> str:
     return _knowledge_base
 
 
+CLASSIFICATION_TEMPERATURE = 0.1  # Muy baja para clasificacion precisa
+CLASSIFICATION_MAX_TOKENS = 300   # JSON array con plan de agentes
+FALLBACK_AGENT = "cerebro_central"
+
+
 class AgentOrchestrator:
     """
     Orquestador central: carga agentes, construye prompts con KB + memoria,
@@ -111,11 +117,13 @@ class AgentOrchestrator:
         self._agents: dict[str, AgentDefinition] = {}
         self._client: AsyncOpenAI = get_llm_client()
         self._kb: str = ""
+        self._classification_prompt: str = ""
 
-    def load_agents(self) -> None:
+    def load_agents(self, agents_dir: "Path | None" = None) -> None:
         """Carga todos los archivos YAML de agentes y la KB."""
         self._kb = _load_knowledge_base()
-        for yaml_path in sorted(AGENTS_DIR.glob("*.yaml")):
+        target_dir = agents_dir or AGENTS_DIR
+        for yaml_path in sorted(target_dir.glob("*.yaml")):
             with open(yaml_path, "r", encoding="utf-8") as f:
                 data = yaml.safe_load(f)
             agent = AgentDefinition(
@@ -132,6 +140,7 @@ class AgentOrchestrator:
             )
             self._agents[agent.id] = agent
             logger.info(f"[Agente] {agent.name} cargado ({len(agent.tools)} tools)")
+        self._classification_prompt = self._build_classification_prompt()
 
     def get_agent(self, agent_id: str) -> AgentDefinition | None:
         return self._agents.get(agent_id)
@@ -149,6 +158,164 @@ class AgentOrchestrator:
             if div_id in grouped:
                 ordered[div_id] = grouped[div_id]
         return ordered
+
+    def _build_classification_prompt(self) -> str:
+        """Construye el prompt de clasificacion multi-agente (cacheado)."""
+        lines = []
+        for agent in self._agents.values():
+            tools_str = ", ".join(agent.tools[:5]) if agent.tools else "ninguna"
+            lines.append(f"- {agent.id}: {agent.name} — {agent.description} [tools: {tools_str}]")
+        catalog = "\n".join(lines)
+        return (
+            "Eres un planificador de tareas para una plataforma de campana politica. "
+            "Dado el mensaje del usuario, crea un PLAN de agentes que deben ejecutarse EN SECUENCIA.\n\n"
+            "REGLAS:\n"
+            "- Para preguntas simples o directas, usa SOLO 1 agente\n"
+            "- Para tareas complejas que combinan investigacion + creacion/accion, usa 2-3 agentes\n"
+            "- Orden: primero investigacion/analisis, luego creacion/accion\n"
+            "- Cada agente recibe los resultados del anterior como contexto\n"
+            "- La 'task' debe ser una instruccion clara y especifica para ese agente\n"
+            "- Maximo 3 agentes por plan\n\n"
+            f"AGENTES DISPONIBLES:\n{catalog}\n\n"
+            "Responde UNICAMENTE con un JSON array valido, sin texto adicional:\n"
+            '[{"agent_id": "<id>", "task": "<instruccion especifica>"}]'
+        )
+
+    async def classify_intent(
+        self, user_message: str, history: list[dict] | None = None,
+    ) -> list[dict]:
+        """Clasifica el intent y retorna un plan de agentes [{agent_id, task}]."""
+        messages = [
+            {"role": "system", "content": self._classification_prompt},
+        ]
+        for msg in (history or [])[-3:]:
+            messages.append({"role": msg["role"], "content": msg["content"]})
+        messages.append({"role": "user", "content": user_message})
+
+        try:
+            response = await self._call_llm(
+                messages,
+                temperature=CLASSIFICATION_TEMPERATURE,
+                max_tokens=CLASSIFICATION_MAX_TOKENS,
+                stream=False,
+                timeout=30,
+            )
+            raw = response.choices[0].message.content or ""
+            raw = raw.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            plan = json.loads(raw)
+
+            if not isinstance(plan, list) or not plan:
+                logger.warning("[Orchestrator] Plan vacio o invalido, usando fallback")
+                return [{"agent_id": FALLBACK_AGENT, "task": user_message}]
+
+            validated = []
+            for step in plan[:3]:
+                aid = step.get("agent_id", FALLBACK_AGENT)
+                if aid not in self._agents:
+                    logger.warning(f"[Orchestrator] Agent '{aid}' desconocido, saltando")
+                    continue
+                validated.append({"agent_id": aid, "task": step.get("task", user_message)})
+
+            if not validated:
+                return [{"agent_id": FALLBACK_AGENT, "task": user_message}]
+
+            logger.info(f"[Orchestrator] Plan: {[s['agent_id'] for s in validated]}")
+            return validated
+        except Exception as e:
+            logger.error(f"[Orchestrator] Error clasificando: {e}", exc_info=True)
+            return [{"agent_id": FALLBACK_AGENT, "task": user_message}]
+
+    async def run_orchestrator_stream(
+        self,
+        user_message: str,
+        history: list[dict] | None = None,
+        file_context: list[dict] | None = None,
+    ) -> AsyncGenerator[dict, None]:
+        """
+        Chat unificado con pipeline multi-agente.
+        Clasifica el intent, crea un plan de 1-3 agentes,
+        y los ejecuta en secuencia pasando contexto acumulado.
+        Soporta archivos adjuntos via file_context.
+        """
+        yield {"event": "thinking", "data": "Analizando tu mensaje..."}
+
+        # Construir mensaje enriquecido con archivos adjuntos
+        file_preamble = ""
+        if file_context:
+            from core.file_storage import format_file_context_for_prompt
+            file_preamble = format_file_context_for_prompt(file_context)
+
+        # Para clasificacion, usar version corta (solo nombres de archivos)
+        classification_message = user_message
+        if file_context:
+            file_names = ", ".join(f.get("original_name", "archivo") for f in file_context)
+            classification_message = f"[Archivos adjuntos: {file_names}] {user_message}"
+
+        plan = await self.classify_intent(classification_message, history)
+        total_steps = len(plan)
+
+        # Emitir plan completo
+        plan_data = []
+        for step in plan:
+            agent = self.get_agent(step["agent_id"])
+            if agent:
+                plan_data.append({
+                    "agent_id": agent.id,
+                    "agent_name": agent.name,
+                    "agent_color": agent.color,
+                    "agent_emoji": agent.emoji,
+                    "task": step["task"],
+                })
+        yield {"event": "plan", "data": json.dumps(plan_data)}
+
+        accumulated_context = ""
+        _MAX_CONTEXT_CHARS = 15000  # Limite para evitar exceder context window del LLM
+
+        for i, step in enumerate(plan):
+            agent = self.get_agent(step["agent_id"])
+            if not agent:
+                continue
+            is_last = (i == total_steps - 1)
+
+            yield {"event": "agent_activated", "data": json.dumps({
+                "agent_id": agent.id,
+                "agent_name": agent.name,
+                "agent_color": agent.color,
+                "agent_emoji": agent.emoji,
+                "task": step["task"],
+                "step": i + 1,
+                "total_steps": total_steps,
+            })}
+
+            # Construir mensaje con contexto acumulado + archivos adjuntos
+            parts = []
+            if file_preamble:
+                parts.append(file_preamble)
+            if accumulated_context:
+                # Truncar contexto si excede el limite para evitar overflow de tokens
+                ctx = accumulated_context if len(accumulated_context) <= _MAX_CONTEXT_CHARS else accumulated_context[-_MAX_CONTEXT_CHARS:]
+                parts.append(f"CONTEXTO DE AGENTES ANTERIORES:\n{ctx}")
+            parts.append(f"MENSAJE ORIGINAL DEL USUARIO: {user_message}")
+            if total_steps > 1 or accumulated_context:
+                parts.append(f"TU TAREA ESPECIFICA: {step['task']}")
+            task_message = "\n\n".join(parts)
+
+            # Ejecutar agente y colectar respuesta
+            agent_response = ""
+            async for evt in self.run_agent_stream(agent.id, task_message, history):
+                if evt["event"] == "token":
+                    agent_response += evt["data"]
+                yield evt
+
+            accumulated_context += f"\n\n[{agent.name}]:\n{agent_response}"
+
+            if not is_last:
+                yield {"event": "agent_completed", "data": json.dumps({
+                    "agent_id": agent.id,
+                    "agent_name": agent.name,
+                })}
 
     async def _build_system_prompt(self, agent: AgentDefinition) -> str:
         """
@@ -202,13 +369,14 @@ class AgentOrchestrator:
 
     async def _call_llm(self, messages: list, tools: list | None = None,
                         temperature: float = RESPONSE_TEMPERATURE,
+                        max_tokens: int = 4096,
                         stream: bool = False, timeout: float = LLM_CALL_TIMEOUT):
         """Llamada al LLM con timeout y retry."""
         kwargs = {
             "model": MODEL_NAME,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": 4096,
+            "max_tokens": max_tokens,
             "stream": stream,
         }
         if tools:
@@ -290,6 +458,25 @@ class AgentOrchestrator:
             })
 
         return messages
+
+    async def run_orchestrator_collect(
+        self,
+        user_message: str,
+        history: list[dict] | None = None,
+        file_context: list[dict] | None = None,
+    ) -> str:
+        """
+        Ejecucion no-streaming del orquestador multi-agente.
+        Consume run_orchestrator_stream() y colecta todos los tokens en un string.
+        Ideal para canales sin streaming (Telegram, WhatsApp).
+        """
+        tokens: list[str] = []
+        async for evt in self.run_orchestrator_stream(user_message, history, file_context):
+            if evt["event"] == "token":
+                tokens.append(evt["data"])
+            elif evt["event"] == "error":
+                return f"Error: {evt['data']}"
+        return "".join(tokens)
 
     async def run_agent(
         self,

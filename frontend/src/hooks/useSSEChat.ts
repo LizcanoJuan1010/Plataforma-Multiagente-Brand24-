@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback } from "react";
 import type {
   ChatMessage,
+  FileAttachment,
   ToolExecution,
   ToolStartPayload,
   ToolResultPayload,
@@ -48,7 +49,7 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
   }, [flushContent]);
 
   const sendMessage = useCallback(
-    (text: string) => {
+    (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = []) => {
       if (!text.trim() || !agentId || isStreaming) return;
 
       // Close any existing stream
@@ -58,7 +59,11 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
       }
 
       // Add user message
-      const userMsg: ChatMessage = { role: "user", content: text };
+      const userMsg: ChatMessage = {
+        role: "user",
+        content: text,
+        files: fileAttachments.length > 0 ? fileAttachments : undefined,
+      };
       const assistantMsg: ChatMessage = { role: "assistant", content: "", tools: [] };
       const newMessages = [...messagesRef.current, userMsg, assistantMsg];
       messagesRef.current = newMessages;
@@ -80,6 +85,9 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
         message: text,
         history: JSON.stringify(history),
       });
+      if (fileIds.length > 0) {
+        params.set("file_ids", JSON.stringify(fileIds));
+      }
 
       const es = new EventSource(`${getSSEBaseUrl()}/api/chat/stream?${params}`);
       eventSourceRef.current = es;

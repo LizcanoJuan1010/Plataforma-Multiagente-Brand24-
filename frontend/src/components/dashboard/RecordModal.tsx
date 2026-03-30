@@ -146,7 +146,7 @@ export function RecordModal({ record }: RecordModalProps) {
       setAiAnalysis(data.response || "Sin respuesta del agente.");
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
-      setAiAnalysis("Error al conectar con PalomaOS. Verifica que el servicio este activo.");
+      setAiAnalysis("Error al conectar con Condor AI. Verifica que el servicio este activo.");
     } finally {
       setAiLoading(false);
       aiAbortRef.current = null;
@@ -358,7 +358,7 @@ export function RecordModal({ record }: RecordModalProps) {
                             {aiAnalysis && (
                               <div className="mt-4 p-4 bg-white/5 rounded-2xl border border-white/10 max-h-48 overflow-y-auto">
                                 <p className="text-[10px] font-black uppercase tracking-widest text-campaign-accent mb-2 flex items-center gap-1.5">
-                                  <Bot size={12} /> PalomaOS - Analisis en Vivo
+                                  <Bot size={12} /> Condor AI - Analisis en Vivo
                                 </p>
                                 <p className="text-sm text-white/80 leading-relaxed whitespace-pre-wrap">{aiAnalysis}</p>
                               </div>

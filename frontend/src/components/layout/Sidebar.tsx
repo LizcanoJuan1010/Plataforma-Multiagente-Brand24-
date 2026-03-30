@@ -4,7 +4,6 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
-import Image from "next/image";
 import {
   LayoutDashboard,
   Users,
@@ -13,6 +12,7 @@ import {
   Map,
   MessageSquare,
   ShieldAlert,
+  Link2,
   Bot,
   Brain,
   MessageCircle,
@@ -22,7 +22,6 @@ import {
   Siren,
   ChevronDown,
   Search,
-  TrendingUp,
   Send,
   Eye,
   BarChart3,
@@ -33,8 +32,11 @@ import {
   Video,
   CalendarCheck,
   Radar,
+  Sparkles,
+  Database,
   type LucideIcon,
 } from "lucide-react";
+import { CondorIcon } from "@/components/icons/CondorIcon";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -75,8 +77,18 @@ const NAV_CONFIG: NavSection[] = [
     alwaysOpen: true,
     items: [
       { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard Principal" },
+      { href: "/paloma-os", icon: Bot, label: "Chat con Agentes" },
       { href: "/alertas", icon: Siren, label: "Centro de Alertas" },
       { href: "/briefs", icon: FileText, label: "Briefing Diario" },
+    ],
+  },
+  {
+    id: "politico",
+    title: "POLITICO",
+    items: [
+      { href: "/politico", icon: Database, label: "Dashboard Politico" },
+      { href: "/actores", icon: Users, label: "Directorio Politico" },
+      { href: "/territorio", icon: Map, label: "Analisis Territorial" },
     ],
   },
   {
@@ -88,7 +100,6 @@ const NAV_CONFIG: NavSection[] = [
         items: [
           { href: "/redes-sociales", icon: BarChart3, label: "Dashboard Redes" },
           { href: "/redes-sociales/menciones", icon: Search, label: "Menciones" },
-          { href: "/redes-sociales/sentimiento", icon: TrendingUp, label: "Sentimiento" },
           { href: "/redes-sociales/respuestas", icon: MessageSquare, label: "Respuestas" },
           { href: "/redes-sociales/configuracion", icon: Settings, label: "Configuracion" },
         ],
@@ -108,6 +119,7 @@ const NAV_CONFIG: NavSection[] = [
           { href: "/whatsapp/chatbot", icon: Bot, label: "Chatbot" },
           { href: "/whatsapp/monitoreo", icon: Eye, label: "Monitoreo Grupos" },
           { href: "/whatsapp/compliance", icon: Shield, label: "Compliance" },
+          { href: "/telegram", icon: Send, label: "Telegram Bot" },
         ],
       },
     ],
@@ -117,13 +129,17 @@ const NAV_CONFIG: NavSection[] = [
     title: "INTELIGENCIA",
     items: [
       { href: "/paloma-os/neural-center", icon: Brain, label: "Centro Neural" },
-      { href: "/paloma-os", icon: Bot, label: "Chat con Agentes" },
       { href: "/predictor-crisis", icon: Radar, label: "Predictor de Crisis" },
       { href: "/agentes-control", icon: Landmark, label: "Control Fiscal" },
       { href: "/agentes-juridicos", icon: Scale, label: "Agentes Juridicos" },
       { href: "/calendario", icon: CalendarCheck, label: "Calendario Electoral" },
-      { href: "/territorio", icon: Map, label: "Analisis Territorial" },
-      { href: "/actores", icon: Users, label: "Directorio Politico" },
+    ],
+  },
+  {
+    id: "astrologia",
+    title: "ASTROLOGIA",
+    items: [
+      { href: "/astrologia", icon: Sparkles, label: "Consulta Astrologica" },
     ],
   },
   {
@@ -132,6 +148,7 @@ const NAV_CONFIG: NavSection[] = [
     adminOnly: true,
     items: [
       { href: "/seguridad", icon: ShieldAlert, label: "Seguridad y Accesos" },
+      { href: "/seguridad/cuentas", icon: Link2, label: "Conexion de Cuentas" },
     ],
   },
 ];
@@ -150,7 +167,7 @@ function sectionHrefs(section: NavSection): string[] {
 
 function isRouteActive(href: string, pathname: string): boolean {
   // Exact matches for root-level pages that have sub-routes we don't want to highlight
-  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os"];
+  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/politico", "/seguridad"];
   if (exactMatchRoutes.includes(href)) {
     return pathname === href;
   }
@@ -313,15 +330,12 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             <X size={20} />
           </button>
 
-          <div className="w-20 h-20 bg-[#162036] rounded-[24px] border border-[#1e3054] flex items-center justify-center p-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.3)] ring-1 ring-white/20 group cursor-pointer hover:scale-105 transition-transform">
-            <div className="w-full h-full bg-gradient-to-br from-campaign-primary to-campaign-dark rounded-xl flex items-center justify-center font-black text-2xl tracking-tighter shadow-inner relative overflow-hidden">
-              <Image src="/logo.jpg" alt="Logo Paloma Valencia" fill className="object-cover" />
-              <span className="text-transparent bg-clip-text bg-gradient-to-br from-white to-white/70">PV</span>
-            </div>
+          <div className="group cursor-pointer hover:scale-105 transition-transform">
+            <CondorIcon size={72} />
           </div>
           <div className="text-center">
             <h1 className="font-black tracking-widest text-xs uppercase text-white drop-shadow-sm">
-              Paloma Valencia
+              Condor AI
             </h1>
             <p className="text-[9px] text-campaign-yellow mt-1.5 uppercase tracking-widest font-black bg-campaign-yellow/10 inline-block px-3 py-1 rounded-full border border-campaign-yellow/20">Admin / Analytics Room</p>
           </div>

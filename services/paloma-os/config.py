@@ -11,9 +11,15 @@ from openai import AsyncOpenAI
 # Paths
 BASE_DIR = Path(__file__).resolve().parent
 AGENTS_DIR = BASE_DIR / "agents"
+AGENTS_ASTROLOGY_DIR = BASE_DIR / "agents_astrology"
 TEMPLATES_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
 DOCS_DIR = BASE_DIR / "docs"
+UPLOADS_DIR = BASE_DIR / "uploads"
+
+# File uploads
+MAX_UPLOAD_SIZE = int(os.getenv("MAX_UPLOAD_SIZE", str(10 * 1024 * 1024)))  # 10MB
+MAX_UPLOAD_FILES = int(os.getenv("MAX_UPLOAD_FILES", "5"))
 
 # Load .env
 load_dotenv(BASE_DIR / ".env")
@@ -83,6 +89,20 @@ META_MONITOR_IG_ACCOUNTS: list[str] = [
     ).split(",") if a.strip()
 ]
 
+# LinkedIn - Perfiles y empresas a monitorear (usa DuckDuckGo, sin API key)
+LINKEDIN_MONITOR_PROFILES: list[str] = [
+    p.strip() for p in os.getenv(
+        "LINKEDIN_MONITOR_PROFILES",
+        "Paloma Valencia,Gustavo Petro,Ivan Cepeda,Fico Gutierrez,Sergio Fajardo,German Vargas Lleras"
+    ).split(",") if p.strip()
+]
+LINKEDIN_MONITOR_COMPANIES: list[str] = [
+    c.strip() for c in os.getenv(
+        "LINKEDIN_MONITOR_COMPANIES",
+        "Centro Democratico,Pacto Historico"
+    ).split(",") if c.strip()
+]
+
 # Fiscal Control - datos.gov.co (Socrata API) / SECOP II
 FISCAL_DATA_DIR = BASE_DIR / "fiscal_data"
 DATOS_GOV_APP_TOKEN: str = os.getenv("DATOS_GOV_APP_TOKEN", "")
@@ -90,6 +110,9 @@ SECOP2_CONTRACTS_DATASET: str = os.getenv("SECOP2_CONTRACTS_DATASET", "jbjy-vk9h
 SECOP2_PROCESSES_DATASET: str = os.getenv("SECOP2_PROCESSES_DATASET", "p6dx-8zbt")
 SECOP1_CONTRACTS_DATASET: str = os.getenv("SECOP1_CONTRACTS_DATASET", "f789-7hwg")
 PACO_DATASET: str = os.getenv("PACO_DATASET", "3e3q-9hva")
+SIIF_DATASET: str = os.getenv("SIIF_DATASET", "f85n-h38d")
+SPI_DATASET: str = os.getenv("SPI_DATASET", "mzgh-shtp")
+CHIP_DATASET: str = os.getenv("CHIP_DATASET", "5c7g-ptic")
 FISCAL_MONITOR_INTERVAL: int = int(os.getenv("FISCAL_MONITOR_INTERVAL", "1800"))
 FISCAL_ALERT_WHATSAPP_PHONE: str = os.getenv("FISCAL_ALERT_WHATSAPP_PHONE", "")
 
@@ -124,6 +147,41 @@ ELECTION_DATE: str = os.getenv("ELECTION_DATE", "2026-05-31")
 RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
 RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "")
 
+# Telegram Bot (credentials loaded from platform_accounts DB, env vars as fallback)
+TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_ALERT_CHAT_ID: str = os.getenv("TELEGRAM_ALERT_CHAT_ID", "")
+
+# Public URL del servidor (para auto-registrar webhooks de Telegram, WhatsApp, etc.)
+BASE_URL: str = os.getenv("BASE_URL", "")
+
+# Multi-LLM Support
+ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
+GOOGLE_AI_KEY: str = os.getenv("GOOGLE_AI_KEY", "")
+
+# Video Generation (Gemini Veo3)
+VIDEO_OUTPUT_DIR = BASE_DIR / "video_generated"
+VEO3_MODEL_NAME: str = os.getenv("VEO3_MODEL_NAME", "veo-3")
+
+# TwitterAPI.io (lectura alternativa a twscrape)
+TWITTER_API_IO_KEY: str = os.getenv("TWITTER_API_IO_KEY", "")
+
+# Apify (TikTok + scrapers)
+APIFY_API_KEY: str = os.getenv("APIFY_API_KEY", "")
+
+# NewsAPI.ai (monitoreo de noticias)
+NEWSAPI_AI_KEY: str = os.getenv("NEWSAPI_AI_KEY", "")
+
+# SerpApi (Google Trends estable)
+SERPAPI_KEY: str = os.getenv("SERPAPI_KEY", "")
+
+# Brand24 (social listening all-in-one, opcional)
+BRAND24_API_KEY: str = os.getenv("BRAND24_API_KEY", "")
+
+# WhatsApp Business API oficial (alternativa a Evolution API)
+WHATSAPP_PHONE_NUMBER_ID: str = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
+WHATSAPP_ACCESS_TOKEN: str = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
+WHATSAPP_VERIFY_TOKEN: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
+
 # MCP Servers
 MCP_SERVERS_DIR = BASE_DIR / "mcp_servers"
 
@@ -151,11 +209,64 @@ def validate_config():
         if not value:
             log.warning(f"{name} no configurada - funcionalidad limitada")
 
-    log.info(f"Configuracion validada. API keys activas: {sum(1 for v in optional.values() if v)}/{len(optional)}")
+    # Warnings criticos - agentes de redes sociales no funcionan bien sin estos
+    critical_warnings = []
+    if META_APP_ID and not FACEBOOK_PAGE_ID:
+        critical_warnings.append(
+            "FACEBOOK_PAGE_ID vacio - no se pueden leer comentarios de la pagina propia de Facebook. "
+            "Obtener de Page Settings > About > Page ID"
+        )
+    if META_APP_ID and not INSTAGRAM_BUSINESS_ACCOUNT_ID:
+        critical_warnings.append(
+            "INSTAGRAM_BUSINESS_ACCOUNT_ID vacio - no se pueden leer comentarios de Instagram. "
+            "Obtener via Graph Explorer: {page-id}?fields=instagram_business_account"
+        )
+    # Telegram: credenciales se cargan desde la UI (Seguridad > Cuentas), no env vars
+    if not TWSCRAPE_PROXY and TWITTER_API_KEY:
+        critical_warnings.append(
+            "TWSCRAPE_PROXY vacio - lectura de Twitter via twscrape puede ser bloqueada sin proxy residencial"
+        )
+    if not APIFY_API_KEY:
+        critical_warnings.append(
+            "APIFY_API_KEY vacio - monitoreo de TikTok usara fallback DuckDuckGo (limitado). "
+            "Obtener en: https://apify.com"
+        )
+
+    for w in critical_warnings:
+        log.warning(f"[CRITICO] {w}")
+
+    # Info sobre APIs avanzadas disponibles
+    advanced = {
+        "ANTHROPIC_API_KEY": ANTHROPIC_API_KEY,
+        "TWITTER_API_IO_KEY": TWITTER_API_IO_KEY,
+        "APIFY_API_KEY": APIFY_API_KEY,
+        "NEWSAPI_AI_KEY": NEWSAPI_AI_KEY,
+        "SERPAPI_KEY": SERPAPI_KEY,
+        "BRAND24_API_KEY": BRAND24_API_KEY,
+    }
+    active_advanced = sum(1 for v in advanced.values() if v)
+    if active_advanced > 0:
+        log.info(f"APIs avanzadas activas: {active_advanced}/{len(advanced)}")
+    else:
+        log.info("APIs avanzadas: ninguna configurada (ver documentacion para TwitterAPI.io, Apify, NewsAPI.ai, SerpApi)")
+
+    active_basic = sum(1 for v in optional.values() if v)
+    log.info(f"Configuracion validada. APIs basicas: {active_basic}/{len(optional)} | Warnings criticos: {len(critical_warnings)}")
 
 
-def get_llm_client() -> AsyncOpenAI:
-    """Crea un cliente AsyncOpenAI configurado para DeepSeek."""
+def get_llm_client(provider: str = "deepseek") -> AsyncOpenAI:
+    """Crea un cliente AsyncOpenAI para el provider especificado."""
+    if provider == "anthropic" and ANTHROPIC_API_KEY:
+        return AsyncOpenAI(
+            api_key=ANTHROPIC_API_KEY,
+            base_url="https://api.anthropic.com/v1",
+        )
+    if provider == "google" and GOOGLE_AI_KEY:
+        return AsyncOpenAI(
+            api_key=GOOGLE_AI_KEY,
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        )
+    # Default: DeepSeek
     return AsyncOpenAI(
         api_key=OPENAI_API_KEY,
         base_url=OPENAI_API_BASE,

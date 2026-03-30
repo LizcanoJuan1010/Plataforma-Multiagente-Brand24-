@@ -1,0 +1,51 @@
+{
+  "score_influencia": 85,
+  "gremio_principal": "Salud",
+  "tendencia_politica": "Izquierda",
+  "viabilidad_contacto": false,
+  "razon_viabilidad": "Carolina Corcho es una figura clave del Pacto Histórico, partido de izquierda, y su historial como Ministra de Salud bajo el gobierno de Gustavo Petro la alinea con políticas progresistas y reformas estructurales en salud, lo que genera una clara divergencia ideológica con posturas conservadoras moderadas. Su perfil público está marcado por controversias y defensa de reformas que suelen enfrentar oposición de sectores más tradicionales, haciendo estratégicamente inconveniente el contacto desde una perspectiva conservadora moderada.",
+  "riesgo_reputacional": "alto",
+  "temas_clave": [
+    "Reforma a la salud",
+    "Derecho a la salud",
+    "Controversias políticas"
+  ],
+  "noticias_recopiladas": [
+    {
+      "titulo": "La historia de la polémica ministra de Salud, Carolina Corcho, quien puso en jaque al presidente Petro con su reforma y se va del gobierno",
+      "link": "https://www.semana.com/politica/articulo/la-historia-de-la-polemica-ministra-de-salud-carolina-corcho-quien-puso-en-jaque-al-presidente-petro-con-su-reforma-y-se-va-del-gobierno/202320/",
+      "fuente": "Semana",
+      "sentimiento": "negativo",
+      "fecha": "2023-20"
+    },
+    {
+      "titulo": "Escándalo de supuesta corrupción en el MinSalud, ¿qué responde Corcho?",
+      "link": "https://www.elcolombiano.com/colombia/ministerio-de-salud-responde-a-denuncia-sobre-cobro-de-coimas-en-contratos-directora-promocion-johanna-barbosa-LF21176683",
+      "fuente": "El Colombiano",
+      "sentimiento": "negativo",
+      "fecha": "Sin fecha específica"
+    },
+    {
+      "titulo": "Pacientes expresan desacuerdo contra Carolina Corcho, quien señaló que la opinión pública los usa como chantaje",
+      "link": "https://www.eltiempo.com/salud/pacientes-en-desacuerdo-contra-carolina-corcho-tras-senalar-que-la-opinion-publica-los-usa-como-chantaje-3417813",
+      "fuente": "El Tiempo",
+      "sentimiento": "negativo",
+      "fecha": "Sin fecha específica"
+    },
+    {
+      "titulo": "Carolina Corcho confirma que la demanda interpuesta en el CNE contra su aspiración al Senado quedó sin efecto: sigo en firme",
+      "link": "https://www.semana.com/politica/articulo/carolina-corcho-confirma-que-la-demanda-interpuesta-en-el-cne-contra-su-aspiracion-al-senado-quedo-sin-efecto-sigo-en-firme/202609/",
+      "fuente": "Semana",
+      "sentimiento": "positivo",
+      "fecha": "2026-09"
+    }
+  ],
+  "conexiones_detectadas": [
+    "Gustavo Petro",
+    "Pacto Histórico"
+  ],
+  "recomendacion_acercamiento": "Dada su alineación con el Pacto Histórico y posturas de izquierda, no se recomienda un acercamiento directo desde una perspectiva conservadora moderada. En caso de ser necesario por temas legislativos específicos, se sugiere un enfoque indirecto a través de canales formales del Senado, enfocándose en temas técnicos de salud donde pueda haber puntos de convergencia, evitando debates ideológicos y utilizando referidos de colegas senadores con perfil más neutral.",
+  "record_id": "SEN001",
+  "updated_at": "2026-03-28T22:40:43.609258+00:00",
+  "created_at": "2026-03-28T22:40:43.609258+00:00"
+}

@@ -42,6 +42,7 @@ def _save_json(filepath: Path, data: list):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, str(filepath))
+        os.chmod(str(filepath), 0o644)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -138,11 +139,16 @@ def get_group_messages(group_jid: str, date: str = "") -> list:
     return _load_json(filepath)
 
 
-def get_group_messages_range(group_jid: str, days: int = 7) -> list:
+def get_group_messages_range(group_jid: str, days: int = 7, limit: int = 0) -> list:
+    """Obtiene mensajes de un grupo en los ultimos N dias. Limit=0 retorna todos."""
     messages = []
     for i in range(days):
         date = (datetime.now(timezone.utc) - timedelta(days=i)).strftime("%Y-%m-%d")
-        messages.extend(get_group_messages(group_jid, date))
+        day_msgs = get_group_messages(group_jid, date)
+        messages.extend(day_msgs)
+        # Early exit si ya tenemos suficientes mensajes
+        if limit > 0 and len(messages) >= limit:
+            return messages[:limit]
     return messages
 
 
@@ -280,9 +286,12 @@ def get_active_polls() -> list:
         if meta:
             poll_id = meta[0].get("poll_id", "")
             votes_path = dir_path / f"{poll_id}.json"
-            vote_count = len(_load_json(votes_path))
+            # Contar votos sin cargar todo el archivo: leer tamaño y estimar
+            # o cargar solo para conteo (inevitablr con JSON)
+            vote_count = len(_load_json(votes_path)) if votes_path.exists() else 0
             polls.append({**meta[0], "vote_count": vote_count})
-    return sorted(polls, key=lambda p: p.get("created_at", ""), reverse=True)
+    polls.sort(key=lambda p: p.get("created_at", ""), reverse=True)
+    return polls
 
 
 # ---- Audit Log ----
@@ -337,6 +346,22 @@ def save_alert(severity: int, source_group: str, trigger_message: str,
         "status": "new",
     }
     _append_json(filepath, entry)
+
+    # Dispatch to Telegram (fire-and-forget)
+    try:
+        import asyncio
+        from features.notifications import dispatch_alert
+        severity_map = {1: "info", 2: "info", 3: "warning", 4: "critical", 5: "critical"}
+        telegram_alert = {
+            "title": f"Crisis WhatsApp — {source_group}",
+            "message": f"{trigger_message[:300]}\n\nAnalisis: {ai_analysis[:200]}",
+            "severity": severity_map.get(severity, "warning"),
+            "category": "crisis",
+            "timestamp": entry["timestamp"],
+        }
+        asyncio.create_task(dispatch_alert(telegram_alert))
+    except Exception:
+        pass
 
 
 def get_alerts(days: int = 3) -> list:

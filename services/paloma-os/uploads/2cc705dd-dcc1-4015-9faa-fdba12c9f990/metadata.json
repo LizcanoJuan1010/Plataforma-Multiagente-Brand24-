@@ -1,0 +1,13 @@
+{
+  "id": "2cc705dd-dcc1-4015-9faa-fdba12c9f990",
+  "original_name": "test_image.png",
+  "content_type": "image/png",
+  "size": 287,
+  "extracted_text": "[Imagen adjunta: original.png, formato PNG, 100x100px]",
+  "page_count": null,
+  "char_count": 54,
+  "width": 100,
+  "height": 100,
+  "thumbnail_url": "/api/chat/uploads/2cc705dd-dcc1-4015-9faa-fdba12c9f990/thumbnail",
+  "uploaded_at": "2026-03-30T00:18:45.671108+00:00"
+}

@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import { CalendarPlus, X, Check, Loader2 } from "lucide-react";
 import type { ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { ToolPipeline } from "./ToolPipeline";
+import { MessageFileChips } from "./FileAttachment";
 
 const BACKEND = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
@@ -23,6 +24,7 @@ export function ChatMessage({ message, isLast, isStreaming }: ChatMessageProps) 
       <div className="flex justify-end">
         <div className="max-w-[80%] px-4 py-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/20">
           <p className="text-sm text-white whitespace-pre-wrap">{message.content}</p>
+          {message.files && <MessageFileChips files={message.files} />}
         </div>
       </div>
     );

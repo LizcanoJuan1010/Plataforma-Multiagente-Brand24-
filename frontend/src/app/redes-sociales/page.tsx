@@ -1,12 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, RefreshCw } from "lucide-react";
-import { SentimentDonut } from "@/components/redes-sociales/SentimentChart";
+import {
+  SentimentDonut, PlatformBar, SentimentTrend, PlatformRingsGrid,
+} from "@/components/redes-sociales/SentimentChart";
+import { PlatformFilterBar } from "@/components/redes-sociales/PlatformFilterBar";
+import { SourceTypeFilter } from "@/components/redes-sociales/SourceTypeFilter";
+import { CandidateSelector } from "@/components/redes-sociales/CandidateSelector";
+import { CandidateTrendChart } from "@/components/redes-sociales/CandidateTrendChart";
 import { CommentCard } from "@/components/redes-sociales/CommentCard";
 import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
-import type { SocialComment, SocialSettings } from "@/types/social-media";
+import type {
+  SocialComment, SocialSettings, SentimentAggregate, CandidateSentimentPoint,
+} from "@/types/social-media";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
@@ -16,12 +24,92 @@ export default function RedesSocialesDashboard() {
   const [pendingCount, setPendingCount] = useState(0);
   const [settings, setSettings] = useState<SocialSettings | null>(null);
   const [collecting, setCollecting] = useState(false);
+  const [selectedPlatform, setSelectedPlatform] = useState("all");
+  const [days, setDays] = useState(7);
+  const [history, setHistory] = useState<SentimentAggregate[]>([]);
 
+  // Source type / news filtering
+  const [sourceType, setSourceType] = useState<"all" | "social" | "news">("all");
+  const [selectedNewspaper, setSelectedNewspaper] = useState("all");
+  const [newspapers, setNewspapers] = useState<Record<string, number>>({});
+
+  // Multi-candidate timelines
+  const [candidateTimeline, setCandidateTimeline] = useState<CandidateSentimentPoint[]>([]);
+  const [candidates, setCandidates] = useState<Record<string, string>>({});
+  const [selectedCandidates, setSelectedCandidates] = useState<string[]>([
+    "paloma_valencia", "gustavo_petro", "fico_gutierrez",
+  ]);
+
+  // Derived effective source type
+  const effectiveSourceType = selectedPlatform === "news" ? "news"
+    : selectedPlatform !== "all" ? "social"
+    : sourceType;
+
+  // ---- Data fetching (with auto-retry on empty) ----
+
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  // Comments (reactive to all filters)
   useEffect(() => {
-    fetch(`${PALOMA_OS_URL}/api/social/comments?days=7&limit=20`)
+    const params = new URLSearchParams({
+      days: String(days),
+      platform: selectedPlatform,
+      limit: "1000",
+    });
+    if (effectiveSourceType !== "all") params.set("source_type", effectiveSourceType);
+    if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
+      params.set("news_source", selectedNewspaper);
+    }
+    fetch(`${PALOMA_OS_URL}/api/social/comments?${params}`)
       .then((r) => r.json())
-      .then((data) => setStoredComments(Array.isArray(data) ? data : []))
+      .then((data) => {
+        const arr = Array.isArray(data) ? data : [];
+        setStoredComments(arr);
+        // Auto-retry if empty (backend may still be warming up)
+        if (arr.length === 0 && retryCountRef.current < 5) {
+          const delay = 3000 * Math.pow(2, retryCountRef.current);
+          retryCountRef.current += 1;
+          retryTimerRef.current = setTimeout(() => setRetryTick((t) => t + 1), delay);
+        } else if (arr.length > 0) {
+          retryCountRef.current = 0;
+        }
+      })
       .catch(() => {});
+    return () => { if (retryTimerRef.current) clearTimeout(retryTimerRef.current); };
+  }, [selectedPlatform, days, effectiveSourceType, selectedNewspaper, retryTick]);
+
+  // Sentiment history (unfiltered — pre-aggregated)
+  useEffect(() => {
+    fetch(`${PALOMA_OS_URL}/api/social/sentiment?days=${days}`)
+      .then((r) => r.json())
+      .then((data) => setHistory(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [days, retryTick]);
+
+  // Candidate timelines (unfiltered — pre-aggregated)
+  useEffect(() => {
+    fetch(`${PALOMA_OS_URL}/api/social/sentiment/candidates?days=${days}`)
+      .then((r) => r.json())
+      .then((data) => {
+        setCandidates(data.candidates || {});
+        setCandidateTimeline(Array.isArray(data.timeline) ? data.timeline : []);
+      })
+      .catch(() => {});
+  }, [days, retryTick]);
+
+  // News sources (only when news filter active)
+  useEffect(() => {
+    if (effectiveSourceType !== "news") return;
+    fetch(`${PALOMA_OS_URL}/api/social/news-sources?days=${days}`)
+      .then((r) => r.json())
+      .then((data) => setNewspapers(typeof data === "object" && data ? data : {}))
+      .catch(() => {});
+  }, [days, effectiveSourceType]);
+
+  // Pending + settings (once)
+  useEffect(() => {
     fetch(`${PALOMA_OS_URL}/api/social/pending`)
       .then((r) => r.json())
       .then((data) => setPendingCount(Array.isArray(data) ? data.length : 0))
@@ -32,11 +120,126 @@ export default function RedesSocialesDashboard() {
       .catch(() => {});
   }, []);
 
-  const allComments = [...streamComments, ...storedComments];
-  const pos = allComments.filter((c) => c.sentiment === "positive").length;
-  const neg = allComments.filter((c) => c.sentiment === "negative").length;
-  const neu = allComments.filter((c) => c.sentiment === "neutral").length;
-  const crisisCount = allComments.filter((c) => c.is_crisis).length;
+  // ---- Derived data ----
+
+  // Merge streamed + stored, filter stream client-side
+  const filteredStream =
+    selectedPlatform === "all"
+      ? streamComments
+      : streamComments.filter((c) => c.platform === selectedPlatform);
+  const allComments = [...filteredStream, ...storedComments];
+
+  // Single-pass: count sentiment + group by platform in one loop
+  let pos = 0, neg = 0, neu = 0, crisisCount = 0;
+  const byPlatform: Record<string, { positive: number; negative: number; neutral: number }> = {};
+  const platformCounts: Record<string, number> = {};
+  for (const c of allComments) {
+    if (c.sentiment === "positive") pos++;
+    else if (c.sentiment === "negative") neg++;
+    else if (c.sentiment === "neutral") neu++;
+    if (c.is_crisis) crisisCount++;
+    const p = c.platform;
+    if (!byPlatform[p]) byPlatform[p] = { positive: 0, negative: 0, neutral: 0 };
+    byPlatform[p][c.sentiment]++;
+    platformCounts[p] = (platformCounts[p] || 0) + 1;
+  }
+  const total = allComments.length;
+  const pct = (n: number) => (total > 0 ? ((n / total) * 100).toFixed(0) : "0");
+  const platformData = Object.entries(byPlatform).map(([platform, counts]) => ({
+    platform: platform.charAt(0).toUpperCase() + platform.slice(1),
+    ...counts,
+  }));
+
+  // Filtered trend (from comments when filter active, from API when not)
+  const filteredHistory = useMemo<SentimentAggregate[]>(() => {
+    if (selectedPlatform === "all" && effectiveSourceType === "all") return history;
+    const byDate: Record<string, { pos: number; neg: number; neu: number }> = {};
+    for (const c of allComments) {
+      const dateStr = (c.timestamp || c.collected_at || "").slice(0, 10);
+      if (!dateStr) continue;
+      if (!byDate[dateStr]) byDate[dateStr] = { pos: 0, neg: 0, neu: 0 };
+      if (c.sentiment === "positive") byDate[dateStr].pos++;
+      else if (c.sentiment === "negative") byDate[dateStr].neg++;
+      else byDate[dateStr].neu++;
+    }
+    return Object.keys(byDate).sort().map((dateStr) => {
+      const d = byDate[dateStr];
+      const t = d.pos + d.neg + d.neu;
+      return {
+        date: dateStr, positive: d.pos, negative: d.neg, neutral: d.neu, total: t,
+        positive_pct: t ? Math.round((d.pos / t) * 1000) / 10 : 0,
+        negative_pct: t ? Math.round((d.neg / t) * 1000) / 10 : 0,
+        neutral_pct: t ? Math.round((d.neu / t) * 1000) / 10 : 0,
+        updated_at: "",
+      };
+    });
+  }, [allComments, history, selectedPlatform, effectiveSourceType]);
+
+  // Filtered candidate timeline (from comments when filter active)
+  const filteredCandidateTimeline = useMemo<CandidateSentimentPoint[]>(() => {
+    if (selectedPlatform === "all" && effectiveSourceType === "all") return candidateTimeline;
+    const byDateEntity: Record<string, Record<string, { pos: number; neg: number; neu: number }>> = {};
+    for (const c of allComments) {
+      const dateStr = (c.timestamp || c.collected_at || "").slice(0, 10);
+      if (!dateStr || !c.entities?.length) continue;
+      if (!byDateEntity[dateStr]) byDateEntity[dateStr] = {};
+      for (const eid of c.entities) {
+        if (!byDateEntity[dateStr][eid]) byDateEntity[dateStr][eid] = { pos: 0, neg: 0, neu: 0 };
+        if (c.sentiment === "positive") byDateEntity[dateStr][eid].pos++;
+        else if (c.sentiment === "negative") byDateEntity[dateStr][eid].neg++;
+        else byDateEntity[dateStr][eid].neu++;
+      }
+    }
+    const timeline: CandidateSentimentPoint[] = [];
+    for (const dateStr of Object.keys(byDateEntity).sort()) {
+      for (const [eid, counts] of Object.entries(byDateEntity[dateStr])) {
+        const t = counts.pos + counts.neg + counts.neu;
+        if (t === 0) continue;
+        timeline.push({
+          date: dateStr, entity_id: eid,
+          label: candidates[eid] || eid,
+          positive_pct: Math.round((counts.pos / t) * 1000) / 10,
+          negative_pct: Math.round((counts.neg / t) * 1000) / 10,
+          neutral_pct: Math.round((counts.neu / t) * 1000) / 10,
+          total: t,
+        });
+      }
+    }
+    return timeline;
+  }, [allComments, candidateTimeline, selectedPlatform, effectiveSourceType, candidates]);
+
+  // Top comments
+  const topPositive = allComments
+    .filter((c) => c.sentiment === "positive")
+    .sort((a, b) => b.sentiment_score - a.sentiment_score)
+    .slice(0, 5);
+  const topNegative = allComments
+    .filter((c) => c.sentiment === "negative")
+    .sort((a, b) => b.sentiment_score - a.sentiment_score)
+    .slice(0, 5);
+
+  // ---- Handlers ----
+
+  const handlePlatformChange = useCallback((p: string) => {
+    setSelectedPlatform(p);
+    if (p !== "all") {
+      setSourceType("all");
+      setSelectedNewspaper("all");
+    }
+  }, []);
+
+  const handleSourceTypeChange = useCallback((st: "all" | "social" | "news") => {
+    setSourceType(st);
+    setSelectedNewspaper("all");
+  }, []);
+
+  const handleCandidateToggle = useCallback((entityId: string) => {
+    setSelectedCandidates((prev) =>
+      prev.includes(entityId)
+        ? prev.filter((id) => id !== entityId)
+        : [...prev, entityId]
+    );
+  }, []);
 
   const handleCollect = async () => {
     setCollecting(true);
@@ -44,11 +247,23 @@ export default function RedesSocialesDashboard() {
       const res = await fetch(`${PALOMA_OS_URL}/api/social/collect?query=Paloma+Valencia`, { method: "POST" });
       const data = await res.json();
       if (data.comments) {
-        setStoredComments((prev) => [...data.comments, ...prev].slice(0, 50));
+        setStoredComments((prev) => [...data.comments, ...prev].slice(0, 500));
       }
     } catch {}
     setCollecting(false);
   };
+
+  // ---- Visibility flags ----
+  const showSourceTypeFilter = selectedPlatform === "all";
+  const showPlatformRings = effectiveSourceType !== "news" && selectedPlatform === "all" && Object.keys(byPlatform).length > 0;
+
+  const stats = [
+    { label: "Total", value: total, color: "#3B82F6", showPct: false },
+    { label: "Positivos", value: pos, color: "#10B981", showPct: true },
+    { label: "Negativos", value: neg, color: "#EF4444", showPct: true },
+    { label: "Neutros", value: neu, color: "#6B7280", showPct: true },
+    { label: "Crisis", value: crisisCount, color: "#F59E0B", showPct: false },
+  ];
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -59,7 +274,7 @@ export default function RedesSocialesDashboard() {
             Redes Sociales
           </h1>
           <p className="text-sm text-campaign-text-sec dark:text-slate-400 mt-1">
-            Monitoreo, sentimiento y respuestas en todas las plataformas
+            Monitoreo, sentimiento y tendencias en todas las plataformas
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -88,76 +303,227 @@ export default function RedesSocialesDashboard() {
         </div>
       )}
 
+      {/* Filter bar */}
+      <PlatformFilterBar
+        selectedPlatform={selectedPlatform}
+        onPlatformChange={handlePlatformChange}
+        selectedDays={days}
+        onDaysChange={setDays}
+        platformCounts={platformCounts}
+      />
+
+      {/* Source type filter (only when platform is "all") */}
+      {showSourceTypeFilter && (
+        <SourceTypeFilter
+          sourceType={sourceType}
+          onSourceTypeChange={handleSourceTypeChange}
+          selectedNewspaper={selectedNewspaper}
+          onNewspaperChange={setSelectedNewspaper}
+          newspapers={newspapers}
+        />
+      )}
+
       {/* Stats Grid */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        {[
-          { label: "Total", value: allComments.length, color: "#3B82F6" },
-          { label: "Positivos", value: pos, color: "#10B981" },
-          { label: "Negativos", value: neg, color: "#EF4444" },
-          { label: "Neutros", value: neu, color: "#6B7280" },
-          { label: "Crisis", value: crisisCount, color: "#F59E0B" },
-        ].map((stat) => (
+        {stats.map((stat) => (
           <div
             key={stat.label}
-            className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4"
+            className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4 relative overflow-hidden"
           >
+            <div
+              className="absolute left-0 top-0 bottom-0 w-1 rounded-l-2xl"
+              style={{ backgroundColor: stat.color }}
+            />
             <span className="text-[10px] font-bold uppercase tracking-wider text-campaign-text-sec dark:text-slate-500">
               {stat.label}
             </span>
             <p className="text-2xl font-black mt-1" style={{ color: stat.color }}>
               {stat.value}
             </p>
+            {stat.showPct && (
+              <span className="text-[10px] font-semibold text-campaign-text-sec dark:text-slate-500">
+                {pct(stat.value)}% del total
+              </span>
+            )}
           </div>
         ))}
       </div>
 
-      {/* Main content: Donut + Recent comments */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Sentiment Donut */}
+      {/* Sentiment Donut + Platform Bar */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
-          <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500 mb-4">
-            Sentimiento
-          </h3>
+          <div className="flex items-center gap-2 mb-4">
+            <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
+            <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
+              Distribucion General
+            </h3>
+          </div>
           <SentimentDonut positive={pos} negative={neg} neutral={neu} />
-          <div className="flex justify-center gap-4 mt-4">
+          <div className="grid grid-cols-3 gap-2 mt-4">
             {[
-              { label: "Positivo", color: "#10B981" },
-              { label: "Negativo", color: "#EF4444" },
-              { label: "Neutro", color: "#6B7280" },
+              { label: "Positivo", value: pos, color: "#10B981" },
+              { label: "Negativo", value: neg, color: "#EF4444" },
+              { label: "Neutro", value: neu, color: "#6B7280" },
             ].map((item) => (
-              <div key={item.label} className="flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: item.color }} />
-                <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">{item.label}</span>
+              <div key={item.label} className="text-center">
+                <div className="flex items-center justify-center gap-1">
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: item.color }} />
+                  <span className="text-lg font-black" style={{ color: item.color }}>
+                    {item.value}
+                  </span>
+                </div>
+                <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
+                  {item.label} · {pct(item.value)}%
+                </span>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Recent comments feed */}
-        <div className="lg:col-span-2 space-y-3">
+        <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
+            <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
+              Por Plataforma
+            </h3>
+          </div>
+          <PlatformBar data={platformData} />
+        </div>
+      </div>
+
+      {/* Platform Rings (only when viewing all, not news-only) */}
+      {showPlatformRings && (
+        <div>
+          <div className="flex items-center gap-2 mb-3">
+            <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
+            <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
+              Sentimiento por Plataforma
+            </h3>
+          </div>
+          <PlatformRingsGrid data={byPlatform} />
+        </div>
+      )}
+
+      {/* Candidate Sentiment Trend */}
+      <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <div className="w-0.5 h-4 bg-violet-500 rounded-full" />
           <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
-            Menciones Recientes
+            Tendencia por Candidato ({days === 1 ? "24h" : `${days} dias`})
           </h3>
-          {allComments.length === 0 ? (
-            <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-8 text-center">
-              <p className="text-sm text-campaign-text-sec dark:text-slate-500">
-                No hay menciones aun. Haz clic en &quot;Recolectar&quot; para buscar menciones.
-              </p>
-            </div>
+        </div>
+        <CandidateSelector
+          candidates={candidates}
+          selected={selectedCandidates}
+          onToggle={handleCandidateToggle}
+        />
+        <div className="mt-4">
+          <CandidateTrendChart
+            timeline={filteredCandidateTimeline}
+            candidates={candidates}
+            selectedCandidates={selectedCandidates}
+          />
+        </div>
+      </div>
+
+      {/* General Sentiment Trend */}
+      <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
+          <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
+            Tendencia General ({days === 1 ? "24h" : `${days}d`})
+          </h3>
+        </div>
+        <SentimentTrend data={filteredHistory} />
+      </div>
+
+      {/* Top Positive / Negative comments */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <div className="w-0.5 h-4 bg-emerald-400 rounded-full" />
+            <h3 className="text-sm font-black uppercase tracking-[0.15em] text-emerald-400/60">
+              Top Comentarios Positivos
+            </h3>
+          </div>
+          {topPositive.length === 0 ? (
+            <p className="text-xs text-campaign-text-sec dark:text-slate-500">Sin datos</p>
           ) : (
-            allComments.slice(0, 10).map((comment) => (
-              <CommentCard key={comment.id} comment={comment} />
-            ))
+            <div className="space-y-3">
+              {topPositive.map((c, idx) => (
+                <div key={`pos-${c.id}-${idx}`} className="text-xs">
+                  <span className="font-bold text-campaign-text dark:text-slate-300">@{c.author}</span>
+                  <span className="text-campaign-text-sec dark:text-slate-500 ml-2">
+                    [{c.platform === "news" ? (c.news_source || "Noticias") : c.platform}]
+                  </span>
+                  <p className="text-campaign-text dark:text-slate-400 mt-0.5 line-clamp-2">{c.text}</p>
+                </div>
+              ))}
+            </div>
           )}
-          {allComments.length > 10 && (
+        </div>
+
+        <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <div className="w-0.5 h-4 bg-red-400 rounded-full" />
+            <h3 className="text-sm font-black uppercase tracking-[0.15em] text-red-400/60">
+              Top Comentarios Negativos
+            </h3>
+          </div>
+          {topNegative.length === 0 ? (
+            <p className="text-xs text-campaign-text-sec dark:text-slate-500">Sin datos</p>
+          ) : (
+            <div className="space-y-3">
+              {topNegative.map((c, idx) => (
+                <div key={`neg-${c.id}-${idx}`} className="text-xs">
+                  <span className="font-bold text-campaign-text dark:text-slate-300">@{c.author}</span>
+                  <span className="text-campaign-text-sec dark:text-slate-500 ml-2">
+                    [{c.platform === "news" ? (c.news_source || "Noticias") : c.platform}]
+                  </span>
+                  <p className="text-campaign-text dark:text-slate-400 mt-0.5 line-clamp-2">{c.text}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Recent comments feed */}
+      <div>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
+            <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
+              Menciones Recientes
+            </h3>
+            {total > 0 && (
+              <span className="text-[10px] font-semibold text-campaign-text-sec dark:text-slate-500 bg-gray-100 dark:bg-[#1e3054] px-2 py-0.5 rounded-full">
+                {Math.min(10, total)} de {total}
+              </span>
+            )}
+          </div>
+          {total > 10 && (
             <Link
               href="/redes-sociales/menciones"
-              className="block text-center text-xs font-bold text-campaign-primary hover:underline py-2"
+              className="text-xs font-bold text-campaign-primary hover:underline"
             >
-              Ver todas las menciones ({allComments.length})
+              Ver todas
             </Link>
           )}
         </div>
+        {allComments.length === 0 ? (
+          <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-8 text-center">
+            <p className="text-sm text-campaign-text-sec dark:text-slate-500">
+              No hay menciones aun. Haz clic en &quot;Recolectar&quot; para buscar menciones.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {allComments.slice(0, 10).map((comment) => (
+              <CommentCard key={comment.id} comment={comment} />
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

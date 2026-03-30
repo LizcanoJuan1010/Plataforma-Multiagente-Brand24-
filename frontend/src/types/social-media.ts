@@ -1,6 +1,8 @@
+export type Platform = "twitter" | "instagram" | "facebook" | "tiktok" | "youtube" | "linkedin" | "news" | "unknown";
+
 export interface SocialComment {
   id: string;
-  platform: "twitter" | "instagram" | "facebook" | "tiktok" | "youtube" | "linkedin" | "unknown";
+  platform: Platform;
   author: string;
   text: string;
   url: string;
@@ -15,6 +17,9 @@ export interface SocialComment {
   keyword: string;
   timestamp: string;
   collected_at: string;
+  source_type?: "social" | "news";
+  news_source?: string;
+  entities?: string[];
 }
 
 export interface PendingResponse {
@@ -43,6 +48,21 @@ export interface SentimentAggregate {
   negative_pct: number;
   neutral_pct: number;
   updated_at: string;
+}
+
+export interface CandidateSentimentPoint {
+  date: string;
+  entity_id: string;
+  label: string;
+  positive_pct: number;
+  negative_pct: number;
+  neutral_pct: number;
+  total: number;
+}
+
+export interface CandidateSentimentResponse {
+  candidates: Record<string, string>;
+  timeline: CandidateSentimentPoint[];
 }
 
 export interface SocialSettings {

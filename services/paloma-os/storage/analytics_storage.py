@@ -45,6 +45,7 @@ def _save_json(filepath: Path, data):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, str(filepath))
+        os.chmod(str(filepath), 0o644)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)

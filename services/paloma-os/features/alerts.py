@@ -5,6 +5,7 @@ en la plataforma Next.js via el proxy de rewrites.
 Optimizado: cache en memoria, orden descendente pre-computado, O(1) lookups por ID.
 MongoDB primary, JSON fallback si no hay conexion.
 """
+import asyncio
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -51,6 +52,7 @@ def _save_alerts_json(alerts: list[dict]) -> None:
     trimmed = alerts[:MAX_ALERTS]
     path = _alerts_file()
     path.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.chmod(0o644)
     _alerts_cache = trimmed
     _unread_count = sum(1 for a in trimmed if not a.get("read"))
 
@@ -131,6 +133,13 @@ async def create_alert(
         "severity": severity,
         "category": category,
     })
+
+    # Dispatch to notification channels (fire-and-forget)
+    try:
+        from features.notifications import dispatch_alert
+        asyncio.create_task(dispatch_alert(alert))
+    except Exception:
+        pass  # Never block alert creation
 
     return alert
 

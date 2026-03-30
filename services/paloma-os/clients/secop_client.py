@@ -18,6 +18,9 @@ from config import (
     SECOP2_PROCESSES_DATASET,
     SECOP1_CONTRACTS_DATASET,
     PACO_DATASET,
+    SIIF_DATASET,
+    SPI_DATASET,
+    CHIP_DATASET,
 )
 
 BASE_URL = "https://www.datos.gov.co/resource/{dataset_id}.json"
@@ -348,3 +351,141 @@ async def search_paco(
     }
 
     return await _query_socrata(PACO_DATASET, params)
+
+
+# ---- SIIF Nacion (Ejecucion Presupuestal) ----
+
+async def search_siif(
+    entity: str = None,
+    sector: str = None,
+    year: int = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """
+    Consulta ejecucion presupuestal del SIIF Nacion en datos.gov.co.
+
+    Args:
+        entity: Nombre (parcial) de la entidad.
+        sector: Sector presupuestal (ej. 'Educacion', 'Defensa').
+        year: Vigencia fiscal.
+        limit: Maximo de resultados.
+        offset: Desplazamiento para paginacion.
+
+    Returns:
+        Lista de registros de ejecucion presupuestal.
+    """
+    conditions = []
+    if entity:
+        conditions.append(f"upper(entidad) like upper('%{_escape_soql(entity)}%')")
+    if sector:
+        conditions.append(f"upper(sector) like upper('%{_escape_soql(sector)}%')")
+    if year is not None:
+        conditions.append(f"vigencia = '{_escape_soql(str(year))}'")
+
+    params = {
+        "$where": " AND ".join(conditions) if conditions else None,
+        "$order": "vigencia DESC",
+        "$limit": str(limit),
+        "$offset": str(offset),
+    }
+    return await _query_socrata(SIIF_DATASET, params)
+
+
+async def get_recent_siif(hours: int = 96, limit: int = 100) -> list[dict]:
+    """Obtiene registros SIIF recientes (por fecha de actualizacion)."""
+    date_from = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+    params = {
+        "$where": f":updated_at >= '{_escape_soql(date_from)}'",
+        "$order": ":updated_at DESC",
+        "$limit": str(limit),
+    }
+    return await _query_socrata(SIIF_DATASET, params)
+
+
+# ---- SPI (Proyectos de Inversion SGR) ----
+
+async def search_spi(
+    entity: str = None,
+    department: str = None,
+    status: str = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """
+    Consulta proyectos de inversion publica (SGR) en datos.gov.co.
+
+    Args:
+        entity: Nombre (parcial) de la entidad ejecutora.
+        department: Departamento.
+        status: Estado del proyecto.
+        limit: Maximo de resultados.
+        offset: Desplazamiento para paginacion.
+
+    Returns:
+        Lista de proyectos de inversion.
+    """
+    conditions = []
+    if entity:
+        conditions.append(f"upper(entidad_ejecutora) like upper('%{_escape_soql(entity)}%')")
+    if department:
+        conditions.append(f"upper(departamento) like upper('%{_escape_soql(department)}%')")
+    if status:
+        conditions.append(f"upper(estado) like upper('%{_escape_soql(status)}%')")
+
+    params = {
+        "$where": " AND ".join(conditions) if conditions else None,
+        "$order": "valor_total_proyecto DESC",
+        "$limit": str(limit),
+        "$offset": str(offset),
+    }
+    return await _query_socrata(SPI_DATASET, params)
+
+
+async def get_recent_spi(hours: int = 96, limit: int = 100) -> list[dict]:
+    """Obtiene proyectos SPI actualizados recientemente."""
+    date_from = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+    params = {
+        "$where": f":updated_at >= '{_escape_soql(date_from)}'",
+        "$order": ":updated_at DESC",
+        "$limit": str(limit),
+    }
+    return await _query_socrata(SPI_DATASET, params)
+
+
+# ---- CHIP (Entidades Contables Territoriales) ----
+
+async def search_chip(
+    entity: str = None,
+    department: str = None,
+    year: int = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict]:
+    """
+    Consulta entidades registradas en el CHIP (Contaduria General).
+
+    Args:
+        entity: Nombre (parcial) de la entidad o razon social.
+        department: Departamento.
+        year: Ano de reporte.
+        limit: Maximo de resultados.
+        offset: Desplazamiento para paginacion.
+
+    Returns:
+        Lista de entidades registradas en CHIP.
+    """
+    conditions = []
+    if entity:
+        conditions.append(f"upper(raz_n_social) like upper('%{_escape_soql(entity)}%')")
+    if department:
+        conditions.append(f"upper(departamento) like upper('%{_escape_soql(department)}%')")
+    if year is not None:
+        conditions.append(f"a_o = '{_escape_soql(str(year))}'")
+
+    params = {
+        "$where": " AND ".join(conditions) if conditions else None,
+        "$limit": str(limit),
+        "$offset": str(offset),
+    }
+    return await _query_socrata(CHIP_DATASET, params)

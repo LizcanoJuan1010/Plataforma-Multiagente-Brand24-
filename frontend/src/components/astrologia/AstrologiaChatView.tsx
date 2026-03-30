@@ -1,0 +1,567 @@
+"use client";
+
+import { useState, useRef, useEffect } from "react";
+import { Send, Trash2, Sparkles } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import type { AgentStep, ToolExecution } from "@/types/paloma-os";
+import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
+import { useFileUpload } from "@/hooks/useFileUpload";
+import {
+  FileAttachmentButton,
+  FilePreviewList,
+  DropZone,
+  MessageFileChips,
+} from "../paloma-os/FileAttachment";
+
+// ─── Tool Icons ───
+
+const TOOL_ICONS: Record<string, string> = {
+  web_search: "M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z",
+  save_memory: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2",
+  ephemeris_natal: "M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z",
+  ephemeris_transits: "M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z",
+  ephemeris_synastry: "M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z",
+  ephemeris_horary: "M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+  ephemeris_daily: "M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z",
+};
+
+const DEFAULT_TOOL_ICON = "M13 10V3L4 14h7v7l9-11h-7z";
+
+// ─── Animated Tool Item ───
+
+function AnimatedToolItem({ tool, index }: { tool: ToolExecution; index: number }) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), index * 80);
+    return () => clearTimeout(timer);
+  }, [index]);
+
+  return (
+    <div
+      className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs transition-all duration-300 ${
+        visible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-3"
+      } ${
+        tool.status === "running"
+          ? "bg-purple-500/5 border border-purple-500/20"
+          : "bg-green-500/5 border border-green-500/15"
+      }`}
+    >
+      <div className="shrink-0">
+        {tool.status === "running" ? (
+          <div className="w-3.5 h-3.5 border-[1.5px] border-purple-400 border-t-transparent rounded-full animate-spin" />
+        ) : (
+          <svg className="w-3.5 h-3.5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+        )}
+      </div>
+      <svg className="w-3 h-3 text-slate-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.5}>
+        <path strokeLinecap="round" strokeLinejoin="round" d={TOOL_ICONS[tool.name] || DEFAULT_TOOL_ICON} />
+      </svg>
+      <span className="font-medium text-slate-300">{tool.label}</span>
+      {tool.status === "done" && tool.chars > 0 && (
+        <span className="text-slate-600 ml-auto">{tool.chars.toLocaleString()} chars</span>
+      )}
+    </div>
+  );
+}
+
+// ─── Agent Pipeline Card ───
+
+function AgentPipelineCard({
+  step,
+  isLast,
+  isStreaming,
+}: {
+  step: AgentStep;
+  isLast: boolean;
+  isStreaming: boolean;
+}) {
+  const [visible, setVisible] = useState(false);
+  const showCursor = step.status === "active" && isStreaming;
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 100);
+    return () => clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      className={`transition-all duration-500 ease-out ${
+        visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3"
+      }`}
+    >
+      <div
+        className="rounded-xl border overflow-hidden"
+        style={{
+          borderColor: `${step.agent_color}30`,
+          backgroundColor: `${step.agent_color}08`,
+        }}
+      >
+        {/* Agent Header */}
+        <div
+          className="flex items-center gap-3 px-4 py-3 border-b"
+          style={{ borderColor: `${step.agent_color}20` }}
+        >
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-lg shrink-0"
+            style={{ backgroundColor: `${step.agent_color}20` }}
+          >
+            {step.agent_emoji}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white">{step.agent_name}</span>
+              {step.status === "active" && (
+                <span
+                  className="w-2 h-2 rounded-full animate-pulse"
+                  style={{ backgroundColor: step.agent_color }}
+                />
+              )}
+              {step.status === "completed" && (
+                <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+              )}
+              {step.status === "pending" && (
+                <span className="text-[10px] text-slate-500 font-medium px-1.5 py-0.5 rounded bg-slate-800">
+                  en espera
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-400 truncate">{step.task}</p>
+          </div>
+        </div>
+
+        {/* Tools */}
+        {step.tools.length > 0 && (
+          <div className="px-4 py-2 space-y-1.5">
+            {step.tools.map((tool, i) => (
+              <AnimatedToolItem key={`${tool.name}-${i}`} tool={tool} index={i} />
+            ))}
+          </div>
+        )}
+
+        {/* Response */}
+        {step.response && (
+          <div className="px-4 py-3 border-t" style={{ borderColor: `${step.agent_color}15` }}>
+            {!isLast && step.status === "completed" ? (
+              <CollapsibleResponse response={step.response} agentColor={step.agent_color} />
+            ) : (
+              <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-pre:bg-[#080E1A] prose-pre:border prose-pre:border-[#1e3054] prose-code:text-purple-300">
+                <ReactMarkdown skipHtml>{step.response}</ReactMarkdown>
+                {showCursor && <TypingCursor />}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Active but no response yet */}
+        {step.status === "active" && !step.response && step.tools.length === 0 && (
+          <div className="px-4 py-3">
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <div className="w-3 h-3 border-[1.5px] border-purple-400 border-t-transparent rounded-full animate-spin" />
+              <span>Consultando los astros...</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Connector line to next agent */}
+      {!isLast && step.status === "completed" && (
+        <div className="flex justify-center py-1">
+          <div className="w-px h-6 border-l-2 border-dashed border-slate-700" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── Collapsible Response ───
+
+function CollapsibleResponse({ response, agentColor }: { response: string; agentColor: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const preview = response.slice(0, 200).replace(/\n/g, " ");
+  const isLong = response.length > 200;
+
+  if (expanded) {
+    return (
+      <div>
+        <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
+          <ReactMarkdown skipHtml>{response}</ReactMarkdown>
+        </div>
+        <button
+          onClick={() => setExpanded(false)}
+          className="mt-2 text-[10px] font-bold transition-colors"
+          style={{ color: agentColor }}
+        >
+          Ver menos
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <p className="text-xs text-slate-400 leading-relaxed">
+        {preview}
+        {isLong && "..."}
+      </p>
+      {isLong && (
+        <button
+          onClick={() => setExpanded(true)}
+          className="mt-1 text-[10px] font-bold transition-colors"
+          style={{ color: agentColor }}
+        >
+          Ver respuesta completa
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── Typing Cursor ───
+
+function TypingCursor() {
+  return (
+    <span className="inline-flex items-center ml-1 align-middle">
+      <span
+        className="inline-block w-[3px] h-[18px] rounded-full bg-purple-400"
+        style={{ animation: "typing-blink 0.8s ease-in-out infinite" }}
+      />
+      <style jsx>{`
+        @keyframes typing-blink {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.15; }
+        }
+      `}</style>
+    </span>
+  );
+}
+
+// ─── Plan Header ───
+
+function PlanHeader({ steps }: { steps: AgentStep[] }) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 50);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (steps.length <= 1) return null;
+
+  const completedCount = steps.filter((s) => s.status === "completed").length;
+
+  return (
+    <div
+      className={`flex items-center gap-2 mb-3 transition-all duration-400 ${
+        visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"
+      }`}
+    >
+      <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-purple-500/10 border border-purple-500/20">
+        <Sparkles size={11} className="text-purple-400" />
+        <span className="text-[11px] font-bold text-purple-300">
+          Plan: {steps.length} agentes
+        </span>
+      </div>
+      <div className="flex items-center gap-1">
+        {steps.map((s, i) => (
+          <div key={s.agent_id} className="flex items-center gap-1">
+            <span
+              className={`text-sm transition-all duration-300 ${
+                s.status === "pending" ? "grayscale opacity-40" : ""
+              }`}
+            >
+              {s.agent_emoji}
+            </span>
+            {i < steps.length - 1 && (
+              <svg className="w-3 h-3 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+            )}
+          </div>
+        ))}
+      </div>
+      {completedCount > 0 && completedCount < steps.length && (
+        <span className="text-[10px] text-slate-500 ml-auto">
+          {completedCount}/{steps.length}
+        </span>
+      )}
+    </div>
+  );
+}
+
+// ─── Orchestration Flow Diagram ───
+
+function OrchestrationDiagram() {
+  const agents = [
+    { emoji: "⭐", name: "URANIA", desc: "Carta Natal", color: "#818CF8" },
+    { emoji: "\u23F3", name: "KRONOS", desc: "Transitos", color: "#38BDF8" },
+    { emoji: "\uD83D\uDC95", name: "EROS", desc: "Sinastria", color: "#F472B6" },
+    { emoji: "\u2600\uFE0F", name: "HELIOS", desc: "Asesor Diario", color: "#FBBF24" },
+    { emoji: "\uD83C\uDF0D", name: "GAIA", desc: "Astrologia Mundial", color: "#34D399" },
+    { emoji: "\uD83C\uDCCF", name: "PYTHIA", desc: "Horaria & Electiva", color: "#A78BFA" },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* HERMES */}
+      <div className="flex justify-center">
+        <div className="px-4 py-2 rounded-xl border border-purple-500/30 bg-purple-500/10 text-center">
+          <span className="text-lg">{"\uD83D\uDD2E"}</span>
+          <p className="text-xs font-bold text-purple-300 mt-1">HERMES</p>
+          <p className="text-[10px] text-slate-500">Orquestador</p>
+        </div>
+      </div>
+
+      {/* Arrow */}
+      <div className="flex justify-center">
+        <div className="w-px h-4 bg-slate-600" />
+      </div>
+
+      {/* Agents Grid */}
+      <div className="grid grid-cols-3 gap-2">
+        {agents.map((a) => (
+          <div
+            key={a.name}
+            className="px-2 py-2 rounded-lg border text-center"
+            style={{ borderColor: `${a.color}30`, backgroundColor: `${a.color}08` }}
+          >
+            <span className="text-sm">{a.emoji}</span>
+            <p className="text-[10px] font-bold mt-0.5" style={{ color: a.color }}>{a.name}</p>
+            <p className="text-[9px] text-slate-500">{a.desc}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Main Component ───
+
+export function AstrologiaChatView() {
+  const [inputText, setInputText] = useState("");
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const userScrolledRef = useRef(false);
+
+  const {
+    messages,
+    isStreaming,
+    thinkingText,
+    agentSteps,
+    sendMessage,
+    clearMessages,
+  } = useOrchestratorChat({ endpoint: "/api/chat/astrology/stream" });
+
+  const {
+    files: uploadedFiles,
+    addFiles,
+    removeFile,
+    clearFiles,
+    getFileIds,
+    getFileAttachments,
+    handlePaste,
+    hasFiles,
+    isUploading,
+    canAttachMore,
+  } = useFileUpload();
+
+  useEffect(() => {
+    if (!userScrolledRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, thinkingText, agentSteps]);
+
+  const handleScroll = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    userScrolledRef.current = !atBottom;
+  };
+
+  const handleSend = () => {
+    const text = inputText.trim();
+    if (!text || isStreaming || isUploading) return;
+    const fileIds = getFileIds();
+    const fileAttachments = getFileAttachments();
+    setInputText("");
+    userScrolledRef.current = false;
+    sendMessage(text, fileIds, fileAttachments);
+    clearFiles();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    }
+  };
+
+  return (
+    <DropZone onDrop={addFiles} disabled={isStreaming || !canAttachMore}>
+      {/* Header */}
+      <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-[#1e3054] bg-[#0B1120]">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-gradient-to-br from-purple-500/20 to-amber-500/20 border border-purple-500/30">
+            <Sparkles size={14} className="text-purple-400" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-white truncate">Consulta Astrologica</h2>
+            <p className="text-[10px] text-slate-500 truncate">
+              7 agentes especializados en astrologia profesional
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {messages.length > 0 && (
+            <button
+              onClick={clearMessages}
+              className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+              title="Limpiar chat"
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Messages */}
+      <div
+        ref={containerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-5 py-4 space-y-5"
+      >
+        {messages.length === 0 && !isStreaming && (
+          <div className="flex items-center justify-center h-full">
+            <div className="text-center max-w-md">
+              <div className="w-16 h-16 rounded-2xl mx-auto mb-5 flex items-center justify-center bg-gradient-to-br from-purple-500/10 to-amber-500/10 border border-purple-500/20">
+                <Sparkles size={28} className="text-purple-400" />
+              </div>
+              <p className="text-base text-white font-bold mb-2">Consulta Astrologica</p>
+              <p className="text-sm text-slate-500 mb-6">
+                Pregunta lo que necesites y HERMES activara los agentes astrologicos especializados
+              </p>
+
+              {/* Orchestration diagram */}
+              <div className="mb-6">
+                <OrchestrationDiagram />
+              </div>
+
+              <div className="flex flex-wrap justify-center gap-2">
+                {[
+                  { emoji: "\u2B50", text: "Calcula mi carta natal" },
+                  { emoji: "\u23F3", text: "Transitos de hoy" },
+                  { emoji: "\uD83D\uDC95", text: "Compatibilidad de pareja" },
+                  { emoji: "\uD83C\uDCCF", text: "Mejor momento para iniciar un proyecto" },
+                ].map((s) => (
+                  <button
+                    key={s.text}
+                    onClick={() => setInputText(s.text)}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0f1729] border border-[#1e3054] text-xs text-slate-400 hover:text-white hover:border-purple-500/30 transition-all"
+                  >
+                    <span>{s.emoji}</span>
+                    <span>{s.text}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {messages.map((msg, i) => {
+          if (msg.role === "user") {
+            return (
+              <div key={i} className="flex justify-end">
+                <div className="max-w-[80%] px-4 py-3 rounded-2xl bg-purple-500/10 border border-purple-500/20">
+                  <p className="text-sm text-white whitespace-pre-wrap">{msg.content}</p>
+                  {msg.files && <MessageFileChips files={msg.files} />}
+                </div>
+              </div>
+            );
+          }
+
+          const steps = msg.agentSteps || [];
+          const isCurrentResponse = i === messages.length - 1 && isStreaming;
+
+          if (steps.length === 0 && !msg.content) return null;
+
+          return (
+            <div key={i} className="space-y-2">
+              <PlanHeader steps={steps} />
+              {steps.map((step, si) => (
+                <AgentPipelineCard
+                  key={`${step.agent_id}-${si}`}
+                  step={step}
+                  isLast={si === steps.length - 1}
+                  isStreaming={isCurrentResponse}
+                />
+              ))}
+            </div>
+          );
+        })}
+
+        {/* Live pipeline */}
+        {isStreaming && agentSteps.length > 0 && messages.length > 0 && !messages[messages.length - 1]?.agentSteps?.length && (
+          <div className="space-y-2">
+            <PlanHeader steps={agentSteps} />
+            {agentSteps.map((step, si) => (
+              <AgentPipelineCard
+                key={`live-${step.agent_id}-${si}`}
+                step={step}
+                isLast={si === agentSteps.length - 1}
+                isStreaming={true}
+              />
+            ))}
+          </div>
+        )}
+
+        {thinkingText && (
+          <div className="flex items-center gap-2 text-xs text-purple-300">
+            <div className="w-3 h-3 border-[1.5px] border-purple-400 border-t-transparent rounded-full animate-spin" />
+            <span>{thinkingText}</span>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+
+      {/* Input */}
+      <div className="shrink-0 px-5 py-3 border-t border-[#1e3054] bg-[#0B1120]">
+        <div className="max-w-3xl mx-auto space-y-2">
+          {/* File previews */}
+          {hasFiles && (
+            <FilePreviewList files={uploadedFiles} onRemove={removeFile} />
+          )}
+
+          {/* Input row */}
+          <div className="flex items-end gap-2">
+            <FileAttachmentButton
+              onFilesSelected={addFiles}
+              disabled={isStreaming}
+              canAttachMore={canAttachMore}
+            />
+            <textarea
+              value={inputText}
+              onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              placeholder="Pregunta sobre tu carta natal, transitos, compatibilidad..."
+              rows={1}
+              className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-purple-500/50 resize-none max-h-32"
+              style={{ minHeight: "44px" }}
+            />
+            <button
+              onClick={handleSend}
+              disabled={!inputText.trim() || isStreaming || isUploading}
+              className="shrink-0 w-10 h-10 rounded-xl bg-purple-500 hover:bg-purple-400 disabled:bg-slate-700 disabled:text-slate-500 text-white flex items-center justify-center transition-colors"
+            >
+              <Send size={16} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </DropZone>
+  );
+}

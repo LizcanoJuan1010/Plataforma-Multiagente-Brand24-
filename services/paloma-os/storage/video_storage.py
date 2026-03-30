@@ -38,6 +38,7 @@ def _save_json(path: Path, data: list):
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, str(path))
+        os.chmod(str(path), 0o644)
     except Exception:
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
@@ -79,11 +80,192 @@ def create_video_brief(
 
 
 def get_video_briefs(platform: str = None, limit: int = 20) -> list[dict]:
-    """Obtiene briefs filtrados opcionalmente por plataforma."""
+    """Obtiene briefs filtrados opcionalmente por plataforma.
+    Single-pass: filtra durante iteracion, usa heapq para top-N sin sort completo."""
+    import heapq
     briefs = _load_json(BRIEFS_FILE)
-    if platform:
-        briefs = [b for b in briefs if b.get("platform") == platform]
-    return sorted(briefs, key=lambda x: x.get("created_at", ""), reverse=True)[:limit]
+    if not briefs:
+        return []
+    # Single-pass filter + heapq nlargest para O(n + limit*log(limit)) vs O(n*log(n))
+    filtered = (b for b in briefs if not platform or b.get("platform") == platform)
+    return heapq.nlargest(limit, filtered, key=lambda x: x.get("created_at", ""))
+
+
+def get_video_brief_by_id(brief_id: str) -> dict | None:
+    """Obtiene un brief por su ID."""
+    briefs = _load_json(BRIEFS_FILE)
+    for b in briefs:
+        if b.get("id") == brief_id:
+            return b
+    return None
+
+
+def update_video_brief_status(brief_id: str, status: str) -> dict | None:
+    """Actualiza el status de un brief (draft → approved / rejected)."""
+    briefs = _load_json(BRIEFS_FILE)
+    for b in briefs:
+        if b.get("id") == brief_id:
+            b["status"] = status
+            b["status_updated_at"] = datetime.now(timezone.utc).isoformat()
+            _save_json(BRIEFS_FILE, briefs)
+            return b
+    return None
+
+
+def approve_video_brief(brief_id: str) -> dict | None:
+    return update_video_brief_status(brief_id, "approved")
+
+
+def reject_video_brief(brief_id: str) -> dict | None:
+    return update_video_brief_status(brief_id, "rejected")
+
+
+# ---- Video Generation Tasks ----
+
+GENERATIONS_FILE = VIDEO_DATA_DIR / "video_generations.json"
+
+
+def create_video_generation_task(brief_id: str, prompt: str) -> dict:
+    """Crea una tarea de generación de video."""
+    tasks = _load_json(GENERATIONS_FILE)
+    task = {
+        "id": str(uuid.uuid4())[:8],
+        "brief_id": brief_id,
+        "prompt": prompt,
+        "status": "pending",  # pending → processing → completed → error
+        "video_path": None,
+        "video_filename": None,
+        "aspect_ratio": None,
+        "error_message": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": None,
+    }
+    tasks.append(task)
+    if len(tasks) > 200:
+        tasks = tasks[-200:]
+    _save_json(GENERATIONS_FILE, tasks)
+    return task
+
+
+def update_video_generation_task(
+    task_id: str,
+    status: str,
+    video_path: str = None,
+    video_filename: str = None,
+    aspect_ratio: str = None,
+    error_message: str = None,
+) -> dict | None:
+    """Actualiza una tarea de generación."""
+    tasks = _load_json(GENERATIONS_FILE)
+    for t in tasks:
+        if t.get("id") == task_id:
+            t["status"] = status
+            if video_path:
+                t["video_path"] = video_path
+            if video_filename:
+                t["video_filename"] = video_filename
+            if aspect_ratio:
+                t["aspect_ratio"] = aspect_ratio
+            if error_message:
+                t["error_message"] = error_message
+            if status in ("completed", "error"):
+                t["completed_at"] = datetime.now(timezone.utc).isoformat()
+            _save_json(GENERATIONS_FILE, tasks)
+            return t
+    return None
+
+
+def get_video_generation_task(task_id: str) -> dict | None:
+    """Obtiene una tarea por ID."""
+    tasks = _load_json(GENERATIONS_FILE)
+    for t in tasks:
+        if t.get("id") == task_id:
+            return t
+    return None
+
+
+def get_video_generation_tasks_for_brief(brief_id: str) -> list[dict]:
+    """Obtiene todas las tareas de generación para un brief."""
+    tasks = _load_json(GENERATIONS_FILE)
+    return sorted(
+        [t for t in tasks if t.get("brief_id") == brief_id],
+        key=lambda x: x.get("created_at", ""),
+        reverse=True,
+    )
+
+
+def get_all_video_generations(limit: int = 50) -> list[dict]:
+    """Obtiene todas las tareas de generación, con datos del brief asociado.
+    Lazy: solo carga briefs si hay tasks, y usa set para saber cuales briefs necesita."""
+    tasks = _load_json(GENERATIONS_FILE)
+    if not tasks:
+        return []
+
+    # Solo cargar briefs si tenemos tasks y necesitamos enriquecerlos
+    needed_brief_ids = {t.get("brief_id", "") for t in tasks} - {""}
+    briefs_map: dict[str, dict] = {}
+    if needed_brief_ids:
+        for b in _load_json(BRIEFS_FILE):
+            bid = b.get("id", "")
+            if bid in needed_brief_ids:
+                briefs_map[bid] = b
+
+    import heapq
+    def enrich(t: dict) -> dict:
+        entry = {**t}
+        brief = briefs_map.get(t.get("brief_id", ""))
+        if brief:
+            entry["brief_topic"] = brief.get("topic", "")
+            entry["brief_platform"] = brief.get("platform", "")
+            entry["brief_duration"] = brief.get("duration", "")
+        return entry
+
+    return [enrich(t) for t in heapq.nlargest(limit, tasks, key=lambda x: x.get("created_at", ""))]
+
+
+def delete_video_brief(brief_id: str) -> bool:
+    """Elimina un brief por ID."""
+    briefs = _load_json(BRIEFS_FILE)
+    original_len = len(briefs)
+    briefs = [b for b in briefs if b.get("id") != brief_id]
+    if len(briefs) < original_len:
+        _save_json(BRIEFS_FILE, briefs)
+        return True
+    return False
+
+
+def get_video_stats() -> dict:
+    """Estadisticas de briefs y generaciones. Single-pass por cada coleccion."""
+    briefs = _load_json(BRIEFS_FILE)
+    tasks = _load_json(GENERATIONS_FILE)
+
+    # Single-pass conteo de briefs
+    brief_counts: dict[str, int] = {"draft": 0, "approved": 0, "rejected": 0}
+    for b in briefs:
+        s = b.get("status", "")
+        if s in brief_counts:
+            brief_counts[s] += 1
+
+    # Single-pass conteo de tasks
+    completed = 0
+    processing = 0
+    for t in tasks:
+        s = t.get("status", "")
+        if s == "completed":
+            completed += 1
+        elif s in ("pending", "processing"):
+            processing += 1
+
+    return {
+        "total_briefs": len(briefs),
+        "drafts": brief_counts["draft"],
+        "approved": brief_counts["approved"],
+        "rejected": brief_counts["rejected"],
+        "total_generations": len(tasks),
+        "completed_videos": completed,
+        "processing": processing,
+        "errors": sum(1 for t in tasks if t.get("status") == "error"),
+    }
 
 
 # ---- Weekly Plans ----
