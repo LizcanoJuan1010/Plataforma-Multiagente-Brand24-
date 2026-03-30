@@ -1,12 +1,19 @@
-# PlataformaPolitica - Docker Compose para Oracle Cloud Free Tier (ARM Ampere A1)
+# PlataformaPolitica - Docker Compose para DigitalOcean / VPS
 # Uso: docker compose -f docker-compose.prod.yml up -d
+#
+# Requisitos minimos:
+#   $12/mes (2GB RAM) — funciona sin ML libs (pysentimiento)
+#   $24/mes (4GB RAM) — funciona con TODO incluido
+#
+# Con 2GB RAM + 2GB swap, los limites de memoria estan ajustados para caber.
+# Con 4GB RAM, puedes duplicar los limites de paloma-os y frontend.
 
 services:
   # ---- MongoDB ----
   mongodb:
     image: mongo:7
     restart: unless-stopped
-    command: mongod --wiredTigerCacheSizeGB 1 --bind_ip_all
+    command: mongod --wiredTigerCacheSizeGB 0.5 --bind_ip_all
     volumes:
       - mongo_data:/data/db
     networks:
@@ -20,7 +27,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G
+          memory: 768M
 
   # ---- PalomaOS Backend (FastAPI) ----
   paloma-os:
@@ -68,7 +75,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 4G
+          memory: 1536M
 
   # ---- Baileys Bridge (WhatsApp) ----
   baileys-bridge:
@@ -98,7 +105,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 256M
 
   # ---- Frontend (Next.js) ----
   frontend:
@@ -127,7 +134,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536M
+          memory: 512M
 
   # ---- Nginx (Reverse Proxy + SSL) ----
   nginx:

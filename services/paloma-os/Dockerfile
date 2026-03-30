@@ -16,4 +16,5 @@ HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:${PORT}/api/health')" || exit 1
 
 # Ensure data files created by root are readable by all users
-CMD umask 0022 && uvicorn app:app --host 0.0.0.0 --port $PORT --workers 4
+# Workers: 1 para 2GB droplet, 2 para 4GB droplet
+CMD umask 0022 && uvicorn app:app --host 0.0.0.0 --port $PORT --workers 1
