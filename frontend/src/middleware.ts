@@ -10,7 +10,7 @@ export default withAuth(
     // if (path.startsWith("/admin") && token?.role !== "Jefe_Campana") {
     //   return NextResponse.redirect(new URL("/dashboard", req.url));
     // }
-    
+    // this is just testing
     const response = NextResponse.next();
     response.headers.set("X-Frame-Options", "DENY");
     response.headers.set("X-Content-Type-Options", "nosniff");

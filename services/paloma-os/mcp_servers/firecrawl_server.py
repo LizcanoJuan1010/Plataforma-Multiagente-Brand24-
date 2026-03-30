@@ -21,14 +21,18 @@ import httpx
 
 app = Server("firecrawl")
 
-# Self-hosted (gratis, sin API key)
+# Soporta self-hosted (sin key) y cloud (con key)
 FIRECRAWL_BASE_URL = os.getenv("FIRECRAWL_URL", "http://localhost:3002/v1")
+FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY", "")
 MAX_RESPONSE_CHARS = 4000
 
 
 def _get_headers() -> dict:
-    """Headers para Firecrawl self-hosted."""
-    return {"Content-Type": "application/json"}
+    """Headers para Firecrawl (self-hosted o cloud)."""
+    headers = {"Content-Type": "application/json"}
+    if FIRECRAWL_API_KEY:
+        headers["Authorization"] = f"Bearer {FIRECRAWL_API_KEY}"
+    return headers
 
 
 def _truncate(text: str, max_chars: int = MAX_RESPONSE_CHARS) -> str:
