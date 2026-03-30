@@ -1789,17 +1789,21 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "name": "ephemeris_natal",
             "description": (
                 "Calcula una carta natal completa con posiciones planetarias, casas, aspectos y dignidades. "
-                "Requiere fecha de nacimiento (YYYY-MM-DD), hora (HH:MM) y ciudad."
+                "Requiere fecha de nacimiento (YYYY-MM-DD), hora (HH:MM) y ciudad o coordenadas (lat/lng). "
+                "PREFERIR lat/lng si el usuario proporciono ubicacion del dispositivo."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "date": {"type": "string", "description": "Fecha de nacimiento formato YYYY-MM-DD"},
                     "time": {"type": "string", "description": "Hora de nacimiento formato HH:MM"},
-                    "city": {"type": "string", "description": "Ciudad de nacimiento (ej: Bogota, Ciudad de Mexico)"},
+                    "city": {"type": "string", "description": "Ciudad de nacimiento (opcional si se usan lat/lng)"},
+                    "lat": {"type": "number", "description": "Latitud del lugar de nacimiento"},
+                    "lng": {"type": "number", "description": "Longitud del lugar de nacimiento"},
+                    "tz_str": {"type": "string", "description": "Timezone IANA (ej: America/Bogota)"},
                     "name": {"type": "string", "description": "Nombre de la persona", "default": "Consultante"},
                 },
-                "required": ["date", "time", "city"],
+                "required": ["date", "time"],
             },
         },
     },
@@ -1809,18 +1813,22 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "name": "ephemeris_transits",
             "description": (
                 "Calcula los transitos planetarios actuales sobre una carta natal. "
-                "Muestra aspectos entre planetas en transito y planetas natales, retrogradaciones activas."
+                "Muestra aspectos entre planetas en transito y planetas natales, retrogradaciones activas. "
+                "PREFERIR lat/lng si el usuario proporciono ubicacion del dispositivo."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "natal_date": {"type": "string", "description": "Fecha de nacimiento formato YYYY-MM-DD"},
                     "natal_time": {"type": "string", "description": "Hora de nacimiento formato HH:MM"},
-                    "natal_city": {"type": "string", "description": "Ciudad de nacimiento"},
+                    "natal_city": {"type": "string", "description": "Ciudad de nacimiento (opcional si se usan lat/lng)"},
+                    "lat": {"type": "number", "description": "Latitud del lugar de nacimiento"},
+                    "lng": {"type": "number", "description": "Longitud del lugar de nacimiento"},
+                    "tz_str": {"type": "string", "description": "Timezone IANA (ej: America/Bogota)"},
                     "transit_date": {"type": "string", "description": "Fecha del transito YYYY-MM-DD (vacio = hoy)", "default": ""},
                     "name": {"type": "string", "description": "Nombre de la persona", "default": "Consultante"},
                 },
-                "required": ["natal_date", "natal_time", "natal_city"],
+                "required": ["natal_date", "natal_time"],
             },
         },
     },
@@ -1855,15 +1863,19 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "name": "ephemeris_horary",
             "description": (
                 "Genera una carta horaria para el momento actual de la pregunta. "
-                "Usada en astrologia horaria para responder preguntas directas (si/no)."
+                "Usada en astrologia horaria para responder preguntas directas (si/no). "
+                "PREFERIR lat/lng si el usuario proporciono ubicacion del dispositivo."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "city": {"type": "string", "description": "Ciudad donde se hace la pregunta"},
+                    "city": {"type": "string", "description": "Ciudad donde se hace la pregunta (opcional si se usan lat/lng)"},
+                    "lat": {"type": "number", "description": "Latitud de la ubicacion"},
+                    "lng": {"type": "number", "description": "Longitud de la ubicacion"},
+                    "tz_str": {"type": "string", "description": "Timezone IANA (ej: America/Bogota)"},
                     "question": {"type": "string", "description": "La pregunta del consultante", "default": ""},
                 },
-                "required": ["city"],
+                "required": [],
             },
         },
     },
@@ -1873,12 +1885,15 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "name": "ephemeris_daily",
             "description": (
                 "Obtiene las posiciones planetarias actuales, fase lunar, retrogradaciones "
-                "y clima astrologico del dia."
+                "y clima astrologico del dia. PREFERIR lat/lng si el usuario proporciono ubicacion."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "city": {"type": "string", "description": "Ciudad de referencia", "default": "Bogota"},
+                    "city": {"type": "string", "description": "Ciudad de referencia (opcional si se usan lat/lng)", "default": "Bogota"},
+                    "lat": {"type": "number", "description": "Latitud de la ubicacion"},
+                    "lng": {"type": "number", "description": "Longitud de la ubicacion"},
+                    "tz_str": {"type": "string", "description": "Timezone IANA (ej: America/Bogota)"},
                 },
                 "required": [],
             },
@@ -4265,26 +4280,80 @@ async def _get_alerts_tool() -> str:
 
 # ---- Astrology wrappers ----
 
-async def _ephemeris_natal(date: str, time: str, city: str, name: str = "Consultante") -> str:
-    return await _astro_natal(date=date, time=time, city=city, name=name)
+def _check_required(arguments: dict, fields: list[str]) -> str | None:
+    """Valida campos requeridos. Si tiene lat/lng, no exige city."""
+    has_coords = arguments.get("lat") is not None and arguments.get("lng") is not None
+    missing = []
+    for f in fields:
+        if f in ("city", "natal_city") and has_coords:
+            continue  # coords replace city
+        if not arguments.get(f):
+            missing.append(f)
+    if missing:
+        labels = {"date": "fecha de nacimiento (YYYY-MM-DD)", "time": "hora de nacimiento (HH:MM)",
+                  "city": "ciudad de nacimiento", "natal_date": "fecha de nacimiento (YYYY-MM-DD)",
+                  "natal_time": "hora de nacimiento (HH:MM)", "natal_city": "ciudad de nacimiento",
+                  "question": "la pregunta a consultar"}
+        items = ", ".join(labels.get(f, f) for f in missing)
+        return json.dumps({"missing_fields": missing, "message": f"Necesito que el usuario proporcione: {items}. Preguntale amablemente."}, ensure_ascii=False)
+    return None
 
-async def _ephemeris_transits(natal_date: str, natal_time: str, natal_city: str,
-                              transit_date: str = "", name: str = "Consultante") -> str:
-    return await _astro_transits(natal_date=natal_date, natal_time=natal_time,
-                                  natal_city=natal_city, transit_date=transit_date, name=name)
 
-async def _ephemeris_synastry(person1_date: str, person1_time: str, person1_city: str, person1_name: str,
-                              person2_date: str, person2_time: str, person2_city: str, person2_name: str) -> str:
-    return await _astro_synastry(
-        person1_date=person1_date, person1_time=person1_time, person1_city=person1_city, person1_name=person1_name,
-        person2_date=person2_date, person2_time=person2_time, person2_city=person2_city, person2_name=person2_name,
+def _geo_kwargs(arguments: dict) -> dict:
+    """Extract lat/lng/tz_str from arguments for kerykeion."""
+    kw = {}
+    if arguments.get("lat") is not None:
+        kw["lat"] = float(arguments["lat"])
+    if arguments.get("lng") is not None:
+        kw["lng"] = float(arguments["lng"])
+    if arguments.get("tz_str"):
+        kw["tz_str"] = arguments["tz_str"]
+    return kw
+
+
+async def _ephemeris_natal(arguments: dict) -> str:
+    err = _check_required(arguments, ["date", "time", "city"])
+    if err: return err
+    return await _astro_natal(
+        date=arguments["date"], time=arguments["time"],
+        city=arguments.get("city", ""), name=arguments.get("name", "Consultante"),
+        **_geo_kwargs(arguments),
     )
 
-async def _ephemeris_horary(city: str, question: str = "") -> str:
-    return await _astro_horary(city=city, question=question)
+async def _ephemeris_transits(arguments: dict) -> str:
+    err = _check_required(arguments, ["natal_date", "natal_time", "natal_city"])
+    if err: return err
+    return await _astro_transits(
+        natal_date=arguments["natal_date"], natal_time=arguments["natal_time"],
+        natal_city=arguments.get("natal_city", ""), transit_date=arguments.get("transit_date", ""),
+        name=arguments.get("name", "Consultante"),
+        **_geo_kwargs(arguments),
+    )
 
-async def _ephemeris_daily(city: str = "Bogota") -> str:
-    return await _astro_daily(city=city)
+async def _ephemeris_synastry(arguments: dict) -> str:
+    required = ["person1_date", "person1_time", "person1_city",
+                "person2_date", "person2_time", "person2_city"]
+    err = _check_required(arguments, required)
+    if err: return err
+    return await _astro_synastry(
+        person1_date=arguments["person1_date"], person1_time=arguments["person1_time"],
+        person1_city=arguments.get("person1_city", ""), person1_name=arguments.get("person1_name", "Persona 1"),
+        person2_date=arguments["person2_date"], person2_time=arguments["person2_time"],
+        person2_city=arguments.get("person2_city", ""), person2_name=arguments.get("person2_name", "Persona 2"),
+        **_geo_kwargs(arguments),
+    )
+
+async def _ephemeris_horary(arguments: dict) -> str:
+    return await _astro_horary(
+        city=arguments.get("city", ""), question=arguments.get("question", ""),
+        **_geo_kwargs(arguments),
+    )
+
+async def _ephemeris_daily(arguments: dict) -> str:
+    return await _astro_daily(
+        city=arguments.get("city", "Bogota"),
+        **_geo_kwargs(arguments),
+    )
 
 
 # ---- RAG tool wrappers ----

@@ -48,7 +48,7 @@ def emit_event(event: dict):
             _stats["tool_executions"] += 1
     elif etype == "compliance_check":
         _stats["compliance_checks"] += 1
-    elif etype == "alert_created":
+    elif etype in ("alert_created", "legal_alert"):
         _stats["alerts_generated"] += 1
     elif etype == "activity_update":
         if event.get("status") == "running" and event.get("agent_id"):

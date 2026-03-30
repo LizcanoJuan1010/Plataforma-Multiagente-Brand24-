@@ -256,7 +256,7 @@ async def lifespan(app: FastAPI):
     tg_set_orchestrator(orchestrator)
 
     # Astrology orchestrator (agentes astrologicos separados)
-    astrology_orchestrator = AgentOrchestrator()
+    astrology_orchestrator = AgentOrchestrator(fallback_agent="hermes_astro")
     if AGENTS_ASTROLOGY_DIR.exists():
         astrology_orchestrator.load_agents(agents_dir=AGENTS_ASTROLOGY_DIR)
         logger.info(f"[Astrology] {len(astrology_orchestrator.get_all_agents())} agentes cargados")
@@ -299,6 +299,11 @@ async def lifespan(app: FastAPI):
     bot_info = await tg_get_bot_info()
     if bot_info.get("ok"):
         print(f"[Telegram] Bot configurado: @{bot_info.get('username', '?')}")
+        # Auto-set bot profile photo from image.png
+        from clients.telegram_service import set_bot_photo
+        photo_result = await set_bot_photo()
+        if photo_result.get("ok") and photo_result.get("reason") != "already_set":
+            print("[Telegram] Foto de perfil configurada automaticamente")
     elif bot_info.get("status") == "skipped":
         print("[Telegram] Bot no configurado — configure desde Seguridad > Cuentas")
     else:
@@ -314,17 +319,31 @@ async def lifespan(app: FastAPI):
     legal_task = asyncio.create_task(legal_scan_loop(orchestrator))
     fiscal_task = asyncio.create_task(fiscal_monitor_loop(orchestrator))
 
+    # Alert dispatcher: centralized queue for Telegram/Email notifications
+    from features.alert_dispatcher import alert_dispatcher_loop
+    dispatcher_task = asyncio.create_task(alert_dispatcher_loop())
+
+    # Telegram: long polling (dev) or webhook (prod) — auto-detects
+    from workers.telegram_polling import telegram_polling_loop
+    telegram_task = asyncio.create_task(telegram_polling_loop())
+
     port = os.getenv("PORT", "8000")
-    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal). http://localhost:{port}\n")
+    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal + telegram + dispatcher). http://localhost:{port}\n")
 
     yield
 
-    # Cleanup
-    social_task.cancel()
-    scheduler_task.cancel()
-    monitor_task.cancel()
-    legal_task.cancel()
-    fiscal_task.cancel()
+    # Cleanup: signal shutdown, cancel tasks, await completion
+    from workers.telegram_polling import request_shutdown as tg_shutdown
+    from clients.telegram_service import close_client as tg_close_client
+
+    tg_shutdown()  # Signal polling loop to stop gracefully
+
+    bg_tasks = [social_task, scheduler_task, monitor_task, legal_task, fiscal_task, telegram_task, dispatcher_task]
+    for t in bg_tasks:
+        t.cancel()
+    await asyncio.gather(*bg_tasks, return_exceptions=True)
+
+    await tg_close_client()
     if mcp_manager:
         await mcp_manager.shutdown()
     await evolution_client.close()
@@ -620,20 +639,42 @@ async def astrology_stream(
     message: str = Query(...),
     history: str = Query("[]"),
     file_ids: str = Query("[]"),
+    lat: float | None = Query(None),
+    lng: float | None = Query(None),
+    tz: str = Query("America/Bogota"),
 ):
     """Chat astrologico: clasifica el intent y rutea al agente astrologico correcto."""
     parsed_history = json.loads(history)
     parsed_file_ids = json.loads(file_ids)
 
+    # Enrich message with device geolocation for astrology calculations
+    enriched_message = message
+    if lat is not None and lng is not None:
+        enriched_message = (
+            f"[UBICACION_DISPOSITIVO: lat={lat}, lng={lng}, timezone={tz}. "
+            f"Usa estas coordenadas directamente en las herramientas de efemerides "
+            f"en lugar de depender del geocoding por ciudad.]\n\n{message}"
+        )
+
     file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
 
+    if not astrology_orchestrator or not astrology_orchestrator.get_all_agents():
+        async def error_gen():
+            yield {"event": "error", "data": "El sistema astrologico no esta disponible. Reinicie el servidor."}
+            yield {"event": "done", "data": "[DONE]"}
+        return EventSourceResponse(error_gen())
+
     async def event_generator():
-        async for evt in astrology_orchestrator.run_orchestrator_stream(
-            user_message=message,
-            history=parsed_history,
-            file_context=file_context,
-        ):
-            yield {"event": evt["event"], "data": evt["data"]}
+        try:
+            async for evt in astrology_orchestrator.run_orchestrator_stream(
+                user_message=enriched_message,
+                history=parsed_history,
+                file_context=file_context,
+            ):
+                yield {"event": evt["event"], "data": evt["data"]}
+        except Exception as e:
+            logger.error(f"[Astrology] Error en stream: {e}", exc_info=True)
+            yield {"event": "error", "data": f"Error en consulta astrologica: {str(e)}"}
         yield {"event": "done", "data": "[DONE]"}
 
     return EventSourceResponse(event_generator())

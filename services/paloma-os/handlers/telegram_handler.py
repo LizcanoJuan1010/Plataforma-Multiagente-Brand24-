@@ -1,12 +1,11 @@
 """
-PalomaOS - Telegram Bot Handler.
-Procesa updates (webhook) del bot de Telegram.
+PalomaOS - Telegram Bot Handler (Production-Grade).
+Procesa updates (webhook/polling) del bot de Telegram.
 Comandos: /start, /stop, /status, /brief, /alertas, /config, /reset, /help
-Texto libre: rutea al orquestador multi-agente para responder con IA.
+Texto libre: rutea al orquestador multi-agente con timeout y concurrency control.
 """
 import asyncio
 import re
-import traceback
 
 from clients.telegram_service import (
     send_message,
@@ -28,10 +27,23 @@ from storage.telegram_chat_storage import (
 from features.alerts import get_alerts
 from features.daily_brief import get_latest_brief
 from workers.scheduler import get_calendar_info
-from config import REPORTS_DIR
+from config import REPORTS_DIR, TELEGRAM_ORCHESTRATOR_TIMEOUT, TELEGRAM_MAX_CONCURRENT
+from logger import get_logger
+
+logger = get_logger("telegram_handler")
 
 # Orchestrator injection (set from app.py after load_agents)
 _orchestrator = None
+
+# Concurrency control: limit simultaneous orchestrator calls from Telegram
+_semaphore: asyncio.Semaphore | None = None
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    global _semaphore
+    if _semaphore is None:
+        _semaphore = asyncio.Semaphore(TELEGRAM_MAX_CONCURRENT)
+    return _semaphore
 
 
 def set_orchestrator(orch) -> None:
@@ -60,16 +72,14 @@ async def process_telegram_update(update: dict) -> None:
 
         if text.startswith("/"):
             parts = text.split(maxsplit=1)
-            command = parts[0].lower().split("@")[0]  # Strip @botname
+            command = parts[0].lower().split("@")[0]
             args = parts[1] if len(parts) > 1 else ""
             await _handle_command(chat_id, command, args, from_user, chat)
         else:
-            # Texto libre: rutear al orquestador
             asyncio.create_task(_handle_free_text(chat_id, text, from_user))
 
     except Exception as e:
-        print(f"[Telegram Handler] Error procesando update: {e}")
-        traceback.print_exc()
+        logger.error(f"Error procesando update: {e}", exc_info=True)
 
 
 async def _handle_command(
@@ -113,57 +123,79 @@ async def _handle_free_text(chat_id: int, text: str, from_user: dict) -> None:
         )
         return
 
-    # 1. Typing indicator
-    await send_chat_action(chat_id, "typing")
+    # Concurrency control
+    sem = _get_semaphore()
+    if sem.locked():
+        await send_message(chat_id, "Estoy procesando otras consultas. Tu mensaje esta en cola...")
 
-    # 2. Load conversation history
-    history = await get_chat_history(chat_id)
-    # Format for orchestrator (role + content only)
-    orch_history = [{"role": m["role"], "content": m["content"]} for m in history]
+    async with sem:
+        # 1. Typing indicator
+        await send_chat_action(chat_id, "typing")
 
-    # 3. Save user message
-    await append_message(chat_id, "user", text)
+        # 2. Load conversation history
+        history = await get_chat_history(chat_id)
+        orch_history = [{"role": m["role"], "content": m["content"]} for m in history]
 
-    # 4. Keep typing while processing
-    typing_active = True
+        # 3. Save user message
+        await append_message(chat_id, "user", text)
 
-    async def keep_typing():
-        while typing_active:
-            await asyncio.sleep(4)
-            if typing_active:
-                await send_chat_action(chat_id, "typing")
+        # 4. Typing indicator loop (thread-safe via Event)
+        stop_typing = asyncio.Event()
 
-    typing_task = asyncio.create_task(keep_typing())
+        async def keep_typing():
+            while not stop_typing.is_set():
+                try:
+                    await asyncio.wait_for(stop_typing.wait(), timeout=4)
+                    break  # Event was set
+                except asyncio.TimeoutError:
+                    await send_chat_action(chat_id, "typing")
 
-    try:
-        # 5. Run orchestrator (non-streaming)
-        response = await _orchestrator.run_orchestrator_collect(
-            user_message=text,
-            history=orch_history,
-        )
+        typing_task = asyncio.create_task(keep_typing())
 
-        if not response or not response.strip():
-            response = "No pude generar una respuesta. Intenta reformular tu pregunta."
+        try:
+            # 5. Run orchestrator with timeout
+            response = await asyncio.wait_for(
+                _orchestrator.run_orchestrator_collect(
+                    user_message=text,
+                    history=orch_history,
+                ),
+                timeout=TELEGRAM_ORCHESTRATOR_TIMEOUT,
+            )
 
-        # 6. Convert markdown to Telegram HTML
-        html_response = _md_to_telegram_html(response)
+            if not response or not response.strip():
+                response = "No pude generar una respuesta. Intenta reformular tu pregunta."
 
-        # 7. Send response (handles splitting for long messages)
-        await send_long_message(chat_id, html_response)
+            # 6. Convert markdown to Telegram HTML
+            html_response = _md_to_telegram_html(response)
 
-        # 8. Save assistant response to history
-        await append_message(chat_id, "assistant", response)
+            # 7. Send response
+            await send_long_message(chat_id, html_response)
 
-    except Exception as e:
-        print(f"[Telegram Handler] Error en free text: {e}")
-        traceback.print_exc()
-        await send_message(
-            chat_id,
-            "Lo siento, ocurrio un error procesando tu mensaje. Intenta de nuevo.",
-        )
-    finally:
-        typing_active = False
-        typing_task.cancel()
+            # 8. Save assistant response to history
+            await append_message(chat_id, "assistant", response)
+
+        except asyncio.TimeoutError:
+            logger.warning(f"Timeout ({TELEGRAM_ORCHESTRATOR_TIMEOUT}s) procesando mensaje de {chat_id}")
+            await send_message(
+                chat_id,
+                f"La consulta tardo mas de {TELEGRAM_ORCHESTRATOR_TIMEOUT} segundos. "
+                "Intenta con una pregunta mas especifica.",
+            )
+
+        except Exception as e:
+            logger.error(f"Error en free text de {chat_id}: {e}", exc_info=True)
+            await send_message(
+                chat_id,
+                "Lo siento, ocurrio un error procesando tu mensaje. Intenta de nuevo.",
+            )
+
+        finally:
+            stop_typing.set()
+            typing_task.cancel()
+            try:
+                await typing_task
+            except asyncio.CancelledError:
+                pass
 
 
 def _md_to_telegram_html(text: str) -> str:
@@ -322,7 +354,7 @@ async def _cmd_brief(chat_id: int, args: str, from_user: dict, chat: dict) -> No
                 caption=f"Briefing completo — {date_str}",
             )
     except Exception as e:
-        print(f"[Telegram Handler] Error enviando PDF: {e}")
+        logger.warning(f"Error enviando PDF: {e}")
 
 
 async def _cmd_alertas(chat_id: int, args: str, from_user: dict, chat: dict) -> None:

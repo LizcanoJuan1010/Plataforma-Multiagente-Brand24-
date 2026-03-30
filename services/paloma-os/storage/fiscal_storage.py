@@ -91,7 +91,7 @@ def save_contract(contract: dict):
 
 
 async def save_contracts_batch(contracts: list[dict]):
-    """Guarda batch de contratos. MongoDB primary, JSON fallback."""
+    """Guarda batch de contratos. MongoDB primary, always writes JSON too."""
     if not contracts:
         return
     for c in contracts:
@@ -105,18 +105,20 @@ async def save_contracts_batch(contracts: list[dict]):
     if db is not None:
         try:
             await db["fiscal_contracts"].insert_many(contracts, ordered=False)
-            return
         except Exception:
             pass
 
-    # JSON fallback
+    # Always write to JSON for consistency
     directory = _ensure_dir("contracts")
     filepath = directory / f"{_today_str()}.json"
     existing = _load_json(filepath)
-    existing.extend(contracts)
-    if len(existing) > 1000:
-        existing = existing[-1000:]
-    _save_json(filepath, existing)
+    seen_ids = {c.get("id") for c in existing}
+    new_contracts = [c for c in contracts if c.get("id") not in seen_ids]
+    if new_contracts:
+        existing.extend(new_contracts)
+        if len(existing) > 1000:
+            existing = existing[-1000:]
+        _save_json(filepath, existing)
 
 
 def update_contract_flags(flagged_contract: dict):
@@ -206,7 +208,7 @@ async def get_contracts_async(
     min_value: float | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    """MongoDB primary, JSON fallback."""
+    """MongoDB primary, JSON fallback (also falls back if MongoDB is empty)."""
     db = get_db()
     if db is not None:
         try:
@@ -221,7 +223,10 @@ async def get_contracts_async(
             cursor = db["fiscal_contracts"].find(
                 query, {"_id": 0}
             ).sort("fecha_de_firma", -1).limit(limit)
-            return await cursor.to_list(length=limit)
+            results = await cursor.to_list(length=limit)
+            if results:
+                return results
+            # MongoDB empty — fall through to JSON
         except Exception:
             pass
 
@@ -268,26 +273,21 @@ def save_fiscal_alert(alert: dict):
     alert.setdefault("contracts", [])
     _append_json(filepath, alert)
 
-    # Dispatch to Telegram (fire-and-forget)
-    try:
-        import asyncio
-        from features.notifications import dispatch_alert
-        sev = alert.get("severity", "info")
-        severity_map = {"critica": "critical", "alta": "critical", "media": "warning", "baja": "info"}
-        telegram_alert = {
-            "title": alert.get("title", "Alerta Fiscal"),
-            "message": alert.get("description", "")[:500],
-            "severity": severity_map.get(sev, sev),
-            "category": "fiscal",
-            "timestamp": alert.get("created_at", ""),
-        }
-        asyncio.create_task(dispatch_alert(telegram_alert))
-    except Exception:
-        pass
+    # Dispatch to Telegram via centralized queue (sync-safe)
+    from features.alert_dispatcher import enqueue_alert
+    sev = alert.get("severity", "info")
+    severity_map = {"critica": "critical", "alta": "critical", "media": "warning", "baja": "info"}
+    enqueue_alert({
+        "title": alert.get("title", "Alerta Fiscal"),
+        "message": alert.get("description", "")[:500],
+        "severity": severity_map.get(sev, sev),
+        "category": "fiscal",
+        "timestamp": alert.get("created_at", ""),
+    })
 
 
 async def save_fiscal_alert_async(alert: dict):
-    """MongoDB primary, JSON fallback."""
+    """MongoDB primary, always writes JSON too."""
     if "id" not in alert:
         alert["id"] = str(uuid.uuid4())[:12]
     if "created_at" not in alert:
@@ -302,27 +302,22 @@ async def save_fiscal_alert_async(alert: dict):
         try:
             await db["fiscal_alerts"].insert_one(alert)
         except Exception:
-            # Fall through to JSON
-            _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
-    else:
-        _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+            pass
 
-    # Dispatch to Telegram
-    try:
-        from features.notifications import dispatch_alert
-        sev = alert.get("severity", "info")
-        severity_map = {"critica": "critical", "alta": "critical", "media": "warning", "baja": "info"}
-        telegram_alert = {
-            "title": alert.get("title", "Alerta Fiscal"),
-            "message": alert.get("description", "")[:500],
-            "severity": severity_map.get(sev, sev),
-            "category": "fiscal",
-            "timestamp": alert.get("created_at", ""),
-        }
-        import asyncio
-        asyncio.create_task(dispatch_alert(telegram_alert))
-    except Exception:
-        pass
+    # Always write to JSON for consistency
+    _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+
+    # Dispatch to Telegram via centralized queue
+    from features.alert_dispatcher import enqueue_alert
+    sev = alert.get("severity", "info")
+    severity_map = {"critica": "critical", "alta": "critical", "media": "warning", "baja": "info"}
+    enqueue_alert({
+        "title": alert.get("title", "Alerta Fiscal"),
+        "message": alert.get("description", "")[:500],
+        "severity": severity_map.get(sev, sev),
+        "category": "fiscal",
+        "timestamp": alert.get("created_at", ""),
+    })
 
 
 def get_fiscal_alerts(
@@ -339,7 +334,7 @@ async def get_fiscal_alerts_async(
     severity: str | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    """MongoDB primary, JSON fallback."""
+    """MongoDB primary, JSON fallback (also falls back if MongoDB is empty)."""
     db = get_db()
     if db is not None:
         try:
@@ -350,7 +345,10 @@ async def get_fiscal_alerts_async(
             cursor = db["fiscal_alerts"].find(
                 query, {"_id": 0}
             ).sort("created_at", -1).limit(limit)
-            return await cursor.to_list(length=limit)
+            results = await cursor.to_list(length=limit)
+            if results:
+                return results
+            # MongoDB empty — fall through to JSON
         except Exception:
             pass
 
@@ -477,74 +475,78 @@ def get_fiscal_stats(hours: int = 24) -> dict:
 
 
 async def get_fiscal_stats_async(hours: int = 24) -> dict:
-    """MongoDB primary, JSON fallback."""
+    """MongoDB primary, JSON fallback (also falls back if MongoDB is empty)."""
     db = get_db()
     if db is not None:
         try:
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
-            # Contracts aggregation
-            pipeline = [
-                {"$match": {"collected_at": {"$gte": cutoff}}},
-                {"$group": {
-                    "_id": None,
-                    "total_contracts": {"$sum": 1},
-                    "total_value": {"$sum": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
-                }},
-            ]
-            contracts_result = await db["fiscal_contracts"].aggregate(pipeline).to_list(1)
+            # Quick check: if MongoDB has fiscal data at all
+            has_contracts = await db["fiscal_contracts"].count_documents({}, limit=1)
+            if has_contracts > 0:
+                # Contracts aggregation
+                pipeline = [
+                    {"$match": {"collected_at": {"$gte": cutoff}}},
+                    {"$group": {
+                        "_id": None,
+                        "total_contracts": {"$sum": 1},
+                        "total_value": {"$sum": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
+                    }},
+                ]
+                contracts_result = await db["fiscal_contracts"].aggregate(pipeline).to_list(1)
 
-            # Entity counts
-            entity_pipeline = [
-                {"$match": {"collected_at": {"$gte": cutoff}}},
-                {"$group": {"_id": "$nombre_entidad", "count": {"$sum": 1}}},
-                {"$sort": {"count": -1}},
-                {"$limit": 10},
-            ]
-            entities = await db["fiscal_contracts"].aggregate(entity_pipeline).to_list(10)
+                # Entity counts
+                entity_pipeline = [
+                    {"$match": {"collected_at": {"$gte": cutoff}}},
+                    {"$group": {"_id": "$nombre_entidad", "count": {"$sum": 1}}},
+                    {"$sort": {"count": -1}},
+                    {"$limit": 10},
+                ]
+                entities = await db["fiscal_contracts"].aggregate(entity_pipeline).to_list(10)
 
-            # Contractor counts
-            contractor_pipeline = [
-                {"$match": {"collected_at": {"$gte": cutoff}, "documento_proveedor": {"$ne": ""}}},
-                {"$group": {
-                    "_id": "$documento_proveedor",
-                    "count": {"$sum": 1},
-                    "name": {"$first": "$proveedor_adjudicado"},
-                }},
-                {"$sort": {"count": -1}},
-                {"$limit": 10},
-            ]
-            contractors = await db["fiscal_contracts"].aggregate(contractor_pipeline).to_list(10)
+                # Contractor counts
+                contractor_pipeline = [
+                    {"$match": {"collected_at": {"$gte": cutoff}, "documento_proveedor": {"$ne": ""}}},
+                    {"$group": {
+                        "_id": "$documento_proveedor",
+                        "count": {"$sum": 1},
+                        "name": {"$first": "$proveedor_adjudicado"},
+                    }},
+                    {"$sort": {"count": -1}},
+                    {"$limit": 10},
+                ]
+                contractors = await db["fiscal_contracts"].aggregate(contractor_pipeline).to_list(10)
 
-            # Alerts
-            alert_pipeline = [
-                {"$match": {"created_at": {"$gte": cutoff}}},
-                {"$group": {"_id": "$severity", "count": {"$sum": 1}}},
-            ]
-            alert_results = await db["fiscal_alerts"].aggregate(alert_pipeline).to_list(10)
-            sev_counts = {r["_id"]: r["count"] for r in alert_results}
-            total_alerts = sum(sev_counts.values())
+                # Alerts
+                alert_pipeline = [
+                    {"$match": {"created_at": {"$gte": cutoff}}},
+                    {"$group": {"_id": "$severity", "count": {"$sum": 1}}},
+                ]
+                alert_results = await db["fiscal_alerts"].aggregate(alert_pipeline).to_list(10)
+                sev_counts = {r["_id"]: r["count"] for r in alert_results}
+                total_alerts = sum(sev_counts.values())
 
-            cr = contracts_result[0] if contracts_result else {}
-            return {
-                "total_contracts": cr.get("total_contracts", 0),
-                "total_alerts": total_alerts,
-                "alerts_by_severity": {
-                    "critica": sev_counts.get("critica", 0),
-                    "media": sev_counts.get("media", 0),
-                    "info": sev_counts.get("info", 0),
-                },
-                "total_value": cr.get("total_value", 0),
-                "top_entities": [
-                    {"name": e["_id"] or "desconocida", "count": e["count"]}
-                    for e in entities
-                ],
-                "top_contractors": [
-                    {"nit": c["_id"], "name": c.get("name", c["_id"]), "count": c["count"]}
-                    for c in contractors
-                ],
-                "period_hours": hours,
-            }
+                cr = contracts_result[0] if contracts_result else {}
+                return {
+                    "total_contracts": cr.get("total_contracts", 0),
+                    "total_alerts": total_alerts,
+                    "alerts_by_severity": {
+                        "critica": sev_counts.get("critica", 0),
+                        "media": sev_counts.get("media", 0),
+                        "info": sev_counts.get("info", 0),
+                    },
+                    "total_value": cr.get("total_value", 0),
+                    "top_entities": [
+                        {"name": e["_id"] or "desconocida", "count": e["count"]}
+                        for e in entities
+                    ],
+                    "top_contractors": [
+                        {"nit": c["_id"], "name": c.get("name", c["_id"]), "count": c["count"]}
+                        for c in contractors
+                    ],
+                    "period_hours": hours,
+                }
+            # MongoDB empty — fall through to JSON
         except Exception:
             pass
 

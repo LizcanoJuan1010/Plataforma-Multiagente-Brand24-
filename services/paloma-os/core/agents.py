@@ -104,7 +104,7 @@ def _load_knowledge_base() -> str:
 
 CLASSIFICATION_TEMPERATURE = 0.1  # Muy baja para clasificacion precisa
 CLASSIFICATION_MAX_TOKENS = 300   # JSON array con plan de agentes
-FALLBACK_AGENT = "cerebro_central"
+DEFAULT_FALLBACK_AGENT = "cerebro_central"
 
 
 class AgentOrchestrator:
@@ -113,11 +113,12 @@ class AgentOrchestrator:
     llama al LLM, maneja tool-call loops y streaming.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, fallback_agent: str | None = None) -> None:
         self._agents: dict[str, AgentDefinition] = {}
         self._client: AsyncOpenAI = get_llm_client()
         self._kb: str = ""
         self._classification_prompt: str = ""
+        self._fallback_agent: str = fallback_agent or DEFAULT_FALLBACK_AGENT
 
     def load_agents(self, agents_dir: "Path | None" = None) -> None:
         """Carga todos los archivos YAML de agentes y la KB."""
@@ -208,24 +209,24 @@ class AgentOrchestrator:
 
             if not isinstance(plan, list) or not plan:
                 logger.warning("[Orchestrator] Plan vacio o invalido, usando fallback")
-                return [{"agent_id": FALLBACK_AGENT, "task": user_message}]
+                return [{"agent_id": self._fallback_agent, "task": user_message}]
 
             validated = []
             for step in plan[:3]:
-                aid = step.get("agent_id", FALLBACK_AGENT)
+                aid = step.get("agent_id", self._fallback_agent)
                 if aid not in self._agents:
                     logger.warning(f"[Orchestrator] Agent '{aid}' desconocido, saltando")
                     continue
                 validated.append({"agent_id": aid, "task": step.get("task", user_message)})
 
             if not validated:
-                return [{"agent_id": FALLBACK_AGENT, "task": user_message}]
+                return [{"agent_id": self._fallback_agent, "task": user_message}]
 
             logger.info(f"[Orchestrator] Plan: {[s['agent_id'] for s in validated]}")
             return validated
         except Exception as e:
             logger.error(f"[Orchestrator] Error clasificando: {e}", exc_info=True)
-            return [{"agent_id": FALLBACK_AGENT, "task": user_message}]
+            return [{"agent_id": self._fallback_agent, "task": user_message}]
 
     async def run_orchestrator_stream(
         self,
@@ -331,15 +332,30 @@ class AgentOrchestrator:
                 + self._kb
             )
 
-        # 2. System prompt especifico del agente
+        # 2. Fecha y hora actual (critico para agentes astrologicos)
+        from datetime import datetime
+        import locale
+        now = datetime.now()
+        days_es = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+        months_es = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio",
+                     "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+        day_name = days_es[now.weekday()]
+        parts.append(
+            f"FECHA Y HORA ACTUAL: {day_name} {now.day} de {months_es[now.month]} de {now.year}, {now.strftime('%H:%M')} hora Colombia (UTC-5).\n"
+            f"Cuando el usuario pregunte por 'esta semana' se refiere a la semana que INCLUYE hoy ({now.strftime('%Y-%m-%d')}).\n"
+            f"Cuando pregunte por 'la próxima semana' se refiere a la semana SIGUIENTE a la actual.\n"
+            f"NUNCA hables de fechas pasadas como si fueran futuras. Verifica siempre que las fechas que mencionas sean POSTERIORES a hoy."
+        )
+
+        # 3. System prompt especifico del agente
         parts.append(agent.system_prompt)
 
-        # 3. Memorias persistentes del agente
+        # 4. Memorias persistentes del agente
         mem_ctx = await get_memory_context(agent.id)
         if mem_ctx:
             parts.append(mem_ctx)
 
-        # 4. Instrucciones de memoria (si el agente tiene herramienta de memoria)
+        # 5. Instrucciones de memoria (si el agente tiene herramienta de memoria)
         if "memory" in agent.tools:
             parts.append(
                 "MEMORIA PERSISTENTE:\n"

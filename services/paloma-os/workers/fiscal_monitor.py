@@ -816,6 +816,13 @@ async def _analyze_flagged(flagged: list[dict], orchestrator) -> list[dict]:
             alerts_created.append(alert)
             _broadcast_alert(alert)
 
+            # Persist alert to storage so /api/fiscal/alerts returns it
+            try:
+                from storage.fiscal_storage import save_fiscal_alert_async
+                await save_fiscal_alert_async(alert)
+            except Exception as e:
+                logger.error(f"[FiscalMonitor] Error guardando alerta: {e}")
+
             emit_event({
                 "type": "alert_created",
                 "agent_id": "fiscal_monitor",
@@ -907,6 +914,27 @@ async def fiscal_monitor_loop(orchestrator):
                     update_contract_flags_batch(flagged)
                 except (ImportError, Exception) as e:
                     logger.warning(f"[FiscalMonitor] No se pudieron persistir flags: {e}")
+
+            # Generate alerts from rule-based flagged contracts
+            if flagged:
+                critical_flagged = [c for c in flagged if c.get("anomaly_severity") == "critica"]
+                if critical_flagged:
+                    try:
+                        from storage.fiscal_storage import save_fiscal_alert_async
+                        for cf in critical_flagged[:5]:
+                            rule_alert = {
+                                "id": uuid.uuid4().hex[:12],
+                                "severity": "critica",
+                                "title": f"Anomalia critica: {cf.get('nombre_entidad', 'Entidad desconocida')}",
+                                "description": f"Score {cf.get('anomaly_score', 0):.1f} — Flags: {', '.join(cf.get('anomaly_flags', [])[:4])}. Proveedor: {cf.get('proveedor_adjudicado', 'N/A')}. Valor: {cf.get('valor_del_contrato', 0)}",
+                                "created_at": datetime.now(timezone.utc).isoformat(),
+                                "source": "fiscal_rules",
+                                "contracts": [cf.get("id_del_portafolio", cf.get("id", ""))],
+                            }
+                            await save_fiscal_alert_async(rule_alert)
+                            _broadcast_alert(rule_alert)
+                    except Exception as e:
+                        logger.error(f"[FiscalMonitor] Error generando alertas de reglas: {e}")
 
             logger.info(
                 f"[FiscalMonitor] Ciclo {cycle}: "

@@ -80,20 +80,15 @@ def save_alert(alert: dict) -> dict:
             alerts = alerts[-500:]
         _save_json(ALERTS_FILE, alerts)
 
-    # Dispatch to Telegram
-    try:
-        import asyncio
-        from features.notifications import dispatch_alert
-        telegram_alert = {
-            "title": alert.get("titulo", alert.get("title", "Alerta Legal")),
-            "message": str(alert.get("descripcion", alert.get("message", "")))[:500],
-            "severity": _map_legal_severity(alert.get("tipo", alert.get("severity", "info"))),
-            "category": "legal",
-            "timestamp": alert.get("fecha", ""),
-        }
-        asyncio.create_task(dispatch_alert(telegram_alert))
-    except Exception:
-        pass
+    # Dispatch to Telegram via centralized queue (sync-safe)
+    from features.alert_dispatcher import enqueue_alert
+    enqueue_alert({
+        "title": alert.get("titulo", alert.get("title", "Alerta Legal")),
+        "message": str(alert.get("descripcion", alert.get("message", "")))[:500],
+        "severity": _map_legal_severity(alert.get("tipo", alert.get("severity", "info"))),
+        "category": "legal",
+        "timestamp": alert.get("fecha", ""),
+    })
 
     return alert
 

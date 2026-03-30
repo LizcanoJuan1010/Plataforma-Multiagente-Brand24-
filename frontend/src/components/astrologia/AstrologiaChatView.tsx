@@ -27,6 +27,76 @@ const TOOL_ICONS: Record<string, string> = {
 
 const DEFAULT_TOOL_ICON = "M13 10V3L4 14h7v7l9-11h-7z";
 
+// ─── Cosmic Loading Messages ───
+
+const COSMIC_MESSAGES = [
+  "🔭 Consultando las estrellas...",
+  "🌙 Analizando las fases lunares...",
+  "🪐 Leyendo los planetas...",
+  "✨ Interpretando los astros...",
+  "🌌 Descifrando el cosmos...",
+  "📜 Filosofando sobre tu destino...",
+  "🔮 Vislumbrando el futuro...",
+  "⭐ Conectando las constelaciones...",
+];
+
+const AGENT_MESSAGES: Record<string, string[]> = {
+  urania: ["⭐ Trazando tu carta natal...", "🏠 Calculando las casas astrales...", "🪐 Posicionando los planetas..."],
+  kronos: ["⏳ Analizando los tránsitos planetarios...", "🔄 Mapeando las progresiones...", "📅 Calculando ciclos cósmicos..."],
+  eros: ["💕 Analizando la compatibilidad astral...", "💫 Comparando cartas natales...", "🔗 Evaluando sinastría..."],
+  helios: ["☀️ Leyendo la energía del día...", "🌅 Consultando el clima cósmico...", "📊 Evaluando tránsitos actuales..."],
+  gaia: ["🌍 Analizando astrología mundial...", "🌐 Observando ciclos colectivos...", "🔄 Leyendo tendencias globales..."],
+  pythia: ["🎴 Consultando el momento exacto...", "⏰ Calculando el mejor timing...", "🔮 Analizando la pregunta horaria..."],
+  hermes_astro: ["🔮 Orquestando la consulta...", "📋 Clasificando tu intención...", "🧠 Activando agentes especializados..."],
+};
+
+function useCyclicMessage(messages: string[], active: boolean, intervalMs = 3000) {
+  const [index, setIndex] = useState(0);
+  const [fade, setFade] = useState(true);
+
+  useEffect(() => {
+    if (!active) { setIndex(0); setFade(true); return; }
+    const timer = setInterval(() => {
+      setFade(false);
+      setTimeout(() => {
+        setIndex((i) => (i + 1) % messages.length);
+        setFade(true);
+      }, 300);
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [active, messages.length, intervalMs]);
+
+  return { message: messages[index], fade };
+}
+
+// ─── Cosmic Spinner ───
+
+const ZODIAC_SYMBOLS = ["♈", "♉", "♊", "♋", "♌", "♍", "♎", "♏", "♐", "♑", "♒", "♓"];
+const PLANET_SYMBOLS = ["☉", "☽", "☿", "♀", "♂", "♃", "♄", "⛢", "♆", "♇"];
+
+function CosmicSpinner({ size = "sm" }: { size?: "sm" | "md" }) {
+  const [symbolIdx, setSymbolIdx] = useState(0);
+  const symbols = size === "md" ? ZODIAC_SYMBOLS : PLANET_SYMBOLS;
+  const dim = size === "md" ? "w-5 h-5 text-sm" : "w-3.5 h-3.5 text-[10px]";
+
+  useEffect(() => {
+    const timer = setInterval(() => setSymbolIdx((i) => (i + 1) % symbols.length), 400);
+    return () => clearInterval(timer);
+  }, [symbols.length]);
+
+  return (
+    <div className={`${dim} relative flex items-center justify-center`}>
+      {/* Rotating ring */}
+      <div className="absolute inset-0 rounded-full border border-purple-500/30 animate-[spin_3s_linear_infinite]" />
+      <div className="absolute inset-0 rounded-full border border-transparent border-t-purple-400 animate-[spin_1.5s_linear_infinite]" />
+      {/* Cycling symbol */}
+      <span className="relative text-purple-300 animate-pulse leading-none">
+        {symbols[symbolIdx]}
+      </span>
+    </div>
+  );
+}
+
 // ─── Animated Tool Item ───
 
 function AnimatedToolItem({ tool, index }: { tool: ToolExecution; index: number }) {
@@ -49,7 +119,7 @@ function AnimatedToolItem({ tool, index }: { tool: ToolExecution; index: number 
     >
       <div className="shrink-0">
         {tool.status === "running" ? (
-          <div className="w-3.5 h-3.5 border-[1.5px] border-purple-400 border-t-transparent rounded-full animate-spin" />
+          <CosmicSpinner size="sm" />
         ) : (
           <svg className="w-3.5 h-3.5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2.5}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
@@ -80,6 +150,9 @@ function AgentPipelineCard({
 }) {
   const [visible, setVisible] = useState(false);
   const showCursor = step.status === "active" && isStreaming;
+  const agentMsgs = AGENT_MESSAGES[step.agent_id] || COSMIC_MESSAGES;
+  const isWaiting = step.status === "active" && !step.response && step.tools.length === 0;
+  const { message: cosmicMsg, fade: cosmicFade } = useCyclicMessage(agentMsgs, isWaiting);
 
   useEffect(() => {
     const timer = setTimeout(() => setVisible(true), 100);
@@ -158,11 +231,13 @@ function AgentPipelineCard({
         )}
 
         {/* Active but no response yet */}
-        {step.status === "active" && !step.response && step.tools.length === 0 && (
+        {isWaiting && (
           <div className="px-4 py-3">
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              <div className="w-3 h-3 border-[1.5px] border-purple-400 border-t-transparent rounded-full animate-spin" />
-              <span>Consultando los astros...</span>
+            <div className="flex items-center gap-2 text-xs text-purple-300">
+              <CosmicSpinner size="sm" />
+              <span className={`transition-opacity duration-300 ${cosmicFade ? "opacity-100" : "opacity-0"}`}>
+                {cosmicMsg}
+              </span>
             </div>
           </div>
         )}
@@ -356,6 +431,9 @@ export function AstrologiaChatView() {
     clearMessages,
   } = useOrchestratorChat({ endpoint: "/api/chat/astrology/stream" });
 
+  const isThinkingGlobal = isStreaming && agentSteps.length === 0;
+  const { message: globalCosmicMsg, fade: globalCosmicFade } = useCyclicMessage(COSMIC_MESSAGES, isThinkingGlobal, 2500);
+
   const {
     files: uploadedFiles,
     addFiles,
@@ -518,10 +596,12 @@ export function AstrologiaChatView() {
           </div>
         )}
 
-        {thinkingText && (
-          <div className="flex items-center gap-2 text-xs text-purple-300">
-            <div className="w-3 h-3 border-[1.5px] border-purple-400 border-t-transparent rounded-full animate-spin" />
-            <span>{thinkingText}</span>
+        {isThinkingGlobal && (
+          <div className="flex items-center gap-3 text-sm text-purple-300 py-3">
+            <CosmicSpinner size="md" />
+            <span className={`transition-opacity duration-300 ${globalCosmicFade ? "opacity-100" : "opacity-0"}`}>
+              {globalCosmicMsg}
+            </span>
           </div>
         )}
         <div ref={messagesEndRef} />

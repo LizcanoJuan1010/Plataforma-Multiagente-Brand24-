@@ -76,7 +76,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
   );
 
   const sendMessage = useCallback(
-    (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = []) => {
+    async (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = []) => {
       if (!text.trim() || isStreaming) return;
 
       if (eventSourceRef.current) {
@@ -116,6 +116,18 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
       if (fileIds.length > 0) {
         params.set("file_ids", JSON.stringify(fileIds));
       }
+
+      // Inject device geolocation + timezone if available
+      if ("geolocation" in navigator) {
+        try {
+          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+            navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 3000, maximumAge: 300000 })
+          );
+          params.set("lat", pos.coords.latitude.toFixed(4));
+          params.set("lng", pos.coords.longitude.toFixed(4));
+        } catch { /* geolocation denied or timed out — continue without */ }
+      }
+      params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
 
       const es = new EventSource(
         `${getSSEBaseUrl()}${endpoint}?${params}`

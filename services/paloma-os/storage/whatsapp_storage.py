@@ -347,21 +347,16 @@ def save_alert(severity: int, source_group: str, trigger_message: str,
     }
     _append_json(filepath, entry)
 
-    # Dispatch to Telegram (fire-and-forget)
-    try:
-        import asyncio
-        from features.notifications import dispatch_alert
-        severity_map = {1: "info", 2: "info", 3: "warning", 4: "critical", 5: "critical"}
-        telegram_alert = {
-            "title": f"Crisis WhatsApp — {source_group}",
-            "message": f"{trigger_message[:300]}\n\nAnalisis: {ai_analysis[:200]}",
-            "severity": severity_map.get(severity, "warning"),
-            "category": "crisis",
-            "timestamp": entry["timestamp"],
-        }
-        asyncio.create_task(dispatch_alert(telegram_alert))
-    except Exception:
-        pass
+    # Dispatch to Telegram via centralized queue (sync-safe)
+    from features.alert_dispatcher import enqueue_alert
+    severity_map = {1: "info", 2: "info", 3: "warning", 4: "critical", 5: "critical"}
+    enqueue_alert({
+        "title": f"Crisis WhatsApp — {source_group}",
+        "message": f"{trigger_message[:300]}\n\nAnalisis: {ai_analysis[:200]}",
+        "severity": severity_map.get(severity, "warning"),
+        "category": "crisis",
+        "timestamp": entry["timestamp"],
+    })
 
 
 def get_alerts(days: int = 3) -> list:

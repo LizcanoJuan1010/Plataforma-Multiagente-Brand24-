@@ -8,7 +8,8 @@ export interface TelemetryEvent {
     | "compliance_check"
     | "scheduler_task"
     | "alert_created"
-    | "activity_update";
+    | "activity_update"
+    | "legal_alert";
   ts: string;
   agent_id?: string;
   agent_name?: string;
@@ -27,6 +28,10 @@ export interface TelemetryEvent {
   duration_ms?: number;
   error?: string;
   tokens_used?: number;
+  // legal_alert fields
+  severity?: string;
+  title?: string;
+  source?: string;
 }
 
 export interface OrchestratorStats {

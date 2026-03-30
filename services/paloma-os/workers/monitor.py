@@ -15,6 +15,11 @@ from core.orchestrator_telemetry import emit_event
 from handlers.social_media_handler import _process_and_store
 from logger import get_logger
 
+try:
+    from core.sentiment import analyze_sentiment as _analyze_sentiment
+except ImportError:
+    _analyze_sentiment = None
+
 logger = get_logger("monitor")
 
 MONITOR_DIR = BASE_DIR / "proactive_data" / "monitor"
@@ -77,7 +82,26 @@ def _save_item(item: dict):
     _save_json(ITEMS_FILE, items)
 
 
+def _classify_alert_sentiment(alert: dict) -> dict:
+    """Add sentiment field to alert using NLP analysis."""
+    if _analyze_sentiment is None:
+        return alert
+    text = f"{alert.get('title', '')} {alert.get('message', '')}".strip()
+    if not text:
+        return alert
+    try:
+        result = _analyze_sentiment(text[:500])
+        label_map = {"POS": "positive", "NEG": "negative", "NEU": "neutral"}
+        alert["sentiment"] = label_map.get(result.get("label", "NEU"), "neutral")
+        alert["sentiment_score"] = result.get("score", 0.0)
+    except Exception:
+        alert["sentiment"] = "neutral"
+        alert["sentiment_score"] = 0.0
+    return alert
+
+
 def _save_alert(alert: dict):
+    alert = _classify_alert_sentiment(alert)
     alerts = _load_json(ALERTS_FILE)
     alerts.append(alert)
     _save_json(ALERTS_FILE, alerts)
@@ -102,22 +126,17 @@ def _save_alert(alert: dict):
         "context": alert.get("type", "general"),
     })
 
-    # Dispatch to Telegram (fire-and-forget)
-    try:
-        from features.notifications import dispatch_alert
-        # Normalize fields for dispatch_alert format
-        telegram_alert = {
-            "title": alert.get("title", ""),
-            "message": alert.get("message", "")[:500],
-            "severity": alert.get("severity", "info"),
-            "category": alert.get("category", alert.get("type", "general")),
-            "timestamp": alert.get("created_at", ""),
-            "source_name": alert.get("source_name", ""),
-            "source_url": alert.get("source_url", ""),
-        }
-        asyncio.create_task(dispatch_alert(telegram_alert))
-    except Exception:
-        pass
+    # Dispatch to Telegram via centralized queue (sync-safe)
+    from features.alert_dispatcher import enqueue_alert
+    enqueue_alert({
+        "title": alert.get("title", ""),
+        "message": alert.get("message", "")[:500],
+        "severity": alert.get("severity", "info"),
+        "category": alert.get("category", alert.get("type", "general")),
+        "timestamp": alert.get("created_at", ""),
+        "source_name": alert.get("source_name", ""),
+        "source_url": alert.get("source_url", ""),
+    })
 
 
 def _save_digest(digest: dict):

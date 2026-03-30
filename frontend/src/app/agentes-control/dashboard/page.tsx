@@ -18,10 +18,17 @@ const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 /* ─── Helpers ─── */
 
 function formatCOP(value: number) {
+  if (!isFinite(value) || isNaN(value)) return "$0";
   if (value >= 1_000_000_000_000) return `$${(value / 1_000_000_000_000).toFixed(1)}T`;
   if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(1)}B`;
   if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(0)}M`;
   return `$${value.toLocaleString("es-CO")}`;
+}
+
+function safeNumber(val: unknown): number {
+  if (typeof val === "number" && isFinite(val)) return val;
+  const n = Number(val);
+  return isFinite(n) ? n : 0;
 }
 
 function timeAgo(ts: string): string {
@@ -123,6 +130,7 @@ export default function ControlFiscalDashboard() {
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
   const [selectedContract, setSelectedContract] = useState<FiscalContract | null>(null);
+  const [showSuspicious, setShowSuspicious] = useState(false);
 
   const fiscalRetryRef = useRef(0);
   const fiscalRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -180,8 +188,8 @@ export default function ControlFiscalDashboard() {
       const score = c.anomaly_score ?? 0;
       return (score >= 3 && score < 8) || c.anomaly_severity === "media";
     }), [allContracts]);
-  const totalValue = useMemo(() => allContracts.reduce((s, c) => s + (c.valor_del_contrato || 0), 0), [allContracts]);
-  const suspiciousValue = useMemo(() => suspiciousContracts.reduce((s, c) => s + (c.valor_del_contrato || 0), 0), [suspiciousContracts]);
+  const totalValue = useMemo(() => allContracts.reduce((s, c) => s + safeNumber(c.valor_del_contrato), 0), [allContracts]);
+  const suspiciousValue = useMemo(() => suspiciousContracts.reduce((s, c) => s + safeNumber(c.valor_del_contrato), 0), [suspiciousContracts]);
 
   const recentContracts = useMemo(() =>
     [...allContracts]
@@ -195,6 +203,25 @@ export default function ControlFiscalDashboard() {
       .sort((a, b) => (b.anomaly_score ?? 0) - (a.anomaly_score ?? 0))
       .slice(0, 6),
     [allContracts]);
+
+  // Generate synthetic alerts from flagged contracts when no persisted alerts exist
+  const effectiveAlerts = useMemo(() => {
+    const persisted = [...fiscalAlerts, ...streamAlerts];
+    if (persisted.length > 0) return persisted;
+    // Fallback: derive alerts from suspicious/flagged contracts
+    return suspiciousContracts
+      .sort((a, b) => (b.anomaly_score ?? 0) - (a.anomaly_score ?? 0))
+      .slice(0, 10)
+      .map(c => ({
+        id: c.proceso_de_compra || c.id || "",
+        severity: (c.anomaly_score ?? 0) >= 20 ? "critica" as const : "media" as const,
+        title: `Anomalia detectada: ${c.nombre_entidad || "Entidad"}`,
+        description: `Score ${(c.anomaly_score ?? 0).toFixed(1)} — ${(c.anomaly_flags || []).join(", ")}. Proveedor: ${c.proveedor_adjudicado || c.documento_proveedor || "N/A"}. Valor: ${formatCOP(safeNumber(c.valor_del_contrato))}`,
+        created_at: c.collected_at || c.fecha_de_firma || "",
+        source: "fiscal_rules",
+        contracts: [c.proceso_de_compra || c.id || ""],
+      }));
+  }, [fiscalAlerts, streamAlerts, suspiciousContracts]);
 
   // Top anomaly flags
   const flagDistribution = useMemo(() => {
@@ -212,7 +239,7 @@ export default function ControlFiscalDashboard() {
       const name = c.nombre_entidad || "Sin nombre";
       if (!map[name]) map[name] = { count: 0, value: 0, flagged: 0 };
       map[name].count++;
-      map[name].value += c.valor_del_contrato || 0;
+      map[name].value += safeNumber(c.valor_del_contrato);
       if ((c.anomaly_score ?? 0) >= 3) map[name].flagged++;
     });
     return Object.entries(map).sort((a, b) => b[1].count - a[1].count).slice(0, 6);
@@ -354,6 +381,7 @@ export default function ControlFiscalDashboard() {
             color: "from-red-500 to-red-600",
             iconBg: "bg-red-500/10",
             iconColor: "text-red-500",
+            onClick: () => setShowSuspicious(true),
           },
           {
             label: "En Revision",
@@ -367,7 +395,8 @@ export default function ControlFiscalDashboard() {
         ].map((card) => (
           <div
             key={card.label}
-            className="relative overflow-hidden bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5 group hover:shadow-lg transition-shadow"
+            onClick={"onClick" in card ? (card as Record<string, unknown>).onClick as () => void : undefined}
+            className={`relative overflow-hidden bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-5 group hover:shadow-lg transition-shadow ${"onClick" in card ? "cursor-pointer" : ""}`}
           >
             <div className="flex items-start justify-between mb-3">
               <div className={`p-2.5 rounded-xl ${card.iconBg}`}>
@@ -411,7 +440,7 @@ export default function ControlFiscalDashboard() {
               <div className="bg-gray-50 dark:bg-[#162036] rounded-xl p-3">
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-campaign-text-sec dark:text-slate-400">Contratos analizados</span>
-                  <span className="font-bold text-campaign-text dark:text-white">{anomalies.summary.analyzed_contracts.toLocaleString()}</span>
+                  <span className="font-bold text-campaign-text dark:text-white">{(anomalies.summary.analyzed_contracts ?? 0).toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between text-xs mb-1">
                   <span className="text-campaign-text-sec dark:text-slate-400">Entidades flaggeadas</span>
@@ -529,7 +558,7 @@ export default function ControlFiscalDashboard() {
             </Link>
           </div>
           <div className="space-y-2 max-h-[300px] overflow-y-auto">
-            {[...fiscalAlerts, ...streamAlerts].slice(0, 10).map((alert, i) => {
+            {effectiveAlerts.slice(0, 10).map((alert, i) => {
               const sev = severityConfig[alert.severity] || severityConfig.info;
               return (
                 <div key={`fa-${i}`} className={`p-3 rounded-xl border border-gray-100 dark:border-[#1e3054] ${sev.bg}`}>
@@ -547,7 +576,7 @@ export default function ControlFiscalDashboard() {
                 </div>
               );
             })}
-            {fiscalAlerts.length === 0 && streamAlerts.length === 0 && (
+            {effectiveAlerts.length === 0 && (
               <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-6">Sin alertas fiscales recientes</p>
             )}
           </div>
@@ -760,6 +789,66 @@ export default function ControlFiscalDashboard() {
           </table>
         </div>
       </div>
+
+      {/* Suspicious Contracts Modal */}
+      {showSuspicious && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => setShowSuspicious(false)}>
+          <div className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] w-[95%] max-w-3xl max-h-[80vh] overflow-hidden" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-[#1e3054]">
+              <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+                <AlertTriangle size={16} className="text-red-500" />
+                Contratos Sospechosos ({suspiciousContracts.length})
+              </h2>
+              <button onClick={() => setShowSuspicious(false)} className="text-campaign-text-sec dark:text-slate-400 hover:text-campaign-text dark:hover:text-white text-lg font-bold">✕</button>
+            </div>
+            <div className="overflow-y-auto max-h-[65vh] p-5 space-y-3">
+              {suspiciousContracts.length === 0 && (
+                <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-6">Sin contratos sospechosos</p>
+              )}
+              {suspiciousContracts.map((c, i) => {
+                const score = c.anomaly_score ?? 0;
+                return (
+                  <button
+                    key={`susp-${i}`}
+                    onClick={() => { setShowSuspicious(false); setSelectedContract(c); }}
+                    className="w-full text-left p-4 rounded-xl border border-red-500/30 bg-red-500/5 hover:bg-red-500/10 transition-colors"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                        <span className="text-xs font-bold text-red-500">Score: {score.toFixed(1)}</span>
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${score >= 20 ? "bg-red-500/20 text-red-400" : "bg-orange-500/20 text-orange-400"}`}>
+                          {score >= 20 ? "CRITICA" : "SOSPECHOSO"}
+                        </span>
+                      </div>
+                      <span className="text-xs font-bold text-campaign-text dark:text-white">{formatCOP(safeNumber(c.valor_del_contrato))}</span>
+                    </div>
+                    <p className="text-xs font-bold text-campaign-text dark:text-white">{c.nombre_entidad}</p>
+                    <p className="text-[10px] text-campaign-text-sec dark:text-slate-400 mt-0.5">
+                      {c.proveedor_adjudicado || c.documento_proveedor || "Proveedor no identificado"}
+                    </p>
+                    {c.objeto_del_contrato && (
+                      <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-1 line-clamp-2">{c.objeto_del_contrato}</p>
+                    )}
+                    {c.anomaly_flags && c.anomaly_flags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {c.anomaly_flags.map(f => {
+                          const cfg = FLAG_LABELS[f] || { color: "bg-gray-500/20 text-gray-400", label: f };
+                          return (
+                            <span key={f} className={`text-[8px] font-bold px-1.5 py-0.5 rounded ${cfg.color}`}>
+                              {cfg.label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Contract Detail Modal */}
       {selectedContract && (

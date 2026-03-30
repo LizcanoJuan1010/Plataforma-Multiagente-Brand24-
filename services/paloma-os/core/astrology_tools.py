@@ -60,17 +60,36 @@ def _subject_to_dict(subject: "AstrologicalSubject") -> dict:
     }
 
 
+def _make_subject(
+    name: str, year: int, month: int, day: int, hour: int, minute: int,
+    city: str = "", lat: float | None = None, lng: float | None = None, tz_str: str | None = None,
+) -> "AstrologicalSubject":
+    """Create AstrologicalSubject using coords (preferred) or city geocoding as fallback."""
+    if lat is not None and lng is not None:
+        return AstrologicalSubject(
+            name, year, month, day, hour, minute,
+            lat=lat, lng=lng, tz_str=tz_str or "America/Bogota",
+            city=city or "Location", online=False,
+        )
+    return AstrologicalSubject(
+        name, year, month, day, hour, minute, city=city or "Bogota",
+    )
+
+
 async def calculate_natal_chart(
     date: str,
     time: str,
-    city: str,
+    city: str = "",
     name: str = "Consultante",
+    lat: float | None = None,
+    lng: float | None = None,
+    tz_str: str | None = None,
 ) -> str:
     """
     Calcula una carta natal completa.
     date: formato YYYY-MM-DD
     time: formato HH:MM
-    city: nombre de la ciudad (kerykeion hace geocoding automatico)
+    Usa lat/lng si estan disponibles, sino geocodifica city.
     """
     if not KERYKEION_AVAILABLE:
         return json.dumps({"error": "kerykeion no esta instalado. Ejecute: pip install kerykeion"})
@@ -81,9 +100,7 @@ async def calculate_natal_chart(
         time_parts = time.split(":")
         hour, minute = int(time_parts[0]), int(time_parts[1])
 
-        subject = AstrologicalSubject(
-            name, year, month, day, hour, minute, city=city
-        )
+        subject = _make_subject(name, year, month, day, hour, minute, city, lat, lng, tz_str)
 
         result = _subject_to_dict(subject)
 
@@ -109,9 +126,12 @@ async def calculate_natal_chart(
 async def calculate_transits(
     natal_date: str,
     natal_time: str,
-    natal_city: str,
+    natal_city: str = "",
     transit_date: str = "",
     name: str = "Consultante",
+    lat: float | None = None,
+    lng: float | None = None,
+    tz_str: str | None = None,
 ) -> str:
     """
     Calcula los transitos actuales sobre una carta natal.
@@ -126,9 +146,7 @@ async def calculate_transits(
         time_parts = natal_time.split(":")
         hour, minute = int(time_parts[0]), int(time_parts[1])
 
-        natal = AstrologicalSubject(
-            name, year, month, day, hour, minute, city=natal_city
-        )
+        natal = _make_subject(name, year, month, day, hour, minute, natal_city, lat, lng, tz_str)
 
         if transit_date:
             t_parts = transit_date.split("-")
@@ -137,9 +155,7 @@ async def calculate_transits(
             now = datetime.now(timezone.utc)
             t_year, t_month, t_day = now.year, now.month, now.day
 
-        transit = AstrologicalSubject(
-            "Transitos", t_year, t_month, t_day, 12, 0, city=natal_city
-        )
+        transit = _make_subject("Transitos", t_year, t_month, t_day, 12, 0, natal_city, lat, lng, tz_str)
 
         natal_data = _subject_to_dict(natal)
         transit_data = _subject_to_dict(transit)
@@ -180,8 +196,9 @@ async def calculate_transits(
 
 
 async def calculate_synastry(
-    person1_date: str, person1_time: str, person1_city: str, person1_name: str,
-    person2_date: str, person2_time: str, person2_city: str, person2_name: str,
+    person1_date: str, person1_time: str, person1_city: str = "", person1_name: str = "Persona 1",
+    person2_date: str = "", person2_time: str = "", person2_city: str = "", person2_name: str = "Persona 2",
+    lat: float | None = None, lng: float | None = None, tz_str: str | None = None,
 ) -> str:
     """Calcula la sinastria entre dos personas."""
     if not KERYKEION_AVAILABLE:
@@ -190,20 +207,20 @@ async def calculate_synastry(
     try:
         p1_parts = person1_date.split("-")
         p1_time = person1_time.split(":")
-        person1 = AstrologicalSubject(
+        person1 = _make_subject(
             person1_name,
             int(p1_parts[0]), int(p1_parts[1]), int(p1_parts[2]),
             int(p1_time[0]), int(p1_time[1]),
-            city=person1_city,
+            person1_city, lat, lng, tz_str,
         )
 
         p2_parts = person2_date.split("-")
         p2_time = person2_time.split(":")
-        person2 = AstrologicalSubject(
+        person2 = _make_subject(
             person2_name,
             int(p2_parts[0]), int(p2_parts[1]), int(p2_parts[2]),
             int(p2_time[0]), int(p2_time[1]),
-            city=person2_city,
+            person2_city, lat, lng, tz_str,
         )
 
         p1_data = _subject_to_dict(person1)
@@ -233,8 +250,11 @@ async def calculate_synastry(
 
 
 async def calculate_horary(
-    city: str,
+    city: str = "",
     question: str = "",
+    lat: float | None = None,
+    lng: float | None = None,
+    tz_str: str | None = None,
 ) -> str:
     """
     Genera una carta horaria para el momento actual.
@@ -245,11 +265,11 @@ async def calculate_horary(
 
     try:
         now = datetime.now(timezone.utc)
-        subject = AstrologicalSubject(
+        subject = _make_subject(
             "Carta Horaria",
             now.year, now.month, now.day,
             now.hour, now.minute,
-            city=city,
+            city, lat, lng, tz_str,
         )
 
         result = _subject_to_dict(subject)
@@ -273,18 +293,23 @@ async def calculate_horary(
         return json.dumps({"error": f"Error calculando carta horaria: {str(e)}"})
 
 
-async def get_daily_positions(city: str = "Bogota") -> str:
+async def get_daily_positions(
+    city: str = "Bogota",
+    lat: float | None = None,
+    lng: float | None = None,
+    tz_str: str | None = None,
+) -> str:
     """Obtiene las posiciones planetarias actuales para el dia de hoy."""
     if not KERYKEION_AVAILABLE:
         return json.dumps({"error": "kerykeion no esta instalado"})
 
     try:
         now = datetime.now(timezone.utc)
-        subject = AstrologicalSubject(
+        subject = _make_subject(
             "Posiciones del Dia",
             now.year, now.month, now.day,
             now.hour, now.minute,
-            city=city,
+            city, lat, lng, tz_str,
         )
 
         data = _subject_to_dict(subject)

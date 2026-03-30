@@ -79,7 +79,7 @@ export function useOrchestratorStream(): UseOrchestratorStreamReturn {
         if (evt.type === "agent_start") agentCalls++;
         else if (evt.type === "tool_end") toolExecs++;
         else if (evt.type === "compliance_check") compChecks++;
-        else if (evt.type === "alert_created") alertsGen++;
+        else if (evt.type === "alert_created" || evt.type === "legal_alert") alertsGen++;
         else if (evt.type === "activity_update") {
           if (evt.status === "running") agentCalls++;
           if (evt.tokens_used) tokensUsed += evt.tokens_used;

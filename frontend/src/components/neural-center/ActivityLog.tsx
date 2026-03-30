@@ -19,6 +19,7 @@ const TYPE_CONFIG: Record<
   scheduler_task: { label: "SCHED", color: "text-blue-400" },
   alert_created: { label: "ALERT", color: "text-red-400" },
   activity_update: { label: "PROACTIVE", color: "text-orange-400" },
+  legal_alert: { label: "LEGAL", color: "text-violet-400" },
 };
 
 // Agent IDs from proactive agents
@@ -39,6 +40,7 @@ type FilterKey = (typeof FILTER_TABS)[number]["key"];
 
 function isProactiveEvent(evt: TelemetryEvent): boolean {
   if (evt.type === "activity_update") return true;
+  if (evt.type === "legal_alert") return true;
   if (evt.agent_id && PROACTIVE_AGENTS.has(evt.agent_id)) return true;
   if (evt.type === "scheduler_task") return true;
   return false;
@@ -87,6 +89,8 @@ function formatMessage(evt: TelemetryEvent): string {
       return `Tarea: ${evt.task_name}`;
     case "alert_created":
       return "Nueva alerta creada";
+    case "legal_alert":
+      return `[${(evt.severity ?? "info").toUpperCase()}] ${evt.title ?? "Alerta juridica"}`;
     case "memory_write":
       return `Memoria guardada (${evt.agent_name ?? evt.agent_id})`;
     case "activity_update": {
