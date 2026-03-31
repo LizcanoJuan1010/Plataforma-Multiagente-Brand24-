@@ -356,7 +356,7 @@ async def verify_api_key(request: Request):
     """Validates API key. Skipped for webhook and health endpoints."""
     import secrets as _secrets
     # Public endpoints - no auth required
-    public_paths = {"/api/whatsapp/webhook", "/api/telegram/webhook", "/api/health", "/api/health/ready", "/", "/api/whatsapp/qr"}
+    public_paths = {"/api/whatsapp/webhook", "/api/telegram/webhook", "/api/health", "/api/health/ready", "/health", "/", "/api/whatsapp/qr"}
     if request.url.path in public_paths:
         return
     expected = os.getenv("API_SECRET_KEY", "")

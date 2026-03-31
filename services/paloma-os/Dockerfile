@@ -16,8 +16,8 @@ ENV PORT=8000
 
 EXPOSE 8000
 
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:${PORT}/api/health')" || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --retries=5 --start-period=120s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:${PORT}/health')" || exit 1
 
 # Ensure data files created by root are readable by all users
 # Workers: 1 para 2GB droplet, 2 para 4GB droplet
