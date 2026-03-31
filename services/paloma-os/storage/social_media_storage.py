@@ -136,11 +136,37 @@ def is_human_approval_enabled() -> bool:
 
 def save_comment(comment: dict):
     """Guarda un comentario de redes sociales (sync, JSON only).
-    Para MongoDB, usar save_comment_batch desde contextos async."""
+    Para MongoDB, usar save_comment_async desde contextos async."""
     if "id" not in comment:
         comment["id"] = str(uuid.uuid4())[:12]
     if "collected_at" not in comment:
         comment["collected_at"] = _now_iso()
+    directory = _ensure_dir("comments")
+    filepath = directory / f"{_today_str()}.json"
+    _append_json(filepath, comment)
+
+
+async def save_comment_async(comment: dict):
+    """Guarda un comentario individual. MongoDB primary, JSON fallback."""
+    if "id" not in comment:
+        comment["id"] = str(uuid.uuid4())[:12]
+    if "collected_at" not in comment:
+        comment["collected_at"] = _now_iso()
+    comment["_date"] = _today_str()
+
+    db = get_db()
+    if db is not None:
+        try:
+            await db["social_comments"].update_one(
+                {"id": comment["id"]},
+                {"$set": comment},
+                upsert=True,
+            )
+            return
+        except Exception:
+            pass  # Fall through to JSON
+
+    # JSON fallback
     directory = _ensure_dir("comments")
     filepath = directory / f"{_today_str()}.json"
     _append_json(filepath, comment)

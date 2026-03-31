@@ -1,11 +1,13 @@
 import {
-  AlertCircle, TrendingUp, Calendar, Landmark, Scale, Send, MessageCircle,
+  AlertCircle, Calendar, Landmark, Scale, Send, MessageCircle,
   Bot, Siren, BarChart3, Globe, Zap, ArrowRight, Activity, Shield,
   Users, Map, Radio,
 } from "lucide-react";
 import Link from "next/link";
 import { PageTransition } from "@/components/motion/PageTransition";
 import { AnimatedCard } from "@/components/motion/AnimatedCard";
+import { SentimentCard } from "@/components/dashboard/SentimentCard";
+import { SocialOverviewCard } from "@/components/dashboard/SocialOverviewCard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -271,11 +273,6 @@ async function fetchAllModuleData() {
 export default async function DashboardCommandCenter() {
   const { alerts, social, brief, calendar, fiscal, legal, telegram } = await fetchAllModuleData();
 
-  const sentimentTotal = social.positive + social.negative + social.neutral;
-  const sentimentPosPercent = sentimentTotal > 0 ? Math.round((social.positive / sentimentTotal) * 100) : 0;
-  const sentimentNegPercent = sentimentTotal > 0 ? Math.round((social.negative / sentimentTotal) * 100) : 0;
-  const sentimentNeuPercent = sentimentTotal > 0 ? 100 - sentimentPosPercent - sentimentNegPercent : 0;
-
   const semaforoColor = brief.semaforo === "rojo"
     ? { bg: "bg-red-500", text: "text-red-400", glow: "shadow-red-500/30", label: "Critico" }
     : brief.semaforo === "amarillo"
@@ -289,15 +286,6 @@ export default async function DashboardCommandCenter() {
       : calendar.daysToElection <= 90
         ? { bg: "from-amber-500 to-yellow-500", text: "text-amber-400", badge: "bg-amber-500/20 text-amber-400 border-amber-500/30" }
         : { bg: "from-[#4A7AE5] to-cyan-500", text: "text-[#4A7AE5]", badge: "bg-[#4A7AE5]/20 text-[#4A7AE5] border-[#4A7AE5]/30" };
-
-  const platformColors: Record<string, { dot: string; label: string }> = {
-    twitter: { dot: "bg-cyan-400", label: "Twitter/X" },
-    x: { dot: "bg-cyan-400", label: "X" },
-    instagram: { dot: "bg-pink-500", label: "Instagram" },
-    facebook: { dot: "bg-blue-600", label: "Facebook" },
-    youtube: { dot: "bg-red-500", label: "YouTube" },
-    tiktok: { dot: "bg-fuchsia-500", label: "TikTok" },
-  };
 
   return (
     <PageTransition>
@@ -363,34 +351,9 @@ export default async function DashboardCommandCenter() {
             </Link>
           </AnimatedCard>
 
-          {/* Sentimiento Redes */}
+          {/* Sentimiento Redes — client component for reliable browser-side fetch */}
           <AnimatedCard index={1}>
-            <Link href="/redes-sociales" className="block">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-6 overflow-hidden group hover:shadow-lg hover:shadow-emerald-500/10 transition-all duration-500 cursor-pointer hover:scale-[1.02]">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/5 rounded-full blur-2xl group-hover:bg-emerald-500/10 transition-all" />
-              <div className="flex justify-between items-start mb-4 relative z-10">
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Sentimiento Redes</p>
-                <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <TrendingUp size={18} />
-                </div>
-              </div>
-              <h3 className="text-4xl font-black tracking-tighter text-white relative z-10">{sentimentPosPercent}%</h3>
-              {/* Sentiment mini-bar */}
-              <div className="flex items-center gap-1.5 mt-3 relative z-10">
-                <div className="flex-1 h-2 rounded-full bg-[#0f1729] overflow-hidden flex">
-                  <div className="h-full bg-emerald-500 rounded-l-full transition-all duration-700" style={{ width: `${sentimentPosPercent}%` }} />
-                  <div className="h-full bg-slate-500 transition-all duration-700" style={{ width: `${sentimentNeuPercent}%` }} />
-                  <div className="h-full bg-red-500 rounded-r-full transition-all duration-700" style={{ width: `${sentimentNegPercent}%` }} />
-                </div>
-              </div>
-              <div className="flex items-center gap-3 mt-2 relative z-10">
-                <span className="text-[10px] font-bold text-emerald-400">{sentimentPosPercent}% pos</span>
-                <span className="text-[10px] font-bold text-slate-500">{sentimentNeuPercent}% neu</span>
-                <span className="text-[10px] font-bold text-red-400">{sentimentNegPercent}% neg</span>
-              </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-400 relative z-10">Ver Sentimiento <ArrowRight size={12} /></span>
-            </div>
-            </Link>
+            <SentimentCard />
           </AnimatedCard>
 
           {/* Dias para Eleccion */}
@@ -443,58 +406,9 @@ export default async function DashboardCommandCenter() {
         {/* ============ MAIN GRID ROW 1 ============ */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 relative z-10">
 
-          {/* Redes Sociales */}
+          {/* Redes Sociales — client component for reliable browser-side fetch */}
           <AnimatedCard index={4} className="lg:col-span-2">
-            <Link href="/redes-sociales" className="block h-full">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-8 overflow-hidden group hover:shadow-lg hover:shadow-cyan-500/10 transition-all duration-500 h-full cursor-pointer hover:scale-[1.01]">
-              <div className="absolute -top-20 -right-20 w-60 h-60 bg-cyan-500/5 rounded-full blur-3xl" />
-              <div className="flex items-center justify-between mb-6 relative z-10">
-                <div className="flex items-center gap-3">
-                  <div className="p-3 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 border border-cyan-500/20">
-                    <Globe size={20} className="text-cyan-400" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-black text-white tracking-tight">Redes Sociales</h2>
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Ultimos 7 dias</p>
-                  </div>
-                </div>
-                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-cyan-400 flex items-center gap-1">
-                  Ver Redes Sociales <ArrowRight size={12} />
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 relative z-10">
-                {/* Mentions */}
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-2">Menciones Totales</p>
-                  <p className="text-3xl font-black tracking-tighter text-white">{social.totalMentions.toLocaleString()}</p>
-                  {/* Platform breakdown */}
-                  <div className="flex flex-wrap gap-2 mt-4">
-                    {Object.entries(social.platforms).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([plat, count]) => {
-                      const pc = platformColors[plat] || { dot: "bg-slate-400", label: plat };
-                      return (
-                        <div key={plat} className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0f1729] border border-[#1e3054]">
-                          <span className={`w-2 h-2 rounded-full ${pc.dot}`} />
-                          <span className="text-[10px] font-bold text-slate-400">{pc.label}</span>
-                          <span className="text-[10px] font-black text-white">{count}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Sentiment breakdown */}
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-2">Distribucion Sentimiento</p>
-                  <div className="space-y-3">
-                    <SentimentBar label="Positivo" percent={sentimentPosPercent} color="bg-emerald-500" textColor="text-emerald-400" />
-                    <SentimentBar label="Neutro" percent={sentimentNeuPercent} color="bg-slate-500" textColor="text-slate-400" />
-                    <SentimentBar label="Negativo" percent={sentimentNegPercent} color="bg-red-500" textColor="text-red-400" />
-                  </div>
-                </div>
-              </div>
-            </div>
-            </Link>
+            <SocialOverviewCard />
           </AnimatedCard>
 
           {/* Briefing Diario */}
@@ -769,20 +683,6 @@ function StatusDot({ label, online }: { label: string; online: boolean }) {
     <div className="flex items-center gap-2">
       <span className={`w-2 h-2 rounded-full ${online ? "bg-emerald-500 shadow-sm shadow-emerald-500/50" : "bg-red-500"}`} />
       <span className="text-[10px] font-bold text-slate-400">{label}</span>
-    </div>
-  );
-}
-
-function SentimentBar({ label, percent, color, textColor }: { label: string; percent: number; color: string; textColor: string }) {
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-1">
-        <span className={`text-[10px] font-black uppercase tracking-[0.15em] ${textColor}`}>{label}</span>
-        <span className={`text-xs font-black ${textColor}`}>{percent}%</span>
-      </div>
-      <div className="h-2 rounded-full bg-[#0f1729] overflow-hidden">
-        <div className={`h-full rounded-full ${color} transition-all duration-700`} style={{ width: `${percent}%` }} />
-      </div>
     </div>
   );
 }

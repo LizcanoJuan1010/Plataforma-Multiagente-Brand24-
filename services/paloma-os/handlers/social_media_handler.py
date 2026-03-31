@@ -27,7 +27,8 @@ from logger import get_logger
 
 logger = get_logger("social_media_handler")
 from storage.social_media_storage import (
-    save_comment, get_comments, save_pending_response,
+    save_comment, save_comment_async, get_comments, get_comments_async,
+    save_pending_response,
     get_pending_responses, approve_response, reject_response,
     save_sentiment_aggregate, get_settings, update_settings,
     is_human_approval_enabled,
@@ -453,7 +454,7 @@ async def _process_and_store(comment: dict) -> dict | None:
     comment["is_crisis"] = bool(CRISIS_PATTERN.search(text))
     comment.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
 
-    save_comment(comment)
+    await save_comment_async(comment)
     await _broadcast_social_item(comment)
 
     # Trigger War Room alert on crisis detection
@@ -961,7 +962,7 @@ async def collect_social_mentions(
 
     # Actualizar agregados de sentimiento del dia
     if all_comments:
-        _update_daily_sentiment(all_comments)
+        await _update_daily_sentiment(all_comments)
 
     logger.info(f"[Social] Recolectados {len(all_comments)} comentarios (Twitter MCP + YouTube API + Meta API + LinkedIn DDG + DDG fallback)")
     return all_comments
@@ -984,13 +985,14 @@ def _calc_sentiment_stats(comments: list[dict]) -> dict:
     }
 
 
-def _update_daily_sentiment(new_comments: list[dict]):
+async def _update_daily_sentiment(new_comments: list[dict]):
     """Actualiza estadísticas de sentimiento acumuladas del día completo.
     Lee TODOS los comentarios del día (no solo el último ciclo) para dar
     una foto precisa del sentimiento diario por entidad.
+    Ahora async para escribir en MongoDB (producción).
     """
     # Leer todos los comentarios de hoy (acumulado de todos los ciclos)
-    all_today = get_comments(days=1, limit=10000)
+    all_today = await get_comments_async(days=1, limit=10000)
 
     # Si los nuevos comentarios tienen entities pero los viejos no,
     # re-detectar entidades para los que les falten
@@ -1046,7 +1048,7 @@ def _update_daily_sentiment(new_comments: list[dict]):
     general["by_news_source"] = by_news_source
 
     general["total_accumulated"] = total_today
-    save_sentiment_aggregate(general)
+    await save_sentiment_aggregate_async(general)
 
 
 # ---- Response Queue ----
