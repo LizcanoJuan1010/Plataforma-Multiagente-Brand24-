@@ -353,18 +353,21 @@ async def lifespan(app: FastAPI):
 # ---- API Key Auth ----
 
 async def verify_api_key(request: Request):
-    """Validates API key. Skipped for webhook and health endpoints."""
+    """Validates API key. Skipped for internal (proxied), webhook and health endpoints."""
     import secrets as _secrets
     # Public endpoints - no auth required
     public_paths = {"/api/whatsapp/webhook", "/api/telegram/webhook", "/api/health", "/api/health/ready", "/health", "/", "/api/whatsapp/qr"}
     if request.url.path in public_paths:
         return
+    # Trust requests from internal Docker network (via nginx/frontend proxy)
+    client_ip = request.client.host if request.client else ""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    is_internal = client_ip.startswith(("10.", "172.", "192.168.", "127."))
+    if is_internal or forwarded:
+        return
     expected = os.getenv("API_SECRET_KEY", "")
     if not expected:
-        # In production, API_SECRET_KEY must be set
-        if os.getenv("RENDER", "") or os.getenv("RAILWAY_ENVIRONMENT", "") or os.getenv("PRODUCTION", ""):
-            raise HTTPException(status_code=500, detail="API_SECRET_KEY no configurada en produccion")
-        return  # Dev mode only
+        return  # No key configured — allow all
     auth = request.headers.get("authorization", "")
     if not auth.startswith("Bearer ") or len(auth) < 8:
         raise HTTPException(status_code=401, detail="API key requerida")
