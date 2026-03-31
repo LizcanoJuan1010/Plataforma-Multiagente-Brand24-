@@ -120,13 +120,15 @@ services:
     environment:
       - PALOMA_OS_URL=http://paloma-os:8000
       - EVOLUTION_API_URL=http://baileys-bridge:8080
+      - HOSTNAME=0.0.0.0
+      - PORT=3000
     depends_on:
       paloma-os:
         condition: service_healthy
     networks:
       - paloma-net
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000"]
       interval: 30s
       timeout: 10s
       retries: 5
