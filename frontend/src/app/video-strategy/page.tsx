@@ -358,7 +358,8 @@ export default function VideoStrategyPage() {
     try {
       const res = await fetch("/api/video/briefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(formData) });
       if (res.ok) {
-        setBriefs((p) => [await res.json(), ...p].slice(0, 101));
+        const newBrief = await res.json();
+        setBriefs((p) => [newBrief, ...p].slice(0, 101));
         setFormData({ platform: "tiktok", topic: "", format: "short", duration: "30s", hook: "", script: "", shot_list: "", music_suggestions: "", visual_description: "", tone: "inspiracional", cta: "", character_id: "", character_slug: "", camera_preset: "static", motion_strength: 0.7, style_id: "realistic", voice_id: "" });
         setWizardStep("guion");
         setActiveTab("briefs");
