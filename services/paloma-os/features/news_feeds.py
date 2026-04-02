@@ -98,7 +98,7 @@ def _matches_query(article: dict, query: str) -> bool:
 def search_news(
     query: str,
     source: str = "all",
-    days: int = 7,
+    days: int = 1,
 ) -> str:
     """
     Search for news articles matching a query.

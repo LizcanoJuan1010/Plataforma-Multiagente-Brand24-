@@ -14,9 +14,14 @@ import { CandidateRankingGrid } from "@/components/redes-sociales/CandidateRanki
 import { GoogleTrendsRanking } from "@/components/redes-sociales/GoogleTrendsRanking";
 import { PartySentimentSection } from "@/components/redes-sociales/PartySentimentSection";
 import { CommentCard } from "@/components/redes-sociales/CommentCard";
+import { MentionsReachChart } from "@/components/redes-sociales/MentionsReachChart";
+import { WordCloud } from "@/components/redes-sociales/WordCloud";
+import { TrendingHashtags } from "@/components/redes-sociales/TrendingHashtags";
+import { IntelligenceSection } from "@/components/redes-sociales/IntelligenceSection";
 import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
 import type {
   SocialComment, SocialSettings, CandidateSentimentPoint,
+  MentionsReachPoint, WordCloudItem, HashtagTrend,
 } from "@/types/social-media";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
@@ -35,7 +40,7 @@ export default function RedesSocialesDashboard() {
   const [settings, setSettings] = useState<SocialSettings | null>(null);
   const [collecting, setCollecting] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState("all");
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(1);
 
   // Source type / news filtering
   const [sourceType, setSourceType] = useState<"all" | "social" | "news">("all");
@@ -49,6 +54,11 @@ export default function RedesSocialesDashboard() {
   // CANDIDATE FILTER — filtro principal de candidatos arriba de todo
   // Vacio = sin filtro (muestra todo). Con IDs = filtra solo esos candidatos.
   const [candidateFilter, setCandidateFilter] = useState<string[]>([]);
+
+  // Brand24-style widgets data
+  const [mentionsReach, setMentionsReach] = useState<MentionsReachPoint[]>([]);
+  const [wordCloudData, setWordCloudData] = useState<WordCloudItem[]>([]);
+  const [hashtagsData, setHashtagsData] = useState<HashtagTrend[]>([]);
 
 
   // Derived effective source type
@@ -68,6 +78,7 @@ export default function RedesSocialesDashboard() {
       days: String(days),
       platform: selectedPlatform,
       limit: "1000",
+      sort_by: "relevance",
     });
     if (effectiveSourceType !== "all") params.set("source_type", effectiveSourceType);
     if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
@@ -101,6 +112,20 @@ export default function RedesSocialesDashboard() {
       .catch(() => {});
   }, [days, retryTick]);
 
+  // Brand24-style widgets (mentions-reach, word cloud, hashtags)
+  useEffect(() => {
+    const candidateParam = candidateFilter.length === 1 ? candidateFilter[0] : "all";
+    Promise.allSettled([
+      fetch(`${PALOMA_OS_URL}/api/social/mentions-reach?days=${days}&candidate=${candidateParam}`).then(r => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/wordcloud?days=${days}&candidate=${candidateParam}&limit=30`).then(r => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/hashtags?days=${days}&candidate=${candidateParam}&limit=10`).then(r => r.json()),
+    ]).then(([mr, wc, ht]) => {
+      if (mr.status === "fulfilled") setMentionsReach(Array.isArray(mr.value) ? mr.value : []);
+      if (wc.status === "fulfilled") setWordCloudData(Array.isArray(wc.value) ? wc.value : []);
+      if (ht.status === "fulfilled") setHashtagsData(Array.isArray(ht.value) ? ht.value : []);
+    });
+  }, [days, candidateFilter, retryTick]);
+
   // News sources
   useEffect(() => {
     if (effectiveSourceType !== "news") return;
@@ -131,12 +156,21 @@ export default function RedesSocialesDashboard() {
       : streamComments.filter((c) => c.platform === selectedPlatform);
   const allCommentsRaw = [...filteredStream, ...storedComments];
 
-  // FILTRO DE CANDIDATOS: si hay candidatos seleccionados, filtrar comentarios
+  // FILTRO DE CANDIDATOS + ORDENAR POR RELEVANCIA (engagement + recencia)
   const allComments = useMemo(() => {
-    if (candidateFilter.length === 0) return allCommentsRaw;
-    return allCommentsRaw.filter((c) =>
-      c.entities?.some((e) => candidateFilter.includes(e))
-    );
+    let filtered = candidateFilter.length === 0
+      ? allCommentsRaw
+      : allCommentsRaw.filter((c) =>
+          c.entities?.some((e) => candidateFilter.includes(e))
+        );
+    // Ordenar: primero por relevance_score (engagement + recencia), luego por timestamp
+    filtered.sort((a, b) => {
+      const scoreA = a.relevance_score ?? 0;
+      const scoreB = b.relevance_score ?? 0;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return (b.timestamp || "").localeCompare(a.timestamp || "");
+    });
+    return filtered;
   }, [allCommentsRaw, candidateFilter]);
 
   // Single-pass: count sentiment + group by platform
@@ -476,8 +510,20 @@ export default function RedesSocialesDashboard() {
         />
       </div>
 
+      {/* ========== INTELIGENCIA AVANZADA ========== */}
+      <IntelligenceSection palomaUrl={PALOMA_OS_URL} hours={days * 24} />
+
       {/* Sentimiento por Partido / Movimiento */}
-      <PartysentimentSection comments={allCommentsRaw} />
+      <PartySentimentSection comments={allCommentsRaw} />
+
+      {/* Mentions & Reach chart (Brand24 style) */}
+      <MentionsReachChart data={mentionsReach} />
+
+      {/* Word Cloud + Trending Hashtags */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <WordCloud words={wordCloudData} />
+        <TrendingHashtags hashtags={hashtagsData} />
+      </div>
 
       {/* Top Positive / Negative comments */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

@@ -252,6 +252,96 @@ async def ensure_indexes() -> None:
         [("source_type", ASCENDING), ("timestamp", DESCENDING)],
         name="source_type_ts",
     )
+    await col.create_index(
+        [("relevance_score", DESCENDING)],
+        name="relevance_desc",
+    )
+    await col.create_index(
+        [("engagement_score", DESCENDING)],
+        name="engagement_desc",
+    )
+    await col.create_index(
+        [("reach_estimate", DESCENDING)],
+        name="reach_desc",
+    )
+    await col.create_index(
+        [("entities", ASCENDING), ("timestamp", DESCENDING)],
+        name="entities_ts",
+    )
+    await col.create_index(
+        [("entities", ASCENDING), ("relevance_score", DESCENDING)],
+        name="entities_relevance",
+    )
+    await col.create_index(
+        [("collected_at", DESCENDING)],
+        name="collected_desc_social",
+    )
+
+    # --- Presence scores ---
+    col = _db["presence_scores"]
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("date", DESCENDING)],
+        unique=True, name="candidate_date_unique",
+    )
+
+    # --- Influencer scores ---
+    col = _db["influencer_scores"]
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("date", DESCENDING), ("score", DESCENDING)],
+        name="candidate_date_score",
+    )
+    await col.create_index(
+        [("author", ASCENDING), ("candidate_id", ASCENDING), ("date", DESCENDING)],
+        unique=True, name="author_candidate_date_unique",
+    )
+    await col.create_index(
+        [("date", DESCENDING), ("score", DESCENDING)],
+        name="date_score",
+    )
+
+    # --- Media analysis (agenda setting) ---
+    col = _db["media_analysis"]
+    await col.create_index([("date", DESCENDING)], unique=True, name="date_unique_media")
+
+    # --- Candidate engagement (official account posts) ---
+    col = _db["candidate_engagement"]
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("platform", ASCENDING), ("post_id", ASCENDING)],
+        unique=True, name="candidate_platform_post_unique",
+    )
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("date", DESCENDING)],
+        name="candidate_date_eng",
+    )
+    col = _db["candidate_engagement_daily"]
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("platform", ASCENDING), ("date", DESCENDING)],
+        unique=True, name="candidate_platform_date_unique",
+    )
+    await col.create_index([("date", DESCENDING)], name="date_desc_eng")
+
+    # --- Interview analyses ---
+    col = _db["interview_analyses"]
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("video_id", ASCENDING)],
+        unique=True, name="candidate_video_unique",
+    )
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("analyzed_at", DESCENDING)],
+        name="candidate_analyzed",
+    )
+    # --- Candidate positions ---
+    col = _db["candidate_positions"]
+    await col.create_index(
+        [("candidate_id", ASCENDING), ("topic", ASCENDING)],
+        unique=True, name="candidate_topic_unique",
+    )
+    # --- Electoral nowcasting ---
+    col = _db["nowcast_predictions"]
+    await col.create_index([("date", DESCENDING)], unique=True, name="date_unique_nowcast")
+    col = _db["polling_data"]
+    await col.create_index([("date", DESCENDING)], name="date_desc_polls")
+    await col.create_index([("source", ASCENDING), ("date", DESCENDING)], name="source_date_polls")
 
     # --- Indexes for fiscal contracts (when migrated to MongoDB) ---
     col = _db["fiscal_contracts"]

@@ -49,6 +49,8 @@ from handlers.social_media_handler import (
     collection_loop, collect_social_mentions,
     social_media_subscribers, pending_response_subscribers,
     recent_social_items, handle_approve, handle_reject,
+    extract_word_frequencies, extract_hashtag_frequencies,
+    CANDIDATE_IDS as SM_CANDIDATE_IDS,
 )
 from storage.social_media_storage import (
     get_comments as sm_get_comments, get_pending_responses,
@@ -336,6 +338,10 @@ async def lifespan(app: FastAPI):
     legal_task = asyncio.create_task(legal_scan_loop(orchestrator))
     fiscal_task = asyncio.create_task(fiscal_monitor_loop(orchestrator))
 
+    # Candidate engagement collector (official account content tracking)
+    from workers.engagement_collector import engagement_collection_loop
+    engagement_task = asyncio.create_task(engagement_collection_loop())
+
     # Alert dispatcher: centralized queue for Telegram/Email notifications
     from features.alert_dispatcher import alert_dispatcher_loop
     dispatcher_task = asyncio.create_task(alert_dispatcher_loop())
@@ -345,7 +351,7 @@ async def lifespan(app: FastAPI):
     telegram_task = asyncio.create_task(telegram_polling_loop())
 
     port = os.getenv("PORT", "8000")
-    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal + telegram + dispatcher). http://localhost:{port}\n")
+    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal + engagement + telegram + dispatcher). http://localhost:{port}\n")
 
     yield
 
@@ -355,7 +361,7 @@ async def lifespan(app: FastAPI):
 
     tg_shutdown()  # Signal polling loop to stop gracefully
 
-    bg_tasks = [social_task, scheduler_task, monitor_task, legal_task, fiscal_task, telegram_task, dispatcher_task]
+    bg_tasks = [social_task, scheduler_task, monitor_task, legal_task, fiscal_task, engagement_task, telegram_task, dispatcher_task]
     for t in bg_tasks:
         t.cancel()
     await asyncio.gather(*bg_tasks, return_exceptions=True)
@@ -887,20 +893,22 @@ async def whatsapp_get_qr(instance_name: str):
 
 @app.get("/api/social/comments")
 async def social_comments(
-    days: int = Query(7),
+    days: int = Query(1),
     platform: str = Query("all"),
     sentiment: str = Query("all"),
     source_type: str = Query("all"),
     news_source: str = Query("all"),
     candidate: str = Query("all"),
     limit: int = Query(50),
+    sort_by: str = Query("relevance"),
 ):
     """Obtiene comentarios de redes sociales filtrados.
+    sort_by: 'relevance' (engagement + recencia) o 'recent' (solo por tiempo).
     Todos los filtros se ejecutan en storage en un solo paso."""
     comments = await sm_get_comments_async(
         days=days, platform=platform, sentiment=sentiment,
         source_type=source_type, news_source=news_source,
-        candidate=candidate, limit=limit,
+        candidate=candidate, limit=limit, sort_by=sort_by,
     )
     return JSONResponse(content=comments)
 
@@ -931,7 +939,7 @@ async def social_comments_stream():
 
 @app.get("/api/social/sentiment")
 async def social_sentiment(
-    days: int = Query(30),
+    days: int = Query(1),
     platform: str = Query("all"),
     source_type: str = Query("all"),
 ):
@@ -993,7 +1001,7 @@ async def social_sentiment(
 
 
 @app.get("/api/social/sentiment/entities")
-async def social_sentiment_entities(days: int = Query(7)):
+async def social_sentiment_entities(days: int = Query(1)):
     """Sentimiento desglosado por entidad politica (Paloma, Petro, etc.)."""
     from handlers.social_media_handler import POLITICAL_ENTITIES
     history = await sm_get_sentiment_async(days=days)
@@ -1009,7 +1017,7 @@ async def social_sentiment_entities(days: int = Query(7)):
 
 @app.get("/api/social/sentiment/candidates")
 async def social_sentiment_candidates(
-    days: int = Query(30),
+    days: int = Query(1),
     source_type: str = Query("all"),
     platform: str = Query("all"),
     candidates: str = Query(""),
@@ -1088,7 +1096,7 @@ async def social_sentiment_candidates(
 
 
 @app.get("/api/social/news-sources")
-async def social_news_sources(days: int = Query(30)):
+async def social_news_sources(days: int = Query(1)):
     """Lista fuentes de noticias con conteo de articulos para filtros."""
     comments = await sm_get_comments_async(days=days, platform="news", limit=10000)
     sources: dict[str, int] = {}
@@ -1181,6 +1189,764 @@ async def social_trends_candidates():
     })
 
 
+# ---- Brand24-style analytics endpoints ----
+
+@app.get("/api/social/mentions-reach")
+async def social_mentions_reach(
+    days: int = Query(7),
+    candidate: str = Query("all"),
+    platform: str = Query("all"),
+    granularity: str = Query("day"),
+):
+    """Time series of mentions count + reach estimate, grouped by day/week."""
+    from datetime import timedelta
+    from collections import defaultdict
+
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, platform=platform, limit=50000,
+    )
+
+    buckets: dict[str, dict] = defaultdict(lambda: {"mentions": 0, "reach": 0, "engagement": 0})
+
+    for c in comments:
+        ts = c.get("timestamp") or c.get("collected_at", "")
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except (ValueError, TypeError, AttributeError):
+            continue
+
+        if granularity == "week":
+            # ISO week start (Monday)
+            key = (dt - timedelta(days=dt.weekday())).strftime("%Y-%m-%d")
+        else:
+            key = dt.strftime("%Y-%m-%d")
+
+        buckets[key]["mentions"] += 1
+        buckets[key]["reach"] += c.get("reach_estimate", 0)
+        buckets[key]["engagement"] += c.get("engagement_score", 0)
+
+    result = [
+        {"date": k, **v}
+        for k, v in sorted(buckets.items())
+    ]
+    return JSONResponse(content=result)
+
+
+@app.get("/api/social/overview")
+async def social_overview(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+):
+    """Brand24-style overview metrics with % change vs previous period."""
+    from datetime import timedelta
+
+    current = await sm_get_comments_async(days=days, candidate=candidate, limit=50000)
+    previous = await sm_get_comments_async(days=days * 2, candidate=candidate, limit=50000)
+
+    # Filter previous to only the previous period (exclude current)
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    prev_only = [c for c in previous if (c.get("collected_at") or "") < cutoff]
+
+    def _metrics(comments):
+        total = len(comments)
+        pos = sum(1 for c in comments if c.get("sentiment") == "positive")
+        neg = sum(1 for c in comments if c.get("sentiment") == "negative")
+        reach = sum(c.get("reach_estimate", 0) for c in comments)
+        engagement = sum(c.get("engagement_score", 0) for c in comments)
+        reactions = sum((c.get("likes", 0) or 0) + (c.get("shares", 0) or 0) for c in comments)
+        social = sum(1 for c in comments if c.get("source_type", "social") == "social")
+        news = sum(1 for c in comments if c.get("source_type") == "news")
+        social_reach = sum(c.get("reach_estimate", 0) for c in comments if c.get("source_type", "social") == "social")
+        nonsocial_reach = sum(c.get("reach_estimate", 0) for c in comments if c.get("source_type") == "news")
+        return {
+            "total_mentions": total, "positive_count": pos, "negative_count": neg,
+            "total_reach": reach, "total_engagement": engagement,
+            "reactions_count": reactions, "social_mentions": social, "news_mentions": news,
+            "social_reach": social_reach, "nonsocial_reach": nonsocial_reach,
+        }
+
+    def _pct_change(cur, prev):
+        if prev == 0:
+            return 100 if cur > 0 else 0
+        return round((cur - prev) / prev * 100, 1)
+
+    cur = _metrics(current)
+    prev = _metrics(prev_only)
+
+    # Presence score (latest)
+    presence_score = 0
+    try:
+        from db import get_db
+        db = get_db()
+        if db is not None:
+            cid = candidate if candidate != "all" else "paloma_valencia"
+            doc = await db["presence_scores"].find_one(
+                {"candidate_id": cid}, sort=[("date", -1)]
+            )
+            if doc:
+                presence_score = doc.get("score", 0)
+    except Exception:
+        pass
+
+    result = {
+        **cur,
+        "mentions_change_pct": _pct_change(cur["total_mentions"], prev["total_mentions"]),
+        "reach_change_pct": _pct_change(cur["total_reach"], prev["total_reach"]),
+        "positive_change_pct": _pct_change(cur["positive_count"], prev["positive_count"]),
+        "negative_change_pct": _pct_change(cur["negative_count"], prev["negative_count"]),
+        "presence_score": presence_score,
+    }
+    return JSONResponse(content=result)
+
+
+@app.get("/api/social/presence-score")
+async def social_presence_score(
+    candidate: str = Query("all"),
+    days: int = Query(30),
+):
+    """Presence score history per candidate."""
+    from db import get_db
+    db = get_db()
+    results = []
+
+    if db is not None:
+        try:
+            query = {}
+            if candidate != "all":
+                query["candidate_id"] = candidate
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+            query["date"] = {"$gte": cutoff}
+
+            cursor = db["presence_scores"].find(
+                query, {"_id": 0}
+            ).sort("date", -1).limit(500)
+            results = await cursor.to_list(length=500)
+        except Exception as e:
+            logger.error(f"[API] presence-score error: {e}")
+
+    return JSONResponse(content=results)
+
+
+@app.get("/api/social/top-influencers")
+async def social_top_influencers(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    page: int = Query(1),
+):
+    """Top accounts mentioning candidates, ordered by follower count."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+
+    author_stats: dict[str, dict] = {}
+    for c in comments:
+        author = c.get("author", "?")
+        if author in ("?", "desconocido", ""):
+            continue
+        if author not in author_stats:
+            author_stats[author] = {
+                "author": author,
+                "platform": c.get("platform", "unknown"),
+                "mention_count": 0,
+                "reach": 0,
+                "follower_count": c.get("follower_count", 0) or 0,
+            }
+        author_stats[author]["mention_count"] += 1
+        author_stats[author]["reach"] += c.get("reach_estimate", 0)
+        fc = c.get("follower_count", 0) or 0
+        if fc > author_stats[author]["follower_count"]:
+            author_stats[author]["follower_count"] = fc
+
+    sorted_influencers = sorted(
+        author_stats.values(),
+        key=lambda a: a["follower_count"],
+        reverse=True,
+    )
+
+    start = (page - 1) * limit
+    end = start + limit
+    page_results = sorted_influencers[start:end]
+
+    return JSONResponse(content={
+        "influencers": page_results,
+        "total": len(sorted_influencers),
+        "page": page,
+        "pages": (len(sorted_influencers) + limit - 1) // limit,
+    })
+
+
+@app.get("/api/social/influencer-scores")
+async def social_influencer_scores(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    page: int = Query(1),
+    sort_by: str = Query("score"),
+):
+    """Top influencers ranked by composite Influencer Score (0-100)."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"influencers": [], "total": 0, "page": 1, "pages": 1})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    match_filter: dict = {"date": {"$gte": cutoff}}
+    if candidate != "all":
+        match_filter["candidate_id"] = candidate
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$sort": {"date": -1}},
+        {"$group": {
+            "_id": {"author": "$author", "candidate_id": "$candidate_id"},
+            "score": {"$first": "$score"},
+            "components": {"$first": "$components"},
+            "mention_count": {"$sum": "$mention_count"},
+            "total_engagement": {"$sum": "$total_engagement"},
+            "total_reach": {"$sum": "$total_reach"},
+            "follower_count": {"$max": "$follower_count"},
+            "platforms": {"$first": "$platforms"},
+            "primary_platform": {"$first": "$primary_platform"},
+            "avg_sentiment": {"$avg": "$avg_sentiment"},
+            "latest_date": {"$first": "$date"},
+        }},
+        {"$project": {
+            "_id": 0,
+            "author": "$_id.author",
+            "candidate_id": "$_id.candidate_id",
+            "score": 1, "components": 1, "mention_count": 1,
+            "total_engagement": 1, "total_reach": 1, "follower_count": 1,
+            "platforms": 1, "primary_platform": 1, "avg_sentiment": 1, "latest_date": 1,
+        }},
+    ]
+
+    sort_field_map = {
+        "score": "score", "engagement": "total_engagement",
+        "reach": "total_reach", "mentions": "mention_count",
+    }
+    sort_key = sort_field_map.get(sort_by, "score")
+    pipeline.append({"$sort": {sort_key: -1}})
+
+    try:
+        all_results = await db["influencer_scores"].aggregate(pipeline).to_list(length=5000)
+    except Exception:
+        all_results = []
+
+    total = len(all_results)
+    start = (page - 1) * limit
+    page_results = all_results[start:start + limit]
+
+    return JSONResponse(content={
+        "influencers": page_results,
+        "total": total,
+        "page": page,
+        "pages": max(1, (total + limit - 1) // limit),
+    })
+
+
+@app.get("/api/social/influencer-scores/{author}/history")
+async def social_influencer_score_history(
+    author: str,
+    candidate: str = Query("all"),
+    days: int = Query(30),
+):
+    """Historical influencer score for a specific author."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"history": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    query: dict = {"author": author, "date": {"$gte": cutoff}}
+    if candidate != "all":
+        query["candidate_id"] = candidate
+
+    try:
+        cursor = db["influencer_scores"].find(query, {"_id": 0}).sort("date", 1)
+        history = await cursor.to_list(length=days * 12)
+    except Exception:
+        history = []
+
+    return JSONResponse(content={"history": history})
+
+
+@app.get("/api/social/media-coverage")
+async def social_media_coverage(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+):
+    """Daily media coverage analysis per candidate (share of voice, sentiment, sources)."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"data": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["media_analysis"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0}
+        ).sort("date", -1)
+        data = await cursor.to_list(length=days)
+    except Exception:
+        data = []
+
+    # If filtering by candidate, trim each doc
+    if candidate != "all" and data:
+        for doc in data:
+            cands = doc.get("candidates", {})
+            if candidate in cands:
+                doc["candidates"] = {candidate: cands[candidate]}
+            else:
+                doc["candidates"] = {}
+            corrs = doc.get("agenda_correlations", [])
+            doc["agenda_correlations"] = [c for c in corrs if c.get("candidate_id") == candidate]
+
+    return JSONResponse(content={"data": data})
+
+
+@app.get("/api/social/agenda-setting")
+async def social_agenda_setting(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+):
+    """Agenda-setting analysis: who drives the conversation — media or social?"""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"correlations": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["media_analysis"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0, "agenda_correlations": 1, "date": 1}
+        ).sort("date", -1)
+        docs = await cursor.to_list(length=days)
+    except Exception:
+        docs = []
+
+    correlations = []
+    for doc in docs:
+        for corr in doc.get("agenda_correlations", []):
+            if candidate == "all" or corr.get("candidate_id") == candidate:
+                corr["date"] = doc.get("date")
+                correlations.append(corr)
+
+    return JSONResponse(content={"correlations": correlations})
+
+
+# ---- Candidate Engagement (official account content) ----
+
+
+@app.get("/api/social/candidate-engagement")
+async def social_candidate_engagement(
+    candidate: str = Query("all"),
+    platform: str = Query("all"),
+    days: int = Query(7),
+):
+    """Daily engagement aggregates for candidate official accounts."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"data": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    query: dict = {"date": {"$gte": cutoff}}
+    if candidate != "all":
+        query["candidate_id"] = candidate
+    if platform != "all":
+        query["platform"] = platform
+
+    try:
+        cursor = db["candidate_engagement_daily"].find(query, {"_id": 0}).sort("date", -1)
+        data = await cursor.to_list(length=days * 12 * 7)
+    except Exception:
+        data = []
+
+    return JSONResponse(content={"data": data})
+
+
+@app.get("/api/social/candidate-engagement/comparison")
+async def social_candidate_engagement_comparison(
+    days: int = Query(7),
+    metric: str = Query("total_likes"),
+):
+    """Cross-candidate engagement comparison aggregated over date range."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"candidates": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    valid_metric = metric if metric in (
+        "total_likes", "total_shares", "total_views", "avg_engagement_rate", "total_comments"
+    ) else "total_likes"
+
+    pipeline = [
+        {"$match": {"date": {"$gte": cutoff}}},
+        {"$group": {
+            "_id": "$candidate_id",
+            "total_likes": {"$sum": "$total_likes"},
+            "total_shares": {"$sum": "$total_shares"},
+            "total_comments": {"$sum": "$total_comments"},
+            "total_views": {"$sum": "$total_views"},
+            "avg_engagement_rate": {"$avg": "$avg_engagement_rate"},
+            "total_posts": {"$sum": "$post_count"},
+        }},
+        {"$sort": {valid_metric: -1}},
+    ]
+    try:
+        results = await db["candidate_engagement_daily"].aggregate(pipeline).to_list(length=20)
+    except Exception:
+        results = []
+
+    candidates = []
+    for r in results:
+        r["candidate_id"] = r.pop("_id")
+        r["avg_engagement_rate"] = round(r.get("avg_engagement_rate", 0), 2)
+        candidates.append(r)
+
+    return JSONResponse(content={"candidates": candidates})
+
+
+@app.get("/api/social/candidate-engagement/posts")
+async def social_candidate_engagement_posts(
+    candidate: str = Query(...),
+    platform: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    sort_by: str = Query("engagement"),
+):
+    """Individual posts from a candidate's official accounts."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"posts": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    query: dict = {"candidate_id": candidate, "date": {"$gte": cutoff}}
+    if platform != "all":
+        query["platform"] = platform
+
+    sort_map = {
+        "engagement": [("metrics.likes", -1)],
+        "likes": [("metrics.likes", -1)],
+        "views": [("metrics.views", -1)],
+        "recent": [("published_at", -1)],
+    }
+    sort_spec = sort_map.get(sort_by, [("metrics.likes", -1)])
+
+    try:
+        cursor = db["candidate_engagement"].find(query, {"_id": 0}).sort(sort_spec).limit(limit)
+        posts = await cursor.to_list(length=limit)
+    except Exception:
+        posts = []
+
+    return JSONResponse(content={"posts": posts})
+
+
+@app.get("/api/social/candidate-engagement/status")
+async def social_engagement_status():
+    """Status of the engagement collection worker."""
+    from workers.engagement_collector import get_engagement_status
+    return JSONResponse(content=get_engagement_status())
+
+
+# ---- YouTube Interview Analysis ----
+
+
+@app.get("/api/social/interviews")
+async def social_interviews(
+    candidate: str = Query("all"),
+    days: int = Query(30),
+    limit: int = Query(20),
+):
+    """List analyzed interviews."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"interviews": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    query: dict = {"analyzed_at": {"$gte": cutoff}}
+    if candidate != "all":
+        query["candidate_id"] = candidate
+
+    try:
+        cursor = db["interview_analyses"].find(query, {"_id": 0}).sort("analyzed_at", -1).limit(limit)
+        interviews = await cursor.to_list(length=limit)
+    except Exception:
+        interviews = []
+
+    return JSONResponse(content={"interviews": interviews})
+
+
+@app.get("/api/social/candidate-positions")
+async def social_candidate_positions(
+    candidate: str = Query(...),
+):
+    """Consolidated positions for a candidate across all analyzed interviews."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"positions": []})
+
+    try:
+        cursor = db["candidate_positions"].find(
+            {"candidate_id": candidate}, {"_id": 0}
+        ).sort("updated_at", -1)
+        positions = await cursor.to_list(length=100)
+    except Exception:
+        positions = []
+
+    return JSONResponse(content={"positions": positions})
+
+
+@app.get("/api/social/candidate-positions/compare")
+async def social_candidate_positions_compare(
+    topic: str = Query(...),
+    candidates: str = Query(""),
+):
+    """Compare positions of multiple candidates on a specific topic."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"topic": topic, "candidates": {}})
+
+    query: dict = {"topic": {"$regex": topic, "$options": "i"}}
+    if candidates:
+        cid_list = [c.strip() for c in candidates.split(",") if c.strip()]
+        if cid_list:
+            query["candidate_id"] = {"$in": cid_list}
+
+    try:
+        cursor = db["candidate_positions"].find(query, {"_id": 0})
+        docs = await cursor.to_list(length=50)
+    except Exception:
+        docs = []
+
+    result: dict = {}
+    for doc in docs:
+        result[doc["candidate_id"]] = {
+            "current_stance": doc.get("current_stance", ""),
+            "history_count": len(doc.get("history", [])),
+            "updated_at": doc.get("updated_at", ""),
+        }
+
+    return JSONResponse(content={"topic": topic, "candidates": result})
+
+
+@app.post("/api/social/interviews/analyze")
+async def social_interviews_analyze(request: Request):
+    """Trigger manual interview analysis for a candidate."""
+    from features.youtube_interviews import InterviewAnalyzer
+    from handlers.social_media_handler import CANDIDATE_IDS
+
+    body = await request.json()
+    candidate_id = body.get("candidate_id", "")
+
+    if not candidate_id or candidate_id not in CANDIDATE_IDS:
+        return JSONResponse(
+            status_code=400,
+            content={"error": f"Invalid candidate_id. Valid: {CANDIDATE_IDS}"},
+        )
+
+    # Get candidate name from POLITICAL_ENTITIES
+    from handlers.social_media_handler import POLITICAL_ENTITIES
+    entity = POLITICAL_ENTITIES.get(candidate_id, {})
+    candidate_name = entity.get("label", candidate_id)
+
+    analyzer = InterviewAnalyzer()
+
+    async def _run():
+        try:
+            results = await analyzer.run_full_pipeline(candidate_id, candidate_name, max_interviews=5)
+            return len(results)
+        except Exception as e:
+            logger.error(f"[Interviews] Pipeline error: {e}")
+            return 0
+
+    # Run in background
+    asyncio.create_task(_run())
+
+    return JSONResponse(content={"status": "queued", "candidate_id": candidate_id})
+
+
+# ---- Electoral Nowcasting (Daily Prediction) ----
+
+
+@app.get("/api/prediction/electoral")
+async def prediction_electoral(
+    days: int = Query(30),
+):
+    """Latest electoral nowcast prediction + history."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"latest": None, "history": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["nowcast_predictions"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0}
+        ).sort("date", -1)
+        history = await cursor.to_list(length=days)
+    except Exception:
+        history = []
+
+    latest = history[0] if history else None
+    return JSONResponse(content={"latest": latest, "history": history})
+
+
+@app.post("/api/prediction/polls")
+async def prediction_polls_input(request: Request):
+    """Input polling data manually."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(status_code=503, content={"error": "No database connection"})
+
+    body = await request.json()
+    source = body.get("source", "manual")
+    date = body.get("date", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    candidates = body.get("candidates", [])
+
+    if not candidates:
+        return JSONResponse(status_code=400, content={"error": "Missing candidates data"})
+
+    doc = {
+        "source": source,
+        "date": date,
+        "candidates": candidates,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        await db["polling_data"].insert_one(doc)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+    return JSONResponse(content={"status": "ok", "date": date, "source": source})
+
+
+@app.get("/api/prediction/polls")
+async def prediction_polls_history(
+    days: int = Query(90),
+):
+    """Historical polling data."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"polls": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["polling_data"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0}
+        ).sort("date", -1)
+        polls = await cursor.to_list(length=100)
+    except Exception:
+        polls = []
+
+    return JSONResponse(content={"polls": polls})
+
+
+@app.get("/api/prediction/model-info")
+async def prediction_model_info():
+    """Information about the current nowcasting model."""
+    from db import get_db as _get_db
+    db = _get_db()
+
+    info = {
+        "model_version": "heuristic_v1",
+        "training_samples": 0,
+        "feature_importance": {},
+        "last_retrain": None,
+    }
+
+    if db is not None:
+        try:
+            count = await db["polling_data"].count_documents({})
+            info["training_samples"] = count
+            if count >= 30:
+                info["model_version"] = "gbm_v1"
+            elif count >= 10:
+                info["model_version"] = "ridge_v1"
+        except Exception:
+            pass
+
+    return JSONResponse(content=info)
+
+
+@app.get("/api/social/top-mentions")
+async def social_top_mentions(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    sort_by: str = Query("engagement_score"),
+):
+    """Top mentions sorted by engagement or reach."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+
+    valid_sort = sort_by if sort_by in ("engagement_score", "reach_estimate", "views", "likes") else "engagement_score"
+    sorted_comments = sorted(
+        comments,
+        key=lambda c: c.get(valid_sort, 0),
+        reverse=True,
+    )
+
+    return JSONResponse(content=sorted_comments[:limit])
+
+
+@app.get("/api/social/wordcloud")
+async def social_wordcloud(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(100),
+):
+    """Word frequencies for word cloud visualization."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+    words = extract_word_frequencies(comments, limit=limit)
+    return JSONResponse(content=words)
+
+
+@app.get("/api/social/hashtags")
+async def social_hashtags(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(30),
+):
+    """Trending hashtags extracted from mentions."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+    hashtags = extract_hashtag_frequencies(comments, limit=limit)
+    return JSONResponse(content=hashtags)
+
+
+@app.get("/api/social/status")
+async def social_status():
+    """Data collection status: last run and next scheduled."""
+    from config import SOCIAL_MEDIA_POLL_INTERVAL
+    from storage.social_media_storage import get_settings as _sm_settings
+    settings = _sm_settings()
+    interval = settings.get("poll_interval_seconds", SOCIAL_MEDIA_POLL_INTERVAL)
+    # Get last collection timestamp from recent items
+    last_at = None
+    if recent_social_items:
+        last_item = recent_social_items[-1] if recent_social_items else None
+        if last_item:
+            last_at = last_item.get("collected_at") or last_item.get("timestamp")
+    return JSONResponse(content={
+        "last_collection_at": last_at,
+        "poll_interval_seconds": interval,
+    })
+
+
 @app.get("/api/social/pending")
 async def social_pending():
     """Lista respuestas pendientes de aprobacion."""
@@ -1252,6 +2018,203 @@ async def social_audit(days: int = Query(7)):
 async def social_settings_get():
     """Obtiene la configuracion de redes sociales."""
     return JSONResponse(content=sm_get_settings())
+
+
+# ---- Intelligence API (Advanced Analytics) ----
+
+@app.get("/api/intelligence/narratives")
+async def intelligence_narratives(
+    hours: int = Query(24),
+    n_topics: int = Query(10),
+    candidate: str = Query(""),
+):
+    """Extrae narrativas/temas de los comentarios recientes usando NLP clustering."""
+    from core.narratives import extract_narratives
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate)
+    texts = [c.get("text", "") for c in comments if c.get("text")]
+    timestamps = [c.get("timestamp", "") for c in comments if c.get("text")]
+    result = extract_narratives(texts, timestamps, n_topics=n_topics)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/intelligence/stance")
+async def intelligence_stance(
+    hours: int = Query(24),
+    candidate: str = Query(""),
+    limit: int = Query(50),
+):
+    """Analiza postura sobre temas politicos de los comentarios recientes."""
+    from core.stance import detect_stance_batch, aggregate_stances, get_narrative_distribution
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate)
+    texts = [c.get("text", "") for c in comments if c.get("text")][:limit]
+    stances = await detect_stance_batch(texts, max_concurrent=3)
+    aggregated = aggregate_stances(stances)
+    narrative_dist = get_narrative_distribution(stances)
+    return JSONResponse(content={
+        "topic_stances": aggregated,
+        "narrative_distribution": narrative_dist,
+        "total_analyzed": len(texts),
+    })
+
+
+@app.get("/api/intelligence/sov")
+async def intelligence_share_of_voice(hours: int = Query(24)):
+    """Calcula Share of Voice (participacion de voz) por candidato."""
+    from handlers.social_media_handler import CANDIDATE_IDS, POLITICAL_ENTITIES
+    comments = await sm_get_comments_async(hours=hours)
+    total = len(comments)
+    candidate_counts: dict[str, dict] = {}
+    for cid in CANDIDATE_IDS:
+        entity = POLITICAL_ENTITIES.get(cid, {})
+        label = entity.get("label", cid)
+        matching = [c for c in comments if cid in c.get("entities", [])]
+        count = len(matching)
+        if count == 0:
+            continue
+        sentiments = [c.get("sentiment", "neutral") for c in matching]
+        pos = sentiments.count("positive")
+        neg = sentiments.count("negative")
+        engagement = sum(c.get("engagement_score", 0) or 0 for c in matching)
+        candidate_counts[cid] = {
+            "candidate_id": cid,
+            "candidate_name": label,
+            "mention_count": count,
+            "share_of_voice_pct": round(count / max(total, 1) * 100, 1),
+            "positive_pct": round(pos / max(count, 1) * 100, 1),
+            "negative_pct": round(neg / max(count, 1) * 100, 1),
+            "engagement_total": engagement,
+            "avg_engagement": round(engagement / max(count, 1), 1),
+        }
+    sorted_candidates = sorted(candidate_counts.values(), key=lambda x: x["mention_count"], reverse=True)
+    return JSONResponse(content={
+        "period_hours": hours,
+        "total_mentions": total,
+        "candidates": sorted_candidates,
+    })
+
+
+@app.get("/api/intelligence/manipulation")
+async def intelligence_manipulation(hours: int = Query(24)):
+    """Detecta comportamiento coordinado inautentico, bots, y astroturfing."""
+    from core.manipulation_detector import run_full_analysis
+    comments = await sm_get_comments_async(hours=hours)
+    result = run_full_analysis(comments)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/intelligence/influence")
+async def intelligence_influence_network(hours: int = Query(24), top_n: int = Query(30)):
+    """Construye grafo de influencia y retorna nodos, edges, y comunidades."""
+    from core.influence_network import build_interaction_graph, get_top_influencers, detect_echo_chambers, get_bridge_accounts
+    comments = await sm_get_comments_async(hours=hours)
+    graph = build_interaction_graph(comments)
+    influencers = get_top_influencers(graph, top_n=top_n)
+    echo_chambers = detect_echo_chambers(graph)
+    bridges = get_bridge_accounts(graph)
+    return JSONResponse(content={
+        "graph": {"nodes": graph["nodes"][:200], "edges": graph["edges"][:500]},
+        "stats": graph["stats"],
+        "top_influencers": influencers,
+        "echo_chambers": echo_chambers,
+        "bridge_accounts": bridges,
+    })
+
+
+@app.get("/api/intelligence/credibility")
+async def intelligence_credibility(hours: int = Query(24)):
+    """Evalua credibilidad de fuentes en los comentarios recientes."""
+    from core.credibility import score_source_credibility, compute_content_credibility
+    comments = await sm_get_comments_async(hours=hours)
+    source_scores: dict[str, dict] = {}
+    low_credibility = []
+    for c in comments:
+        url = c.get("url", "")
+        if not url:
+            continue
+        from core.credibility import _extract_domain
+        domain = _extract_domain(url)
+        if domain not in source_scores:
+            source_scores[domain] = score_source_credibility(url)
+            source_scores[domain]["mention_count"] = 0
+        source_scores[domain]["mention_count"] += 1
+        if source_scores[domain]["score"] < 0.4:
+            low_credibility.append({
+                "text": c.get("text", "")[:200],
+                "url": url,
+                "source": domain,
+                "credibility_score": source_scores[domain]["score"],
+            })
+    sorted_sources = sorted(source_scores.values(), key=lambda x: x.get("mention_count", 0), reverse=True)
+    return JSONResponse(content={
+        "sources": sorted_sources[:50],
+        "low_credibility_content": low_credibility[:20],
+        "total_sources": len(source_scores),
+    })
+
+
+@app.post("/api/intelligence/report")
+async def intelligence_generate_report(hours: int = Query(24)):
+    """Genera un reporte de inteligencia politica (HTML + PDF si disponible)."""
+    from features.report_generator import generate_daily_report
+    result = await generate_daily_report(hours=hours)
+    return JSONResponse(content={
+        "html_path": result.get("html_path"),
+        "pdf_path": result.get("pdf_path"),
+        "data": {
+            "executive_summary": result.get("data", {}).get("executive_summary", ""),
+            "metrics": result.get("data", {}).get("metrics", []),
+            "period": result.get("data", {}).get("period", ""),
+        },
+    })
+
+
+@app.get("/api/intelligence/report/download/{filename}")
+async def intelligence_download_report(filename: str):
+    """Descarga un reporte generado (PDF o HTML)."""
+    from fastapi.responses import FileResponse
+    from features.report_generator import REPORTS_DIR
+    filepath = REPORTS_DIR / filename
+    if not filepath.exists():
+        return JSONResponse(content={"error": "Reporte no encontrado"}, status_code=404)
+    media_type = "application/pdf" if filename.endswith(".pdf") else "text/html"
+    return FileResponse(str(filepath), media_type=media_type, filename=filename)
+
+
+@app.get("/api/intelligence/emotions")
+async def intelligence_emotions(hours: int = Query(24), candidate: str = Query("")):
+    """Distribucion de emociones, hate speech, ironia, y perfiles VAD."""
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate)
+    from collections import Counter
+    emotion_dist = Counter()
+    hate_count = 0
+    ironic_count = 0
+    voter_profiles = Counter()
+    vad_sums = {"valence": 0.0, "arousal": 0.0, "dominance": 0.0}
+    total = 0
+    for c in comments:
+        emo = c.get("emotion", "others")
+        emotion_dist[emo] += 1
+        if c.get("is_hate_speech"):
+            hate_count += 1
+        if c.get("is_ironic"):
+            ironic_count += 1
+        vp = c.get("voter_profile", "mixto")
+        voter_profiles[vp] += 1
+        vad = c.get("vad", {})
+        for k in vad_sums:
+            vad_sums[k] += vad.get(k, 0)
+        total += 1
+    avg_vad = {k: round(v / max(total, 1), 3) for k, v in vad_sums.items()}
+    return JSONResponse(content={
+        "total_analyzed": total,
+        "emotion_distribution": dict(emotion_dist),
+        "hate_speech_count": hate_count,
+        "hate_speech_pct": round(hate_count / max(total, 1) * 100, 1),
+        "ironic_count": ironic_count,
+        "ironic_pct": round(ironic_count / max(total, 1) * 100, 1),
+        "voter_profiles": dict(voter_profiles),
+        "avg_vad": avg_vad,
+    })
 
 
 # ---- MCP Tools API ----

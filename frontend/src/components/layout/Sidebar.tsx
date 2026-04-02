@@ -34,6 +34,7 @@ import {
   Radar,
   Sparkles,
   Database,
+  Globe,
   type LucideIcon,
 } from "lucide-react";
 import { CondorIcon } from "@/components/icons/CondorIcon";
@@ -129,6 +130,7 @@ const NAV_CONFIG: NavSection[] = [
     title: "INTELIGENCIA",
     items: [
       { href: "/paloma-os/neural-center", icon: Brain, label: "Centro Neural" },
+      { href: "/mapa-politico", icon: Globe, label: "Mapa Politico" },
       { href: "/predictor-crisis", icon: Radar, label: "Predictor de Crisis" },
       { href: "/agentes-control", icon: Landmark, label: "Control Fiscal" },
       { href: "/agentes-juridicos", icon: Scale, label: "Agentes Juridicos" },

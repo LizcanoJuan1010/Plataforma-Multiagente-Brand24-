@@ -24,24 +24,24 @@ _GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 
 
 def _sync_ddg_search(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda sincrona via DuckDuckGo."""
+    """Busqueda sincrona via DuckDuckGo (ultimas 24h)."""
     if DDGS is None:
         return []
     try:
         with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results))
+            return list(ddgs.text(query, max_results=max_results, timelimit="d"))
     except Exception as e:
         logger.error(f"[LinkedIn] DDG search error: {e}")
         return []
 
 
 def _sync_ddg_news(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda de noticias via DuckDuckGo."""
+    """Busqueda de noticias via DuckDuckGo (ultimas 24h)."""
     if DDGS is None:
         return []
     try:
         with DDGS() as ddgs:
-            return list(ddgs.news(query, max_results=max_results))
+            return list(ddgs.news(query, max_results=max_results, timelimit="d"))
     except Exception as e:
         logger.error(f"[LinkedIn] DDG news error: {e}")
         return []
@@ -180,11 +180,15 @@ class LinkedInClient:
     async def search_google_news_rss(
         self, query: str, max_results: int = 10
     ) -> list[dict]:
-        """Busca menciones via Google News RSS (gratis, sin API key)."""
+        """Busca menciones via Google News RSS (gratis, sin API key). Solo ultimas 24h."""
         import feedparser
+        from datetime import datetime, timezone, timedelta
+        from calendar import timegm
 
         client = self._get_client()
         results = []
+        now_utc = datetime.now(timezone.utc)
+        max_age = timedelta(hours=24)
         try:
             resp = await client.get(
                 _GOOGLE_NEWS_RSS,
@@ -193,6 +197,15 @@ class LinkedInClient:
             if resp.status_code == 200:
                 feed = feedparser.parse(resp.text)
                 for entry in feed.entries[:max_results]:
+                    # Filtrar por fecha: solo ultimas 24h
+                    pub_parsed = entry.get("published_parsed")
+                    if pub_parsed:
+                        try:
+                            pub_dt = datetime.fromtimestamp(timegm(pub_parsed), tz=timezone.utc)
+                            if (now_utc - pub_dt) > max_age:
+                                continue
+                        except (ValueError, OSError, OverflowError):
+                            pass
                     title = entry.get("title", "").strip()
                     link = entry.get("link", "").strip()
                     source = entry.get("source", {}).get("title", "") if hasattr(entry.get("source", {}), "get") else "?"

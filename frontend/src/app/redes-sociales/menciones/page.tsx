@@ -39,6 +39,7 @@ export default function MencionesPage() {
   const [selectedPlatform, setSelectedPlatform] = useState("all");
   const [sentiment, setSentiment] = useState("all");
   const [days, setDays] = useState(7);
+  const [sortBy, setSortBy] = useState<"relevance" | "recent">("relevance");
 
   // Source type / news filtering
   const [sourceType, setSourceType] = useState<"all" | "social" | "news">("all");
@@ -61,6 +62,7 @@ export default function MencionesPage() {
       platform: selectedPlatform,
       sentiment,
       limit: "500",
+      sort_by: sortBy,
     });
     if (effectiveSourceType !== "all") params.set("source_type", effectiveSourceType);
     if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
@@ -70,7 +72,7 @@ export default function MencionesPage() {
       .then((r) => r.json())
       .then((data) => setStoredComments(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper]);
+  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper, sortBy]);
 
   // Fetch candidates list (once)
   useEffect(() => {
@@ -244,8 +246,30 @@ export default function MencionesPage() {
         })}
       </div>
 
-      {/* Results count */}
-      <div className="flex items-center gap-2">
+      {/* Sort toggle + Results count */}
+      <div className="flex items-center gap-4">
+        <div className="flex items-center gap-1 bg-gray-100 dark:bg-[#0f1729] rounded-lg p-0.5">
+          <button
+            onClick={() => setSortBy("relevance")}
+            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+              sortBy === "relevance"
+                ? "bg-white dark:bg-[#1e3054] text-campaign-text dark:text-white shadow-sm"
+                : "text-campaign-text-sec dark:text-slate-500 hover:text-campaign-text dark:hover:text-slate-300"
+            }`}
+          >
+            Mas relevantes
+          </button>
+          <button
+            onClick={() => setSortBy("recent")}
+            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+              sortBy === "recent"
+                ? "bg-white dark:bg-[#1e3054] text-campaign-text dark:text-white shadow-sm"
+                : "text-campaign-text-sec dark:text-slate-500 hover:text-campaign-text dark:hover:text-slate-300"
+            }`}
+          >
+            Mas recientes
+          </button>
+        </div>
         <span className="text-xs font-bold text-campaign-text-sec dark:text-slate-500">
           {allComments.length} menciones
         </span>

@@ -70,7 +70,7 @@ SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS: list[str] = os.getenv(
     "gobierno Petro,seguridad Colombia 2026,reforma tributaria Colombia,"
     "EPS crisis Colombia,paz total Colombia,corrupcion gobierno Colombia"
 ).split(",")
-SOCIAL_MEDIA_POLL_INTERVAL: int = int(os.getenv("SOCIAL_MEDIA_POLL_INTERVAL", "900"))
+SOCIAL_MEDIA_POLL_INTERVAL: int = int(os.getenv("SOCIAL_MEDIA_POLL_INTERVAL", "1800"))
 SOCIAL_MEDIA_HUMAN_APPROVAL: bool = os.getenv("SOCIAL_MEDIA_HUMAN_APPROVAL", "true").lower() == "true"
 
 # Twitter/X - twscrape (lectura) + tweepy (escritura)
@@ -139,6 +139,59 @@ LINKEDIN_MONITOR_COMPANIES: list[str] = [
         "Centro Democratico,Dignidad Compromiso,La Fuerza partido"
     ).split(",") if c.strip()
 ]
+
+# ---- Candidate Official Accounts (for own-content engagement tracking) ----
+CANDIDATE_OFFICIAL_ACCOUNTS: dict[str, dict[str, str]] = {
+    "clara_lopez": {
+        "twitter": "ClaraLopezObre", "youtube_channel": "",
+        "facebook_page": "ClaraLopezObregon", "instagram": "claralopezobregon",
+    },
+    "oscar_lizcano": {
+        "twitter": "OscarLizcworking", "youtube_channel": "",
+        "facebook_page": "OscarLizcanoArango", "instagram": "oscarlizcano",
+    },
+    "raul_botero": {
+        "twitter": "", "youtube_channel": "",
+        "facebook_page": "", "instagram": "",
+    },
+    "miguel_uribe": {
+        "twitter": "MiguelUribeCol", "youtube_channel": "",
+        "facebook_page": "MiguelUribeLondono", "instagram": "migueluribelondono",
+    },
+    "sondra_macollins": {
+        "twitter": "SondraMacollins", "youtube_channel": "",
+        "facebook_page": "SondraMacollins", "instagram": "sondramacollins",
+    },
+    "ivan_cepeda": {
+        "twitter": "IvanCepedaCast", "youtube_channel": "",
+        "facebook_page": "IvanCepedaCastro", "instagram": "ivancepedacastro",
+    },
+    "abelardo_espriella": {
+        "twitter": "ABORESPRIELLA", "youtube_channel": "",
+        "facebook_page": "AbelardoDeLaEspriella", "instagram": "aborespriella",
+    },
+    "claudia_lopez": {
+        "twitter": "ClaudiaLopez", "youtube_channel": "",
+        "facebook_page": "ClaudiaLopez", "instagram": "claudialopez",
+    },
+    "paloma_valencia": {
+        "twitter": "PalomaValworking", "youtube_channel": "",
+        "facebook_page": "PalomaValenciaL", "instagram": "palomavalencial",
+    },
+    "sergio_fajardo": {
+        "twitter": "sergio_fajardo", "youtube_channel": "",
+        "facebook_page": "SergioFajardoV", "instagram": "sergiofajardo",
+    },
+    "roy_barreras": {
+        "twitter": "RoyBarreras", "youtube_channel": "",
+        "facebook_page": "RoyBarrerasM", "instagram": "roybarreras",
+    },
+    "pipe_cordoba": {
+        "twitter": "PipeCordobaOfi", "youtube_channel": "",
+        "facebook_page": "PipeCordobaOficial", "instagram": "pipecordoba",
+    },
+}
+ENGAGEMENT_POLL_INTERVAL: int = int(os.getenv("ENGAGEMENT_POLL_INTERVAL", "3600"))
 
 # Fiscal Control - datos.gov.co (Socrata API) / SECOP II
 FISCAL_DATA_DIR = BASE_DIR / "fiscal_data"

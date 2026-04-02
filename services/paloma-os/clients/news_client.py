@@ -36,7 +36,7 @@ class NewsAPIClient:
         query: str,
         max_results: int = 20,
         lang: str = "spa",
-        days_back: int = 7,
+        days_back: int = 1,
         source_country: str = "CO",
     ) -> list[dict]:
         """Buscar articulos de noticias."""
@@ -102,10 +102,10 @@ class GDELTClient:
         query: str,
         max_results: int = 20,
         mode: str = "ArtList",
-        timespan: str = "7d",
+        timespan: str = "24h",
         country: str = "CO",
     ) -> list[dict]:
-        """Buscar articulos en GDELT."""
+        """Buscar articulos en GDELT (ultimas 24h por defecto)."""
         client = self._get_client()
         resp = await client.get(f"{_GDELT_BASE}/doc/doc", params={
             "query": f'{query} sourcecountry:{country}',
@@ -120,9 +120,9 @@ class GDELTClient:
         return data.get("articles", [])
 
     async def get_volume_timeline(
-        self, query: str, timespan: str = "30d", country: str = "CO"
+        self, query: str, timespan: str = "24h", country: str = "CO"
     ) -> list[dict]:
-        """Obtener timeline de volumen de menciones."""
+        """Obtener timeline de volumen de menciones (ultimas 24h por defecto)."""
         client = self._get_client()
         resp = await client.get(f"{_GDELT_BASE}/doc/doc", params={
             "query": f'{query} sourcecountry:{country}',
@@ -134,9 +134,9 @@ class GDELTClient:
         return resp.json().get("timeline", [])
 
     async def get_tone_timeline(
-        self, query: str, timespan: str = "30d", country: str = "CO"
+        self, query: str, timespan: str = "24h", country: str = "CO"
     ) -> list[dict]:
-        """Obtener timeline de tono/sentimiento en noticias."""
+        """Obtener timeline de tono/sentimiento en noticias (ultimas 24h por defecto)."""
         client = self._get_client()
         resp = await client.get(f"{_GDELT_BASE}/doc/doc", params={
             "query": f'{query} sourcecountry:{country}',

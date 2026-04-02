@@ -4,6 +4,7 @@ Alternativa confiable a twscrape para lectura de tweets.
 API docs: https://twitterapi.io/docs
 """
 import httpx
+from datetime import datetime, timedelta
 from config import TWITTER_API_IO_KEY
 
 _BASE_URL = "https://api.twitterapi.io/twitter"
@@ -40,10 +41,12 @@ class TwitterAPIClient:
     async def search_tweets(
         self, query: str, max_results: int = 20, query_type: str = "Latest"
     ) -> dict:
-        """Buscar tweets por keyword/hashtag."""
+        """Buscar tweets por keyword/hashtag (ultimas 24h)."""
         client = self._get_client()
+        since_date = (datetime.utcnow() - timedelta(hours=24)).strftime("%Y-%m-%d")
+        filtered_query = f"{query} since:{since_date}"
         resp = await client.get("/tweet/advanced_search", params={
-            "query": query,
+            "query": filtered_query,
             "queryType": query_type,
             "cursor": "",
         })

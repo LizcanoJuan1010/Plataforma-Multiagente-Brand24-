@@ -215,19 +215,26 @@ def get_comments(
 
 
 async def get_comments_async(
-    days: int = 7,
+    days: int = 1,
+    hours: int = 0,
     platform: str = "all",
     sentiment: str = "all",
     source_type: str = "all",
     news_source: str = "all",
     candidate: str = "all",
     limit: int = 50,
+    sort_by: str = "recent",
+    emotion: str = "all",
 ) -> list[dict]:
-    """Obtiene comentarios filtrados. MongoDB primary, JSON fallback."""
+    """Obtiene comentarios filtrados. MongoDB primary, JSON fallback.
+    sort_by: 'recent' (timestamp DESC) or 'relevance' (relevance_score DESC).
+    hours: si > 0, usa horas en vez de dias para el cutoff.
+    """
     db = get_db()
     if db is not None:
         try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            time_delta = timedelta(hours=hours) if hours > 0 else timedelta(days=days)
+            cutoff = (datetime.now(timezone.utc) - time_delta).isoformat()
             query: dict = {"collected_at": {"$gte": cutoff}}
             if platform != "all":
                 query["platform"] = platform
@@ -239,15 +246,20 @@ async def get_comments_async(
                 query["news_source"] = news_source
             if candidate != "all":
                 query["entities"] = candidate
+
+            sort_field = "relevance_score" if sort_by == "relevance" else "timestamp"
             cursor = db["social_comments"].find(
                 query, {"_id": 0}
-            ).sort("timestamp", -1).limit(limit)
+            ).sort(sort_field, -1).limit(limit)
             return await cursor.to_list(length=limit)
         except Exception:
             pass  # Fall through to JSON
 
-    return _get_comments_json(days, platform, sentiment, source_type,
-                              news_source, candidate, limit)
+    results = _get_comments_json(days, platform, sentiment, source_type,
+                                 news_source, candidate, limit * 5)
+    if sort_by == "relevance":
+        results.sort(key=lambda c: c.get("relevance_score", 0), reverse=True)
+    return results[:limit]
 
 
 def _get_comments_json(days, platform, sentiment, source_type,
@@ -280,7 +292,7 @@ def _get_comments_json(days, platform, sentiment, source_type,
                 continue
             all_comments.append(c)
 
-    all_comments.sort(key=lambda c: c.get("timestamp", ""), reverse=True)
+    all_comments.sort(key=lambda c: (c.get("relevance_score", 0), c.get("timestamp", "")), reverse=True)
     return all_comments[:limit]
 
 
