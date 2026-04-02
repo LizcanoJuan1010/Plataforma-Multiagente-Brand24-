@@ -150,8 +150,22 @@ async def _collect_brief_data() -> dict:
 # LLM Analysis
 # ---------------------------------------------------------------------------
 
-_SYSTEM_PROMPT = """Eres el generador de briefing diario de inteligencia para la campana presidencial de Paloma Valencia en Colombia.
-Tu tarea es analizar los datos del monitor de noticias, alertas, datos legales, fiscales, historial de crisis y tendencia de sentimiento, y producir un briefing ejecutivo estructurado CON una seccion de prediccion de crisis.
+_SYSTEM_PROMPT = """Eres el generador de briefing diario de inteligencia para la carrera presidencial colombiana 2026.
+Tu tarea es analizar los datos del monitor de noticias, alertas, datos legales, fiscales, historial de crisis y tendencia de sentimiento de TODOS los candidatos, y producir un briefing ejecutivo estructurado CON una seccion de prediccion de crisis.
+
+CANDIDATOS PRESIDENCIALES 2026:
+1. Clara Eugenia López Obregón — Esperanza Democrática
+2. Óscar Mauricio Lizcano Arango — Coalición F.A.M.I.L.I.A
+3. Raúl Santiago Botero Jaramillo — Romper el sistema
+4. Miguel Uribe Londoño — Demócrata Colombiano
+5. Sondra Macollins Garvin Pinto — La abogada de hierro
+6. Iván Cepeda Castro — Pacto Histórico
+7. Abelardo de la Espriella — Defensores de la patria
+8. Claudia López Hernández — Con Claudia imparables
+9. Paloma Valencia Laserna — Centro Democrático
+10. Sergio Fajardo Valderrama — Dignidad & Compromiso
+11. Roy Barreras Montealegre — La Fuerza
+12. Pipe Córdoba
 
 RESPONDE UNICAMENTE con un JSON valido con esta estructura exacta:
 {
@@ -193,13 +207,14 @@ Criterios para prediccion_crisis.nivel_alerta:
 - NARANJA: Senal debil se convierte en tendencia, medio publica contenido negativo, o influencer amplifica.
 - ROJO: Trending topic negativo, multiples medios cubriendo, velocidad de duplicacion <30 minutos.
 
-Para top_riesgos, identifica los 3-5 riesgos reputacionales mas probables para las proximas 24-72 horas.
+Para top_riesgos, identifica los 3-5 riesgos reputacionales mas probables para las proximas 24-72 horas para cualquier candidato.
 Analiza el historial de crisis para detectar patrones recurrentes.
 Considera alertas legales y fiscales como posibles detonadores de crisis.
-Evalua la tendencia de sentimiento de los ultimos 7 dias para anticipar cambios.
+Evalua la tendencia de sentimiento de los ultimos 7 dias para anticipar cambios por candidato.
 Incluye fechas sensibles proximas (aniversarios, eventos, fechas politicas).
 
-Selecciona las 5 noticias mas relevantes para la campana.
+Selecciona las 5-10 noticias mas relevantes de la carrera presidencial.
+Incluye un ranking de candidatos por volumen de menciones y sentimiento.
 Incluye 3-5 acciones recomendadas concretas y accionables.
 Todo en espanol."""
 

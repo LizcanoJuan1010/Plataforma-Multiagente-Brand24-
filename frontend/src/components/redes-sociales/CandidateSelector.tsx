@@ -1,12 +1,23 @@
 "use client";
 
 export const CANDIDATE_COLORS: Record<string, string> = {
-  paloma_valencia: "#7C3AED",
-  gustavo_petro: "#F59E0B",
-  ivan_cepeda: "#EF4444",
-  fico_gutierrez: "#3B82F6",
-  sergio_fajardo: "#10B981",
-  vargas_lleras: "#F97316",
+  // Candidatos presidenciales 2026
+  paloma_valencia: "#7C3AED",     // Violeta — enfasis principal
+  clara_lopez: "#EC4899",          // Rosa
+  oscar_lizcano: "#F59E0B",       // Ambar
+  raul_botero: "#14B8A6",         // Teal
+  miguel_uribe: "#3B82F6",        // Azul
+  sondra_macollins: "#A855F7",    // Purpura
+  ivan_cepeda: "#EF4444",         // Rojo
+  abelardo_espriella: "#F97316",  // Naranja
+  claudia_lopez: "#06B6D4",      // Cyan
+  sergio_fajardo: "#10B981",      // Esmeralda
+  roy_barreras: "#8B5CF6",       // Indigo
+  pipe_cordoba: "#84CC16",       // Lima
+  // Temas y entidades
+  centro_democratico: "#6366F1",
+  pacto_historico: "#DC2626",
+  gustavo_petro: "#D97706",
 };
 
 interface CandidateSelectorProps {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import ReactMarkdown from "react-markdown";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 import { CalendarPlus, X, Check, Loader2 } from "lucide-react";
 import type { ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { ToolPipeline } from "./ToolPipeline";
@@ -38,8 +38,8 @@ export function ChatMessage({ message, isLast, isStreaming }: ChatMessageProps) 
         )}
         {message.content ? (
           <div className="px-4 py-3 rounded-2xl bg-[#0f1729] border border-[#1e3054] transition-all duration-150">
-            <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-pre:bg-[#080E1A] prose-pre:border prose-pre:border-[#1e3054] prose-code:text-cyan-300">
-              <ReactMarkdown skipHtml>{message.content}</ReactMarkdown>
+            <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
+              <MarkdownRenderer>{message.content}</MarkdownRenderer>
               {showCursor && <TypingCursor />}
             </div>
             {isComplete && <QuickEventButton messageContent={message.content} />}

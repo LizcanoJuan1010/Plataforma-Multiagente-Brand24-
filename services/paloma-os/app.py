@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 
 logger = logging.getLogger("paloma.app")
@@ -116,9 +117,25 @@ from storage.video_storage import (
     get_all_video_generations,
     delete_video_brief as video_delete_brief,
     get_video_stats,
+    update_video_brief,
+    add_script_feedback,
+    add_reference_image,
+    remove_reference_image,
 )
-from core.veo3_client import generate_video as veo3_generate_video, build_video_prompt
-from config import VIDEO_OUTPUT_DIR
+from core.higgsfield_client import (
+    generate_video as higgsfield_generate_video,
+    build_video_prompt,
+    get_available_characters,
+    get_character_images,
+    get_camera_presets as hf_camera_presets,
+    get_visual_styles as hf_visual_styles,
+    get_voice_presets as hf_voice_presets,
+    upload_file_to_higgsfield,
+    create_character as hf_create_character,
+    generate_speech as hf_generate_speech,
+    generate_lipsync as hf_generate_lipsync,
+)
+from config import VIDEO_OUTPUT_DIR, REFERENCE_IMAGES_DIR
 from clients.calendar_client import (
     get_upcoming_events as calendar_get_events,
     get_daily_agenda as calendar_get_agenda,
@@ -1081,6 +1098,89 @@ async def social_news_sources(days: int = Query(30)):
     return JSONResponse(content=sources)
 
 
+@app.get("/api/social/trends/candidates")
+async def social_trends_candidates():
+    """Interes de busqueda en Google Trends para los candidatos presidenciales.
+    Consulta en batches de 5 (limite de Google Trends) y devuelve ranking."""
+    import asyncio as _asyncio
+
+    candidate_names = [
+        "Paloma Valencia", "Claudia Lopez", "Ivan Cepeda",
+        "Sergio Fajardo", "Miguel Uribe", "Roy Barreras",
+        "Clara Lopez", "Oscar Lizcano", "Abelardo Espriella",
+        "Sondra Macollins", "Pipe Cordoba",
+    ]
+    candidate_ids = [
+        "paloma_valencia", "claudia_lopez", "ivan_cepeda",
+        "sergio_fajardo", "miguel_uribe", "roy_barreras",
+        "clara_lopez", "oscar_lizcano", "abelardo_espriella",
+        "sondra_macollins", "pipe_cordoba",
+    ]
+
+    results: dict[str, int] = {}
+    try:
+        from core.tools import _build_pytrends
+        loop = _asyncio.get_running_loop()
+        # Batch 1: top 5
+        batch1 = candidate_names[:5]
+        pytrends = _build_pytrends()
+        await loop.run_in_executor(None, lambda: pytrends.build_payload(batch1, timeframe="now 7-d", geo="CO"))
+        df1 = await loop.run_in_executor(None, pytrends.interest_over_time)
+        if not df1.empty:
+            for name in batch1:
+                if name in df1.columns:
+                    results[name] = int(df1[name].mean())
+
+        await _asyncio.sleep(2)  # Rate limit
+
+        # Batch 2: remaining
+        batch2 = candidate_names[5:]
+        if batch2:
+            pytrends2 = _build_pytrends()
+            await loop.run_in_executor(None, lambda: pytrends2.build_payload(batch2, timeframe="now 7-d", geo="CO"))
+            df2 = await loop.run_in_executor(None, pytrends2.interest_over_time)
+            if not df2.empty:
+                for name in batch2:
+                    if name in df2.columns:
+                        results[name] = int(df2[name].mean())
+    except Exception as e:
+        # Fallback: SerpApi
+        from config import SERPAPI_KEY
+        if SERPAPI_KEY:
+            try:
+                import httpx
+                async with httpx.AsyncClient(timeout=15) as client:
+                    for name in candidate_names:
+                        resp = await client.get(
+                            "https://serpapi.com/search.json",
+                            params={"engine": "google_trends", "q": name, "geo": "CO", "api_key": SERPAPI_KEY, "data_type": "TIMESERIES"},
+                        )
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            tl = data.get("interest_over_time", {}).get("timeline_data", [])
+                            if tl:
+                                vals = [int(p.get("values", [{}])[0].get("extracted_value", 0)) for p in tl[-7:]]
+                                results[name] = int(sum(vals) / max(len(vals), 1))
+            except Exception:
+                pass
+        if not results:
+            return JSONResponse(content={"error": str(e), "candidates": [], "updated_at": ""})
+
+    # Map names to IDs and sort by interest
+    ranking = []
+    for i, name in enumerate(candidate_names):
+        cid = candidate_ids[i] if i < len(candidate_ids) else name.lower().replace(" ", "_")
+        score = results.get(name, 0)
+        ranking.append({"id": cid, "name": name, "interest": score})
+    ranking.sort(key=lambda x: x["interest"], reverse=True)
+
+    from datetime import datetime, timezone
+    return JSONResponse(content={
+        "candidates": ranking,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
 @app.get("/api/social/pending")
 async def social_pending():
     """Lista respuestas pendientes de aprobacion."""
@@ -1832,6 +1932,16 @@ class CreateVideoBriefRequest(BaseModel):
     script: str = ""
     shot_list: str = ""
     music_suggestions: str = ""
+    visual_description: str = ""
+    tone: str = ""
+    cta: str = ""
+    character_id: str = ""
+    character_slug: str = ""
+    camera_preset: str = "static"
+    motion_strength: float = 0.7
+    style_id: str = "realistic"
+    voice_id: str = ""
+    reference_images: list[str] = []
 
 
 @app.post("/api/video/briefs")
@@ -1845,6 +1955,16 @@ async def video_create_brief_endpoint(req: CreateVideoBriefRequest):
         script=req.script,
         shot_list=req.shot_list,
         music_suggestions=req.music_suggestions,
+        visual_description=req.visual_description,
+        tone=req.tone,
+        cta=req.cta,
+        character_id=req.character_id,
+        character_slug=req.character_slug,
+        camera_preset=req.camera_preset,
+        motion_strength=req.motion_strength,
+        style_id=req.style_id,
+        voice_id=req.voice_id,
+        reference_images=req.reference_images,
     )
     return JSONResponse(brief, status_code=201)
 
@@ -1917,7 +2037,7 @@ async def video_generate_endpoint(req: VideoGenerateRequest):
             async def on_progress(info):
                 _broadcast_video_event({"type": "progress", "task_id": task_id, "brief_id": req.brief_id, **info})
 
-            result = await veo3_generate_video(brief, on_progress=on_progress)
+            result = await higgsfield_generate_video(brief, on_progress=on_progress)
             update_video_generation_task(
                 task_id, "completed",
                 video_path=result["video_path"],
@@ -1991,6 +2111,131 @@ async def video_download(task_id: str):
         media_type="video/mp4",
         filename=task.get("video_filename", f"{task_id}.mp4"),
     )
+
+
+# ---- Higgsfield Video Endpoints (characters, presets, feedback, upload) ----
+
+
+@app.get("/api/video/characters")
+async def video_characters_endpoint():
+    """Lista personajes pre-cargados con imagenes de referencia."""
+    characters = get_available_characters()
+    # Sanitizar paths para frontend
+    for c in characters:
+        c["images"] = [f"/api/video/reference-image/{c['slug']}/{Path(img).name}" for img in c.get("images", [])]
+    return JSONResponse(characters)
+
+
+@app.get("/api/video/reference-image/{slug}/{filename}")
+async def video_reference_image(slug: str, filename: str):
+    """Sirve una imagen de referencia de un personaje."""
+    img_path = REFERENCE_IMAGES_DIR / slug / filename
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    suffix = img_path.suffix.lower()
+    media_types = {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
+    return FileResponse(str(img_path), media_type=media_types.get(suffix, "image/jpeg"))
+
+
+@app.get("/api/video/camera-presets")
+async def video_camera_presets():
+    return JSONResponse(hf_camera_presets())
+
+
+@app.get("/api/video/visual-styles")
+async def video_visual_styles():
+    return JSONResponse(hf_visual_styles())
+
+
+@app.get("/api/video/voice-presets")
+async def video_voice_presets():
+    return JSONResponse(hf_voice_presets())
+
+
+class UpdateBriefRequest(BaseModel):
+    script: str = None
+    hook: str = None
+    shot_list: str = None
+    music_suggestions: str = None
+    visual_description: str = None
+    tone: str = None
+    cta: str = None
+    character_id: str = None
+    character_slug: str = None
+    camera_preset: str = None
+    motion_strength: float = None
+    style_id: str = None
+    voice_id: str = None
+
+
+@app.put("/api/video/briefs/{brief_id}")
+async def video_update_brief_endpoint(brief_id: str, req: UpdateBriefRequest):
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No hay campos para actualizar")
+    brief = update_video_brief(brief_id, updates)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse(brief)
+
+
+class ScriptFeedbackRequest(BaseModel):
+    feedback: str
+    author: str = "usuario"
+
+
+@app.post("/api/video/briefs/{brief_id}/feedback")
+async def video_add_feedback(brief_id: str, req: ScriptFeedbackRequest):
+    brief = add_script_feedback(brief_id, req.feedback, req.author)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse({"status": "feedback_added", "brief": brief})
+
+
+@app.post("/api/video/briefs/{brief_id}/upload-reference")
+async def video_upload_reference(brief_id: str, file: UploadFile = File(...)):
+    """Sube una imagen de referencia para un brief."""
+    brief = get_video_brief_by_id(brief_id)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+
+    upload_dir = VIDEO_OUTPUT_DIR / "reference_uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    import uuid as _uuid
+    ext = Path(file.filename).suffix or ".jpg"
+    saved_name = f"{brief_id}_{_uuid.uuid4().hex[:6]}{ext}"
+    saved_path = upload_dir / saved_name
+    content = await file.read()
+    saved_path.write_bytes(content)
+
+    updated = add_reference_image(brief_id, str(saved_path))
+    if not updated:
+        raise HTTPException(status_code=500, detail="Error guardando referencia")
+    return JSONResponse({"status": "uploaded", "path": str(saved_path), "brief": updated})
+
+
+@app.delete("/api/video/briefs/{brief_id}/reference-image")
+async def video_remove_reference(brief_id: str, image_path: str = Query(...)):
+    brief = remove_reference_image(brief_id, image_path)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse({"status": "removed", "brief": brief})
+
+
+@app.get("/api/video/thumbnail/{task_id}")
+async def video_thumbnail(task_id: str):
+    """Sirve el thumbnail generado de un video."""
+    thumb_path = VIDEO_OUTPUT_DIR / f"{task_id}_thumb.jpg"
+    # Intentar con brief_id del task
+    task = get_video_generation_task(task_id)
+    if task:
+        alt_path = VIDEO_OUTPUT_DIR / f"{task.get('brief_id', task_id)}_thumb.jpg"
+        if alt_path.exists():
+            thumb_path = alt_path
+    if not thumb_path.exists():
+        raise HTTPException(status_code=404, detail="Thumbnail no disponible")
+    return FileResponse(str(thumb_path), media_type="image/jpeg")
 
 
 # ---- Calendar Endpoints ----
@@ -2524,7 +2769,13 @@ async def _auto_setup_telegram(user_id: str):
             else:
                 print(f"[Telegram Auto-Setup] Webhook fallido: {result.get('reason')}")
         else:
-            print("[Telegram Auto-Setup] BASE_URL no configurada — webhook debe configurarse manualmente")
+            # No hay URL publica — activar polling como fallback
+            print("[Telegram Auto-Setup] BASE_URL no configurada — activando polling")
+
+        # 5. Relanzar polling loop (por si no estaba corriendo o cambiaron las credenciales)
+        from workers.telegram_polling import restart_polling
+        await restart_polling()
+        print("[Telegram Auto-Setup] Polling activado correctamente")
 
     except Exception as e:
         print(f"[Telegram Auto-Setup] Error: {e}")

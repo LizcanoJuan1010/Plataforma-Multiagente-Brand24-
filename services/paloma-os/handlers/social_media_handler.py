@@ -49,22 +49,27 @@ except ImportError:
 
 # Filtro de relevancia: solo guardar comentarios que mencionan temas de campaña
 _RELEVANCE_TERMS = re.compile(
-    # Paloma Valencia y campaña
-    r"paloma|valencia|confirmeza|confirmeza|con\s*firmeza|palomavalencia|"
-    r"paloma\s*presidenta|paloma\s*2026|"
+    # Candidatos presidenciales 2026
+    r"clara\s*lopez|lopez\s*obregon|esperanza\s*democr|"
+    r"oscar\s*lizcano|lizcano\s*arango|coalicion\s*familia|"
+    r"raul\s*botero|botero\s*jaramillo|romper\s*el\s*sistema|"
+    r"miguel\s*uribe|uribe\s*londono|democrata\s*colombiano|"
+    r"sondra\s*macollins|macollins|abogada\s*de\s*hierro|"
+    r"ivan\s*cepeda|cepeda\s*castro|pacto\s*hist|pacto\s*historico|"
+    r"abelardo|espriella|defensores\s*de\s*la\s*patria|"
+    r"claudia\s*lopez|claudia\s*imparables|"
+    r"paloma|valencia|centro\s*democr|palomavalencia|"
+    r"sergio\s*fajardo|fajardo|dignidad\s*compromiso|"
+    r"roy\s*barreras|barreras\s*montealegre|la\s*fuerza\s*partido|"
+    r"pipe\s*cordoba|felipe\s*cordoba|"
     # Partidos y movimientos
-    r"centro\s*democr|uribe|uribis|uribismo|duque|ivan\s*duque|"
-    r"pacto\s*hist|pacto\s*historico|colombia\s*humana|"
+    r"uribe|uribis|uribismo|"
+    r"colombia\s*humana|"
     r"partido\s*conservador|partido\s*liberal|cambio\s*radical|"
-    r"verde\s*oxigeno|alianza\s*verde|polo\s*democr|"
-    r"coalicion|nueva\s*fuerza|team\s*colombia|"
-    # Candidatos y figuras politicas
-    r"petro|gustavo\s*petro|cepeda|ivan\s*cepeda|"
-    r"fico\s*gutierrez|gutierrez|abelardo|espriella|"
-    r"fajardo|sergio\s*fajardo|galán|galan|claudia\s*lopez|"
-    r"maria\s*fernanda\s*cabal|cabal|zuluaga|oscar\s*ivan|"
-    r"vargas\s*lleras|german\s*vargas|roy\s*barreras|"
-    r"francia\s*marquez|benedetti|char|dilian|"
+    r"alianza\s*verde|polo\s*democr|"
+    r"coalicion|nueva\s*fuerza|"
+    # Gobierno actual y figuras
+    r"petro|gustavo\s*petro|francia\s*marquez|"
     # Gobierno e instituciones
     r"gobierno|president|ministr|congres|senado|camara|"
     r"registradur|CNE|consejo\s*electoral|procuradur|contralor|fiscal|"
@@ -85,18 +90,103 @@ _RELEVANCE_TERMS = re.compile(
 
 # ---- Deteccion de entidades politicas para sentimiento por tema ----
 POLITICAL_ENTITIES = {
-    "paloma_valencia": {
-        "label": "Paloma Valencia",
+    # ---- Candidatos presidenciales 2026 ----
+    "clara_lopez": {
+        "label": "Clara Eugenia López Obregón",
         "pattern": re.compile(
-            r"paloma|valencia|confirmeza|con\s*firmeza|palomavalencia|paloma\s*2026",
+            r"clara\s*lopez|lopez\s*obregon|clara\s*eugenia|esperanza\s*democr",
             re.IGNORECASE,
         ),
     },
+    "oscar_lizcano": {
+        "label": "Óscar Mauricio Lizcano Arango",
+        "pattern": re.compile(
+            r"oscar\s*lizcano|lizcano\s*arango|lizcano\s*president|coalicion\s*familia",
+            re.IGNORECASE,
+        ),
+    },
+    "raul_botero": {
+        "label": "Raúl Santiago Botero Jaramillo",
+        "pattern": re.compile(
+            r"raul\s*botero|botero\s*jaramillo|romper\s*el\s*sistema",
+            re.IGNORECASE,
+        ),
+    },
+    "miguel_uribe": {
+        "label": "Miguel Uribe Londoño",
+        "pattern": re.compile(
+            r"miguel\s*uribe|uribe\s*londono|democrata\s*colombiano",
+            re.IGNORECASE,
+        ),
+    },
+    "sondra_macollins": {
+        "label": "Sondra Macollins Garvin Pinto",
+        "pattern": re.compile(
+            r"sondra\s*macollins|macollins\s*garvin|abogada\s*de\s*hierro|macollins",
+            re.IGNORECASE,
+        ),
+    },
+    "ivan_cepeda": {
+        "label": "Iván Cepeda Castro",
+        "pattern": re.compile(
+            r"ivan\s*cepeda|cepeda\s*candidat|cepeda\s*president|senador\s*cepeda|"
+            r"cepeda\s*castro|cepeda\s*pacto|cepeda\s*izquierda|"
+            r"(?<!\w)cepeda(?!\w)(?!.*(?:lorna|actriz|famosos|casa\s*de))",
+            re.IGNORECASE,
+        ),
+    },
+    "abelardo_espriella": {
+        "label": "Abelardo Gabriel de la Espriella",
+        "pattern": re.compile(
+            r"abelardo\s*espriella|de\s*la\s*espriella|abelardo\s*gabriel|"
+            r"defensores\s*de\s*la\s*patria|espriella\s*president",
+            re.IGNORECASE,
+        ),
+    },
+    "claudia_lopez": {
+        "label": "Claudia Nayibe López Hernández",
+        "pattern": re.compile(
+            r"claudia\s*lopez|lopez\s*hernandez|claudia\s*imparables|"
+            r"claudia\s*nayibe|claudia\s*president",
+            re.IGNORECASE,
+        ),
+    },
+    "paloma_valencia": {
+        "label": "Paloma Susana Valencia Laserna",
+        "pattern": re.compile(
+            r"paloma\s*valencia|valencia\s*laserna|palomavalencia|paloma\s*2026|"
+            r"paloma\s*president",
+            re.IGNORECASE,
+        ),
+    },
+    "sergio_fajardo": {
+        "label": "Sergio Fajardo Valderrama",
+        "pattern": re.compile(
+            r"sergio\s*fajardo|fajardo\s*valderrama|fajardo\s*president|"
+            r"dignidad\s*compromiso",
+            re.IGNORECASE,
+        ),
+    },
+    "roy_barreras": {
+        "label": "Roy Leonardo Barreras Montealegre",
+        "pattern": re.compile(
+            r"roy\s*barreras|barreras\s*montealegre|barreras\s*president|"
+            r"la\s*fuerza\s*partido",
+            re.IGNORECASE,
+        ),
+    },
+    "pipe_cordoba": {
+        "label": "Pipe Córdoba",
+        "pattern": re.compile(
+            r"pipe\s*cordoba|felipe\s*cordoba|cordoba\s*president",
+            re.IGNORECASE,
+        ),
+    },
+    # ---- Partidos y movimientos ----
     "centro_democratico": {
         "label": "Centro Democrático",
         "pattern": re.compile(
-            r"centro\s*democr|uribe|uribis|uribismo|duque|ivan\s*duque|"
-            r"maria\s*fernanda\s*cabal|cabal|zuluaga|oscar\s*ivan",
+            r"centro\s*democr|uribis|uribismo",
             re.IGNORECASE,
         ),
     },
@@ -107,40 +197,15 @@ POLITICAL_ENTITIES = {
             re.IGNORECASE,
         ),
     },
+    # ---- Gobierno actual ----
     "gustavo_petro": {
-        "label": "Gustavo Petro",
+        "label": "Gustavo Petro (Presidente)",
         "pattern": re.compile(
             r"petro|gustavo\s*petro|presidente\s*petro|gobierno\s*petro",
             re.IGNORECASE,
         ),
     },
-    "ivan_cepeda": {
-        "label": "Iván Cepeda",
-        "pattern": re.compile(
-            r"ivan\s*cepeda|cepeda\s*candidat|cepeda\s*president|senador\s*cepeda|"
-            r"cepeda\s*castro|cepeda\s*pacto|cepeda\s*izquierda|cepeda\s*petro|"
-            r"(?<!\w)cepeda(?!\w)(?!.*(?:lorna|actriz|famosos|casa\s*de))",
-            re.IGNORECASE,
-        ),
-    },
-    "fico_gutierrez": {
-        "label": "Fico Gutiérrez",
-        "pattern": re.compile(
-            r"fico|gutierrez\s*president|fico\s*gutierrez",
-            re.IGNORECASE,
-        ),
-    },
-    "sergio_fajardo": {
-        "label": "Sergio Fajardo",
-        "pattern": re.compile(r"fajardo|sergio\s*fajardo", re.IGNORECASE),
-    },
-    "vargas_lleras": {
-        "label": "Germán Vargas Lleras",
-        "pattern": re.compile(
-            r"vargas\s*lleras|german\s*vargas",
-            re.IGNORECASE,
-        ),
-    },
+    # ---- Temas clave ----
     "seguridad": {
         "label": "Seguridad",
         "pattern": re.compile(
@@ -183,9 +248,107 @@ POLITICAL_ENTITIES = {
 
 
 CANDIDATE_IDS = [
-    "paloma_valencia", "gustavo_petro", "ivan_cepeda",
-    "fico_gutierrez", "sergio_fajardo", "vargas_lleras",
+    "clara_lopez", "oscar_lizcano", "raul_botero", "miguel_uribe",
+    "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
+    "claudia_lopez", "paloma_valencia", "sergio_fajardo",
+    "roy_barreras", "pipe_cordoba",
 ]
+
+# ---- Candidate Priority & Weighted Extraction ----
+# Priority candidates get 3x search queries; others get 1x
+CANDIDATE_PRIORITY = {
+    "paloma_valencia": 3,
+    "abelardo_espriella": 3,
+    "ivan_cepeda": 3,
+    "pipe_cordoba": 3,
+    "clara_lopez": 1,
+    "oscar_lizcano": 1,
+    "raul_botero": 1,
+    "miguel_uribe": 1,
+    "sondra_macollins": 1,
+    "claudia_lopez": 1,
+    "sergio_fajardo": 1,
+    "roy_barreras": 1,
+}
+
+CANDIDATE_SEARCH_TERMS = {
+    "paloma_valencia": [
+        "Paloma Valencia", "PalomaValencia", "Valencia Laserna",
+        "Paloma presidenta 2026", "ConFirmezaYCorazon",
+        "Paloma Centro Democratico", "senadora Paloma Valencia",
+    ],
+    "abelardo_espriella": [
+        "Abelardo de la Espriella", "de la Espriella presidente",
+        "Espriella candidato", "Defensores de la Patria",
+        "Espriella 2026", "abogado Espriella",
+    ],
+    "ivan_cepeda": [
+        "Ivan Cepeda", "Cepeda Castro", "Cepeda presidente",
+        "Cepeda Pacto Historico", "Cepeda candidato 2026",
+        "senador Cepeda", "Cepeda izquierda",
+    ],
+    "pipe_cordoba": [
+        "Pipe Cordoba", "Felipe Cordoba", "Pipe presidente",
+        "Pipe Cordoba 2026", "Cordoba candidato",
+    ],
+    "clara_lopez": [
+        "Clara Lopez Obregon", "Esperanza Democratica",
+    ],
+    "oscar_lizcano": [
+        "Oscar Lizcano", "Coalicion FAMILIA",
+    ],
+    "raul_botero": [
+        "Raul Botero", "Romper el sistema",
+    ],
+    "miguel_uribe": [
+        "Miguel Uribe Londono", "Democrata Colombiano",
+    ],
+    "sondra_macollins": [
+        "Sondra Macollins", "abogada de hierro",
+    ],
+    "claudia_lopez": [
+        "Claudia Lopez presidenta", "Claudia imparables",
+    ],
+    "sergio_fajardo": [
+        "Sergio Fajardo", "Dignidad Compromiso",
+    ],
+    "roy_barreras": [
+        "Roy Barreras", "La Fuerza partido",
+    ],
+}
+
+_keyword_cycle_counter = 0
+
+
+def _get_weighted_keywords_for_cycle() -> list[str]:
+    """Genera keywords ponderados por prioridad de candidato.
+    Candidatos prioritarios (Paloma, Espriella, Cepeda, Pipe) obtienen 3x queries.
+    Rota keywords entre ciclos para cobertura completa.
+    """
+    global _keyword_cycle_counter
+    _keyword_cycle_counter += 1
+
+    weighted: list[str] = []
+    for cid, terms in CANDIDATE_SEARCH_TERMS.items():
+        weight = CANDIDATE_PRIORITY.get(cid, 1)
+        n = len(terms)
+        if n == 0:
+            continue
+        # Rotate starting point each cycle for full coverage
+        start = (_keyword_cycle_counter * 2) % n
+        selected = []
+        for i in range(min(3, n)):
+            selected.append(terms[(start + i) % n])
+        # Priority candidates: repeat selection × weight
+        for _ in range(weight):
+            weighted.extend(selected)
+
+    # General election terms (always included)
+    weighted.extend([
+        "elecciones 2026 Colombia", "candidatos presidenciales Colombia 2026",
+        "encuestas presidenciales 2026", "debate presidencial Colombia",
+    ])
+    return weighted
 
 
 def detect_entities(text: str) -> list[str]:
@@ -219,7 +382,7 @@ from collections import OrderedDict
 
 class _BoundedSet:
     """Set con tamano maximo. Elimina los mas viejos al exceder."""
-    def __init__(self, maxsize: int = 5000):
+    def __init__(self, maxsize: int = 20000):
         self._data: OrderedDict[str, None] = OrderedDict()
         self._maxsize = maxsize
 
@@ -234,7 +397,7 @@ class _BoundedSet:
             if len(self._data) > self._maxsize:
                 self._data.popitem(last=False)
 
-_seen_ids = _BoundedSet(maxsize=5000)
+_seen_ids = _BoundedSet(maxsize=20000)
 
 # Persistencia de IDs de deduplicacion para sobrevivir reinicios
 from pathlib import Path as _Path
@@ -247,7 +410,7 @@ def _load_seen_ids():
         try:
             with open(_SEEN_IDS_FILE) as f:
                 ids = json.load(f)
-            for id_ in ids[-5000:]:
+            for id_ in ids[-20000:]:
                 _seen_ids.add(id_)
             logger.info(f"[Social] Cargados {len(ids)} IDs de dedup desde disco")
         except Exception as e:
@@ -525,6 +688,50 @@ async def _collect_twitter_mcp(keywords: list[str], max_results: int) -> list[di
     return comments
 
 
+async def _collect_twitterapi_io(keywords: list[str], max_results: int) -> list[dict]:
+    """Recolecta tweets via TwitterAPI.io (API de pago, mas confiable que twscrape/DDG)."""
+    try:
+        from clients.twitter_client import twitter_api_client
+    except ImportError:
+        return []
+
+    if not twitter_api_client.is_configured:
+        return []
+
+    comments = []
+    for keyword in keywords:
+        try:
+            result = await twitter_api_client.search_tweets(
+                query=f"{keyword} lang:es",
+                max_results=max_results,
+            )
+            for tweet in result.get("tweets", []):
+                text = tweet.get("text", "")
+                author = tweet.get("author", {})
+                if isinstance(author, str):
+                    username = author
+                else:
+                    username = author.get("userName", "") or author.get("username", "")
+                tweet_id = tweet.get("id", "")
+                if text and len(text) > 10:
+                    comments.append({
+                        "id": f"tw_{tweet_id}" if tweet_id else None,
+                        "platform": "twitter",
+                        "author": f"@{username}" if username else "desconocido",
+                        "text": text[:500],
+                        "url": f"https://x.com/{username}/status/{tweet_id}" if username and tweet_id else "",
+                        "tweet_id": str(tweet_id),
+                        "keyword": keyword,
+                        "source": "twitterapi_io",
+                    })
+        except Exception as e:
+            logger.error(f"[Social] TwitterAPI.io error para '{keyword}': {e}")
+        await asyncio.sleep(1)  # Rate limit courtesy
+
+    logger.info(f"[Social] TwitterAPI.io: {len(comments)} tweets de {len(keywords)} keywords")
+    return comments
+
+
 async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[dict]:
     """Recolecta comentarios de YouTube via API nativa.
     Itera sobre YOUTUBE_MONITOR_CHANNELS (lista de canales) + YOUTUBE_CHANNEL_ID (canal propio).
@@ -731,7 +938,7 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
 
     # --- Busqueda publica DDG por keywords (si no hay credenciales) ---
     if not has_page_api:
-        for keyword in keywords[:3]:
+        for keyword in keywords[:8]:
             for platform, site in [("facebook", "site:facebook.com"), ("instagram", "site:instagram.com")]:
                 query = f'{site} "{keyword}"'
                 results = await loop.run_in_executor(None, _sync_search, query, max_results)
@@ -770,7 +977,7 @@ async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]
     comments = []
 
     # 1. Buscar posts por keywords via DDG site:linkedin.com
-    for keyword in keywords[:5]:
+    for keyword in keywords[:10]:
         try:
             posts = await linkedin_client.search_posts(keyword, max_results=max_results)
             for post in posts:
@@ -825,9 +1032,9 @@ async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]
             logger.error(f"[Social] LinkedIn company error para '{company_name}': {e}")
 
     # 4. Google News RSS - menciones de LinkedIn en noticias
-    for keyword in keywords[:3]:
+    for keyword in keywords[:6]:
         try:
-            news = await linkedin_client.search_google_news_rss(keyword, max_results=5)
+            news = await linkedin_client.search_google_news_rss(keyword, max_results=10)
             for item in news:
                 text = item.get("text", "")
                 url = item.get("url", "")
@@ -848,17 +1055,17 @@ async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]
 
 
 async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_results: int) -> list[dict]:
-    """Fallback: recolecta via DuckDuckGo site: search. Limita queries para evitar rate-limit."""
+    """Fallback: recolecta via DuckDuckGo site: search."""
     loop = asyncio.get_event_loop()
     comments = []
-    # Limitar a 3 keywords y 2 platforms para no saturar DDG desde cloud
-    limited_keywords = keywords[:3]
-    limited_platforms = platforms[:2]
+    # Ampliado para mayor volumen de extraccion
+    limited_keywords = keywords[:10]
+    limited_platforms = platforms[:4]
     for keyword in limited_keywords:
         for platform in limited_platforms:
             site_filter = PLATFORM_SITES.get(platform, "")
             query = f'{site_filter} "{keyword}"'
-            results = await loop.run_in_executor(None, _sync_search, query, min(max_results, 5))
+            results = await loop.run_in_executor(None, _sync_search, query, min(max_results, 10))
             for r in results:
                 url = r.get("href", "")
                 title = r.get("title", "")
@@ -873,25 +1080,29 @@ async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_r
                         "keyword": keyword,
                         "source": "ddg_fallback",
                     })
-            await asyncio.sleep(3)  # Pausa entre queries DDG para evitar rate-limit
+            await asyncio.sleep(2)  # Pausa entre queries DDG para evitar rate-limit
     return comments
 
 
 async def collect_social_mentions(
     keywords: list[str] | None = None,
     platforms: list[str] | None = None,
-    max_results: int = 20,
+    max_results: int = 50,
 ) -> list[dict]:
     """
     Recolecta menciones de redes sociales usando multiples fuentes:
     1. Twitter via MCP (twscrape) - busqueda real de tweets
+    1b. Twitter via TwitterAPI.io - alternativa mas confiable
     2. YouTube via API v3 - comentarios reales
     3. Meta (FB/IG) via Graph API - comentarios en pagina propia
     4. LinkedIn via DuckDuckGo + Google News RSS (gratis)
     5. DuckDuckGo fallback - para plataformas sin API
+
+    Usa keywords ponderados por candidato: Paloma, Espriella, Cepeda y Pipe
+    obtienen 3x mas busquedas que los demas candidatos.
     """
     if keywords is None:
-        keywords = SOCIAL_MEDIA_KEYWORDS + SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS
+        keywords = _get_weighted_keywords_for_cycle()
     if platforms is None:
         platforms = ["twitter", "instagram", "facebook", "tiktok", "youtube", "linkedin"]
 
@@ -899,7 +1110,17 @@ async def collect_social_mentions(
 
     # 1. Twitter (MCP con twscrape)
     if "twitter" in platforms:
-        raw = await _collect_twitter_mcp(keywords, max_results)
+        twitter_kw = keywords[:15]  # Limitar para MCP
+        raw = await _collect_twitter_mcp(twitter_kw, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # 1b. Twitter (TwitterAPI.io - alternativa mas confiable y de mayor volumen)
+    if "twitter" in platforms:
+        twitter_kw = [k for k in keywords if not k.startswith("@") and not k.startswith("#")][:20]
+        raw = await _collect_twitterapi_io(twitter_kw, max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
@@ -907,15 +1128,15 @@ async def collect_social_mentions(
 
     # 2. YouTube (API v3 nativa)
     if "youtube" in platforms:
-        raw = await _collect_youtube_api(keywords, max_results)
+        raw = await _collect_youtube_api(keywords[:12], max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
                 all_comments.append(processed)
 
-    # 3. Meta (Facebook + Instagram via Graph API)
+    # 3. Meta (Facebook + Instagram via Graph API + DDG publico)
     if "facebook" in platforms or "instagram" in platforms:
-        raw = await _collect_meta_api(keywords, max_results)
+        raw = await _collect_meta_api(keywords[:15], max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
@@ -923,7 +1144,7 @@ async def collect_social_mentions(
 
     # 4. LinkedIn (DDG + Google News RSS - gratis)
     if "linkedin" in platforms:
-        raw = await _collect_linkedin(keywords, max_results)
+        raw = await _collect_linkedin(keywords[:10], max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
@@ -932,14 +1153,22 @@ async def collect_social_mentions(
     # 5. DuckDuckGo fallback para plataformas sin API configurada
     ddg_platforms = [p for p in platforms if p == "tiktok"]
 
-    # Twitter: fallback si MCP no esta disponible
+    # Twitter: fallback DDG solo si ni MCP ni TwitterAPI.io estan disponibles
+    _twitter_api_io_available = False
+    try:
+        from clients.twitter_client import twitter_api_client
+        _twitter_api_io_available = twitter_api_client.is_configured
+    except ImportError:
+        pass
+
     try:
         from core.tools import _mcp_manager as mcp
-        if "twitter" in platforms and (not mcp or "twitter_search" not in getattr(mcp, "_tools", {})):
-            ddg_platforms.append("twitter")
+        mcp_twitter = mcp and "twitter_search" in getattr(mcp, "_tools", {})
     except ImportError:
-        if "twitter" in platforms:
-            ddg_platforms.append("twitter")
+        mcp_twitter = False
+
+    if "twitter" in platforms and not mcp_twitter and not _twitter_api_io_available:
+        ddg_platforms.append("twitter")
 
     # YouTube: fallback si API Key no configurada
     try:
@@ -964,7 +1193,10 @@ async def collect_social_mentions(
     if all_comments:
         await _update_daily_sentiment(all_comments)
 
-    logger.info(f"[Social] Recolectados {len(all_comments)} comentarios (Twitter MCP + YouTube API + Meta API + LinkedIn DDG + DDG fallback)")
+    logger.info(
+        f"[Social] Recolectados {len(all_comments)} comentarios "
+        f"(Twitter MCP+API.io + YouTube API + Meta API + LinkedIn DDG + DDG fallback)"
+    )
     return all_comments
 
 

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { Send, Trash2, Zap } from "lucide-react";
-import ReactMarkdown from "react-markdown";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 import type { AgentStep, ToolExecution } from "@/types/paloma-os";
 import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
 import { useFileUpload } from "@/hooks/useFileUpload";
@@ -167,8 +167,8 @@ function AgentPipelineCard({
             {!isLast && step.status === "completed" ? (
               <CollapsibleResponse response={step.response} agentColor={step.agent_color} />
             ) : (
-              <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5 prose-pre:bg-[#080E1A] prose-pre:border prose-pre:border-[#1e3054] prose-code:text-cyan-300">
-                <ReactMarkdown skipHtml>{step.response}</ReactMarkdown>
+              <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
+                <MarkdownRenderer>{step.response}</MarkdownRenderer>
                 {showCursor && <TypingCursor />}
               </div>
             )}
@@ -198,16 +198,31 @@ function AgentPipelineCard({
 
 // ─── Collapsible Response (for intermediate agents) ───
 
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, "")       // code blocks
+    .replace(/`([^`]+)`/g, "$1")           // inline code
+    .replace(/\*\*(.+?)\*\*/g, "$1")       // bold
+    .replace(/(?<!\*)\*([^*]+?)\*(?!\*)/g, "$1") // italic
+    .replace(/^#{1,6}\s+/gm, "")           // headers
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // links
+    .replace(/^[\s]*[-*+]\s+/gm, "- ")     // normalize bullets
+    .replace(/\n{2,}/g, " ")               // collapse blank lines
+    .replace(/\n/g, " ")                   // remaining newlines
+    .replace(/\s{2,}/g, " ")               // collapse spaces
+    .trim();
+}
+
 function CollapsibleResponse({ response, agentColor }: { response: string; agentColor: string }) {
   const [expanded, setExpanded] = useState(false);
-  const preview = response.slice(0, 200).replace(/\n/g, " ");
+  const preview = stripMarkdown(response).slice(0, 200);
   const isLong = response.length > 200;
 
   if (expanded) {
     return (
       <div>
         <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
-          <ReactMarkdown skipHtml>{response}</ReactMarkdown>
+          <MarkdownRenderer>{response}</MarkdownRenderer>
         </div>
         <button
           onClick={() => setExpanded(false)}

@@ -37,15 +37,38 @@ WHATSAPP_DATA_DIR = BASE_DIR / "whatsapp_data"
 # Social Media - General
 SOCIAL_MEDIA_DATA_DIR = BASE_DIR / "social_media_data"
 SOCIAL_MEDIA_KEYWORDS: list[str] = os.getenv(
-    "SOCIAL_MEDIA_KEYWORDS", "Paloma Valencia,PalomaValencia,ConFirmezaYCorazon"
+    "SOCIAL_MEDIA_KEYWORDS",
+    "Clara Lopez,Clara Eugenia Lopez,Esperanza Democratica,"
+    "Oscar Lizcano,Lizcano Arango,Coalicion FAMILIA,"
+    "Raul Botero,Botero Jaramillo,Romper el sistema,"
+    "Miguel Uribe,Uribe Londono,Democrata Colombiano,"
+    "Sondra Macollins,Macollins Garvin,abogada de hierro,"
+    "Ivan Cepeda,Cepeda Castro,Pacto Historico,"
+    "Abelardo de la Espriella,Espriella,Defensores de la patria,"
+    "Claudia Lopez,Claudia imparables,ClaudiaLopez,"
+    "Paloma Valencia,PalomaValencia,Centro Democratico,"
+    "Sergio Fajardo,Fajardo Valderrama,Dignidad Compromiso,"
+    "Roy Barreras,Barreras Montealegre,La Fuerza partido,"
+    "Pipe Cordoba,Felipe Cordoba"
 ).split(",")
 SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS: list[str] = os.getenv(
     "SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS",
-    "Paloma Valencia presidenta,elecciones 2026 Colombia,candidatos presidenciales Colombia,"
-    "Petro gobierno,Petro fracaso gobierno,Pacto Historico,Ivan Cepeda senador,"
-    "Centro Democratico 2026,Fico Gutierrez,Sergio Fajardo,Vargas Lleras,"
-    "seguridad Colombia 2026,reforma tributaria Colombia,EPS crisis Colombia,"
-    "paz total Colombia,corrupcion gobierno Colombia"
+    "elecciones 2026 Colombia,candidatos presidenciales Colombia 2026,"
+    "Clara Lopez presidenta,Clara Lopez Esperanza Democratica,"
+    "Oscar Lizcano presidente,Lizcano Coalicion FAMILIA,"
+    "Raul Botero presidente,Botero Romper el sistema,"
+    "Miguel Uribe presidente,Uribe Democrata Colombiano,"
+    "Sondra Macollins presidenta,Macollins abogada de hierro,"
+    "Ivan Cepeda presidente,Cepeda Pacto Historico,"
+    "Abelardo Espriella presidente,Espriella Defensores patria,"
+    "Claudia Lopez presidenta,Claudia imparables 2026,"
+    "Paloma Valencia presidenta,Valencia Centro Democratico,"
+    "Sergio Fajardo presidente,Fajardo Dignidad Compromiso,"
+    "Roy Barreras presidente,Barreras La Fuerza,"
+    "Pipe Cordoba presidente,Felipe Cordoba,"
+    "encuestas presidenciales Colombia 2026,debate presidencial Colombia,"
+    "gobierno Petro,seguridad Colombia 2026,reforma tributaria Colombia,"
+    "EPS crisis Colombia,paz total Colombia,corrupcion gobierno Colombia"
 ).split(",")
 SOCIAL_MEDIA_POLL_INTERVAL: int = int(os.getenv("SOCIAL_MEDIA_POLL_INTERVAL", "900"))
 SOCIAL_MEDIA_HUMAN_APPROVAL: bool = os.getenv("SOCIAL_MEDIA_HUMAN_APPROVAL", "true").lower() == "true"
@@ -79,13 +102,21 @@ INSTAGRAM_BUSINESS_ACCOUNT_ID: str = os.getenv("INSTAGRAM_BUSINESS_ACCOUNT_ID", 
 META_MONITOR_FB_PAGES: list[str] = [
     p.strip() for p in os.getenv(
         "META_MONITOR_FB_PAGES",
-        "CentroDemocraticoOficial,PalomaValenciaL,MatadorCartoons,GustavoBolivar.B,FranciaMarquezMina"
+        "ClaraLopezObregon,OscarLizcanoArango,MiguelUribeLondono,"
+        "SondraMacollins,IvanCepedaCastro,AbelardoDeLaEspriella,"
+        "ClaudiaLopez,PalomaValenciaL,SergioFajardoV,"
+        "RoyBarrerasM,PipeCordobaOficial,"
+        "CentroDemocraticoOficial,PactoHistoricoOficial"
     ).split(",") if p.strip()
 ]
 META_MONITOR_IG_ACCOUNTS: list[str] = [
     a.strip() for a in os.getenv(
         "META_MONITOR_IG_ACCOUNTS",
-        "centrodemocratico,paborvalencia,mataborista,gustavobolivar,franciamarquezm"
+        "claralopezobregon,oscarlizcano,migueluribelondono,"
+        "sondramacollins,ivancepedacastro,aborespriella,"
+        "claudialopez,palomavalencial,sergiofajardo,"
+        "roybarreras,pipecordoba,"
+        "centrodemocratico,pactohistorico"
     ).split(",") if a.strip()
 ]
 
@@ -93,13 +124,19 @@ META_MONITOR_IG_ACCOUNTS: list[str] = [
 LINKEDIN_MONITOR_PROFILES: list[str] = [
     p.strip() for p in os.getenv(
         "LINKEDIN_MONITOR_PROFILES",
-        "Paloma Valencia,Gustavo Petro,Ivan Cepeda,Fico Gutierrez,Sergio Fajardo,German Vargas Lleras"
+        "Clara Lopez Obregon,Oscar Lizcano Arango,Raul Botero Jaramillo,"
+        "Miguel Uribe Londono,Sondra Macollins,Ivan Cepeda Castro,"
+        "Abelardo de la Espriella,Claudia Lopez Hernandez,"
+        "Paloma Valencia Laserna,Sergio Fajardo Valderrama,"
+        "Roy Barreras Montealegre,Pipe Cordoba"
     ).split(",") if p.strip()
 ]
 LINKEDIN_MONITOR_COMPANIES: list[str] = [
     c.strip() for c in os.getenv(
         "LINKEDIN_MONITOR_COMPANIES",
-        "Centro Democratico,Pacto Historico"
+        "Esperanza Democratica,Coalicion FAMILIA,Romper el sistema,"
+        "Democrata Colombiano,Pacto Historico,Defensores de la patria,"
+        "Centro Democratico,Dignidad Compromiso,La Fuerza partido"
     ).split(",") if c.strip()
 ]
 
@@ -109,7 +146,7 @@ DATOS_GOV_APP_TOKEN: str = os.getenv("DATOS_GOV_APP_TOKEN", "")
 SECOP2_CONTRACTS_DATASET: str = os.getenv("SECOP2_CONTRACTS_DATASET", "jbjy-vk9h")
 SECOP2_PROCESSES_DATASET: str = os.getenv("SECOP2_PROCESSES_DATASET", "p6dx-8zbt")
 SECOP1_CONTRACTS_DATASET: str = os.getenv("SECOP1_CONTRACTS_DATASET", "f789-7hwg")
-PACO_DATASET: str = os.getenv("PACO_DATASET", "3e3q-9hva")
+PACO_DATASET: str = os.getenv("PACO_DATASET", "rgxm-mmea")
 SIIF_DATASET: str = os.getenv("SIIF_DATASET", "f85n-h38d")
 SPI_DATASET: str = os.getenv("SPI_DATASET", "mzgh-shtp")
 CHIP_DATASET: str = os.getenv("CHIP_DATASET", "5c7g-ptic")
@@ -120,7 +157,12 @@ FISCAL_ALERT_WHATSAPP_PHONE: str = os.getenv("FISCAL_ALERT_WHATSAPP_PHONE", "")
 LEGAL_DATA_DIR = BASE_DIR / "legal_data"
 LEGAL_SCAN_INTERVAL: int = int(os.getenv("LEGAL_SCAN_INTERVAL", "1800"))
 LEGAL_KEYWORDS: list[str] = os.getenv(
-    "LEGAL_KEYWORDS", "Paloma Valencia,reforma electoral,garantias electorales,CNE"
+    "LEGAL_KEYWORDS",
+    "Clara Lopez Obregon,Oscar Lizcano,Raul Botero,Miguel Uribe Londono,"
+    "Sondra Macollins,Ivan Cepeda,Abelardo de la Espriella,"
+    "Claudia Lopez,Paloma Valencia,Sergio Fajardo,Roy Barreras,"
+    "Pipe Cordoba,reforma electoral,garantias electorales,CNE,"
+    "elecciones presidenciales 2026"
 ).split(",")
 
 # War Room
@@ -153,7 +195,7 @@ TELEGRAM_ALERT_CHAT_ID: str = os.getenv("TELEGRAM_ALERT_CHAT_ID", "")
 TELEGRAM_POLL_TIMEOUT: int = int(os.getenv("TELEGRAM_POLL_TIMEOUT", "30"))
 TELEGRAM_RETRY_DELAY: int = int(os.getenv("TELEGRAM_RETRY_DELAY", "5"))
 TELEGRAM_MAX_RETRY_DELAY: int = int(os.getenv("TELEGRAM_MAX_RETRY_DELAY", "60"))
-TELEGRAM_ORCHESTRATOR_TIMEOUT: int = int(os.getenv("TELEGRAM_ORCHESTRATOR_TIMEOUT", "120"))
+TELEGRAM_ORCHESTRATOR_TIMEOUT: int = int(os.getenv("TELEGRAM_ORCHESTRATOR_TIMEOUT", "600"))
 TELEGRAM_MAX_CONCURRENT: int = int(os.getenv("TELEGRAM_MAX_CONCURRENT", "3"))
 
 # Public URL del servidor (para auto-registrar webhooks de Telegram, WhatsApp, etc.)
@@ -163,9 +205,11 @@ BASE_URL: str = os.getenv("BASE_URL", "")
 ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
 GOOGLE_AI_KEY: str = os.getenv("GOOGLE_AI_KEY", "")
 
-# Video Generation (Gemini Veo3)
+# Video Generation (Higgsfield AI)
 VIDEO_OUTPUT_DIR = BASE_DIR / "video_generated"
-VEO3_MODEL_NAME: str = os.getenv("VEO3_MODEL_NAME", "veo-3")
+REFERENCE_IMAGES_DIR = BASE_DIR / "reference_images"
+HIGGSFIELD_API_KEY: str = os.getenv("HIGGSFIELD_API_KEY", "")
+HIGGSFIELD_API_SECRET: str = os.getenv("HIGGSFIELD_API_SECRET", "")
 
 # TwitterAPI.io (lectura alternativa a twscrape)
 TWITTER_API_IO_KEY: str = os.getenv("TWITTER_API_IO_KEY", "")

@@ -6,6 +6,10 @@ import { AnimatedCard } from "@/components/motion/AnimatedCard";
 import { CampaignCountdown } from "@/components/dashboard/CampaignCountdown";
 import { DashboardActions, OmissionsReportButton } from "@/components/dashboard/DashboardActions";
 
+// Forzar renderizado dinamico (datos de Google Sheets no disponibles durante build)
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export default async function PoliticoDashboardPage() {
   let metrics = null;
   let alertStats = { total: 0, critical: 0, unread: 0 };

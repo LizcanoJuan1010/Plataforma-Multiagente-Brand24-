@@ -104,6 +104,25 @@ def sanitize_user_input(text: str) -> str:
     return text
 
 
+def _md_to_whatsapp(text: str) -> str:
+    """
+    Convierte Markdown comun al formato de WhatsApp.
+    WhatsApp soporta: *bold*, _italic_, ~strikethrough~, ```code```, `code`.
+    """
+    # Code blocks (```...```) — WhatsApp los soporta igual
+    # pero quitamos el nombre del lenguaje si viene (```python\n...)
+    text = re.sub(r"```\w*\n?", "```", text)
+    # Bold: **text** -> *text* (WhatsApp bold)
+    text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
+    # Italic: *text* -> _text_ (WhatsApp italic, solo cuando no es bullet)
+    text = re.sub(r"(?<!\w)\*([^*\n]+?)\*(?!\w)", r"_\1_", text)
+    # Links: [text](url) -> text (url)
+    text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", text)
+    # Headers: # Title -> *Title* (bold en WhatsApp)
+    text = re.sub(r"^#{1,6}\s+(.+)$", r"*\1*", text, flags=re.MULTILINE)
+    return text
+
+
 def _get_phone_lock(phone: str) -> asyncio.Lock:
     """Obtiene o crea un lock por telefono. Usa OrderedDict como LRU cache."""
     if phone in _phone_locks:
@@ -283,7 +302,8 @@ async def _chatbot_respond(instance: str, phone: str, user_message: str):
             compliance = await compliance_gate(response, "chatbot")
 
             if compliance.get("verdict") == "APROBADO":
-                await evolution_client.send_text(instance, phone, response)
+                formatted = _md_to_whatsapp(response)
+                await evolution_client.send_text(instance, phone, formatted)
                 save_chatbot_message(phone, {
                     "content": response,
                     "agent_id": "whatsapp_chatbot",

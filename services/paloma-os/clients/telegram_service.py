@@ -241,6 +241,57 @@ async def get_webhook_info() -> dict:
     return result
 
 
+async def get_file_info(file_id: str) -> dict:
+    """Obtiene info de un archivo en los servidores de Telegram (getFile).
+    Retorna {'ok': True, 'file_path': '...'} o error.
+    """
+    result = await _api_call("getFile", json={"file_id": file_id})
+    if result.get("ok"):
+        f = result["result"]
+        return {
+            "ok": True,
+            "file_id": f.get("file_id", ""),
+            "file_path": f.get("file_path", ""),
+            "file_size": f.get("file_size", 0),
+        }
+    return result
+
+
+async def download_file(file_path: str) -> bytes | None:
+    """Descarga un archivo de Telegram dado su file_path (obtenido de getFile).
+    Retorna los bytes del archivo o None si falla.
+    Limite de Telegram Bot API: 20 MB.
+    """
+    if not _is_configured() or not file_path:
+        return None
+    url = f"https://api.telegram.org/file/bot{_bot_token}/{file_path}"
+    client = _get_client()
+    try:
+        resp = await client.get(url, timeout=60.0)
+        if resp.status_code == 200:
+            return resp.content
+        logger.error(f"Error descargando archivo: HTTP {resp.status_code}")
+        return None
+    except Exception as e:
+        logger.error(f"Error descargando archivo de Telegram: {e}")
+        return None
+
+
+async def download_telegram_file(file_id: str) -> tuple[bytes | None, str]:
+    """Descarga un archivo de Telegram dado su file_id.
+    Retorna (bytes, file_path) o (None, '') si falla.
+    Combina getFile + download en una sola llamada.
+    """
+    info = await get_file_info(file_id)
+    if not info.get("ok"):
+        return None, ""
+    fp = info.get("file_path", "")
+    if not fp:
+        return None, ""
+    data = await download_file(fp)
+    return data, fp
+
+
 async def send_chat_action(chat_id: int | str, action: str = "typing") -> None:
     """Envia indicador de accion. Fire-and-forget, nunca falla."""
     try:

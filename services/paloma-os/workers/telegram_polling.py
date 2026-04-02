@@ -13,6 +13,9 @@ Resiliencia:
 - Backoff exponencial en errores de red
 - Clasificación de errores: transitorios (retry) vs permanentes (stop)
 - Shutdown graceful via asyncio.Event
+
+Hot-reload:
+- restart_polling() relanza el loop cuando las credenciales cambian en runtime
 """
 import asyncio
 
@@ -40,6 +43,9 @@ _OFFSET_FILE = BASE_DIR / "telegram_data" / "polling_offset.txt"
 
 # Shutdown signal
 _shutdown_event = asyncio.Event()
+
+# Track current polling task for hot-reload
+_polling_task: asyncio.Task | None = None
 
 
 def request_shutdown() -> None:
@@ -70,17 +76,43 @@ def _save_offset(offset: int) -> None:
         logger.warning(f"No se pudo persistir offset: {e}")
 
 
+async def restart_polling() -> None:
+    """
+    Relanza el polling loop. Llamar cuando las credenciales de Telegram
+    se configuran o cambian en runtime (e.g. desde _auto_setup_telegram).
+    """
+    global _polling_task
+
+    # Cancel current task if running
+    if _polling_task is not None and not _polling_task.done():
+        _shutdown_event.set()
+        _polling_task.cancel()
+        try:
+            await _polling_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
+    # Reset shutdown signal for new loop
+    _shutdown_event.clear()
+
+    _polling_task = asyncio.create_task(telegram_polling_loop())
+    logger.info("Polling relanzado (credenciales actualizadas)")
+
+
 async def telegram_polling_loop():
     """
     Background task: long polling loop para Telegram updates.
     Auto-detecta webhook (producción) vs polling (desarrollo).
     """
+    global _polling_task
+    _polling_task = asyncio.current_task()
+
     await asyncio.sleep(3)  # Esperar a que otros servicios arranquen
 
     await load_credentials_from_db()
 
     if not _is_configured():
-        logger.info("Bot no configurado — polling desactivado")
+        logger.info("Bot no configurado — polling en espera (se activará al configurar cuenta)")
         return
 
     # Verificar si hay webhook activo (modo producción)

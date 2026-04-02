@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import type { CrisisAlert } from "@/types/whatsapp";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { CandidateSelector, CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
+import { Users } from "lucide-react";
 
 /* ─── Config ─── */
 
@@ -128,6 +130,7 @@ export default function CentroDeAlertasPage() {
   const [connected, setConnected] = useState(false);
   const [monitorConnected, setMonitorConnected] = useState(false);
   const [filterCat, setFilterCat] = useState<string>("all");
+  const [candidateFilter, setCandidateFilter] = useState<string[]>([]);
   const [selectedPlatform, setSelectedPlatform] = useState<string>("twitter");
   const [generatingScript, setGeneratingScript] = useState(false);
   const [generatedScript, setGeneratedScript] = useState("");
@@ -360,7 +363,10 @@ export default function CentroDeAlertasPage() {
     categoryCounts[cat] = (categoryCounts[cat] || 0) + 1;
   });
 
-  const filtered = filterCat === "all" ? alerts : alerts.filter(a => getCategory(a) === filterCat);
+  const filteredByCat = filterCat === "all" ? alerts : alerts.filter(a => getCategory(a) === filterCat);
+  const filtered = candidateFilter.length === 0
+    ? filteredByCat
+    : filteredByCat.filter(a => a.entities?.some(e => candidateFilter.includes(e)));
   const sortedFiltered = [...filtered].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   const criticalCount = alerts.filter(a => a.severity >= 4).length;
@@ -487,6 +493,56 @@ export default function CentroDeAlertasPage() {
               </button>
             );
           })}
+      </div>
+
+      {/* ─── Filtro por Candidato ─── */}
+      <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Users size={14} className="text-violet-500" />
+            <span className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500">
+              Filtrar por Candidato
+            </span>
+            {candidateFilter.length > 0 && (
+              <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-500 border border-violet-500/20">
+                {candidateFilter.length} activo{candidateFilter.length > 1 ? "s" : ""}
+              </span>
+            )}
+          </div>
+          {candidateFilter.length > 0 && (
+            <button
+              onClick={() => setCandidateFilter([])}
+              className="text-[10px] font-bold text-campaign-primary hover:underline"
+            >
+              Mostrar todas
+            </button>
+          )}
+        </div>
+        <CandidateSelector
+          candidates={{
+            paloma_valencia: "Paloma Valencia",
+            clara_lopez: "Clara Lopez",
+            oscar_lizcano: "Oscar Lizcano",
+            raul_botero: "Raul Botero",
+            miguel_uribe: "Miguel Uribe",
+            sondra_macollins: "Sondra Macollins",
+            ivan_cepeda: "Ivan Cepeda",
+            abelardo_espriella: "Abelardo Espriella",
+            claudia_lopez: "Claudia Lopez",
+            sergio_fajardo: "Sergio Fajardo",
+            roy_barreras: "Roy Barreras",
+            pipe_cordoba: "Pipe Cordoba",
+          }}
+          selected={candidateFilter}
+          onToggle={(id) => setCandidateFilter(prev =>
+            prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+          )}
+        />
+        {candidateFilter.length === 0 && (
+          <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-2">
+            Selecciona un candidato para ver solo alertas que lo mencionan
+          </p>
+        )}
       </div>
 
       {/* ─── Dashboard ─── */}
@@ -701,14 +757,30 @@ export default function CentroDeAlertasPage() {
                   )}
                 </div>
 
-                {/* Keywords */}
+                {/* Candidatos / Keywords */}
                 <div className="col-span-2 flex gap-1 overflow-hidden">
-                  {(alert.keywords || alert.monitor_keywords || []).slice(0, 2).map((kw, ki) => (
+                  {alert.entities && alert.entities.length > 0 ? (
+                    alert.entities.slice(0, 2).map((eid, ei) => {
+                      const color = CANDIDATE_COLORS[eid] || "#6B7280";
+                      const label = eid.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+                      const isPaloma = eid === "paloma_valencia";
+                      return (
+                        <span
+                          key={ei}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold truncate max-w-[90px] ${isPaloma ? "ring-1 ring-violet-400/50" : ""}`}
+                          style={{ backgroundColor: `${color}15`, color }}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                          {label}
+                        </span>
+                      );
+                    })
+                  ) : (alert.keywords || alert.monitor_keywords || []).slice(0, 2).map((kw, ki) => (
                     <span key={ki} className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gray-100 dark:bg-gray-800 text-campaign-text-sec dark:text-slate-400 truncate max-w-[80px]">
                       {kw}
                     </span>
                   ))}
-                  {!(alert.keywords?.length || alert.monitor_keywords?.length) && (
+                  {!alert.entities?.length && !(alert.keywords?.length || alert.monitor_keywords?.length) && (
                     <span className="text-[10px] text-campaign-text-sec/30">—</span>
                   )}
                 </div>

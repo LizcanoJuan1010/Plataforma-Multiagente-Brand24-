@@ -2,6 +2,7 @@
 
 import type { SocialComment } from "@/types/social-media";
 import { ExternalLink, AlertTriangle } from "lucide-react";
+import { CANDIDATE_COLORS } from "./CandidateSelector";
 
 const platformColors: Record<string, string> = {
   twitter: "#1DA1F2",
@@ -68,6 +69,32 @@ export function CommentCard({ comment, onGenerateResponse }: CommentCardProps) {
       <p className="text-sm text-campaign-text dark:text-slate-300 mt-2 line-clamp-3">
         {comment.text}
       </p>
+
+      {/* Entity tags */}
+      {comment.entities && comment.entities.length > 0 && (
+        <div className="flex flex-wrap gap-1 mt-2">
+          {comment.entities.map((eid) => {
+            const color = CANDIDATE_COLORS[eid] || "#6B7280";
+            const label = eid.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+            const isPaloma = eid === "paloma_valencia";
+            return (
+              <span
+                key={eid}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                  isPaloma ? "ring-1 ring-violet-400/50" : ""
+                }`}
+                style={{
+                  backgroundColor: `${color}15`,
+                  color: color,
+                }}
+              >
+                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+                {label}
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       {/* Footer */}
       <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-100 dark:border-[#1e3054]">

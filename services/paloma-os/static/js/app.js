@@ -241,6 +241,9 @@ document.addEventListener("alpine:init", () => {
       const isStreaming = this.isStreaming && this.messages.length > 0 &&
         this.messages[this.messages.length - 1].content === text;
       if (!isStreaming && this._mdCache.has(text)) {
+        // Always schedule chart rendering for cached messages that may
+        // have had their DOM replaced by Alpine re-renders
+        this.$nextTick(() => this._renderPendingCharts());
         return this._mdCache.get(text);
       }
       let html;
@@ -254,16 +257,15 @@ document.addEventListener("alpine:init", () => {
           .replace(/\n/g, "<br>");
       }
       // Detect chart-json code blocks rendered by marked and replace with canvas containers
+      // Regex tolerates extra classes (e.g. "hljs language-chart-json")
       html = html.replace(
-        /<pre><code class="language-chart-json">([\s\S]*?)<\/code><\/pre>/g,
+        /<pre><code[^>]*class="[^"]*language-chart-json[^"]*"[^>]*>([\s\S]*?)<\/code><\/pre>/g,
         (match, jsonStr) => {
           try {
-            // Decode HTML entities that marked may have introduced
-            const decoded = jsonStr
-              .replace(/&amp;/g, "&")
-              .replace(/&lt;/g, "<")
-              .replace(/&gt;/g, ">")
-              .replace(/&quot;/g, '"');
+            // Decode all HTML entities that marked may have introduced
+            const ta = document.createElement("textarea");
+            ta.innerHTML = jsonStr;
+            const decoded = ta.value;
             JSON.parse(decoded); // validate JSON
             const chartId = "paloma-chart-" + (window._palomaChartCounter = (window._palomaChartCounter || 0) + 1);
             return `<div class="paloma-chart" data-chart-id="${chartId}" data-chart-config="${encodeURIComponent(decoded)}"><canvas id="${chartId}"></canvas></div>`;

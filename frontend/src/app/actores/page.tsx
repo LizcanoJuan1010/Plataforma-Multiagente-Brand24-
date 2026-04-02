@@ -4,10 +4,15 @@ import ActoresDirectory from "@/components/actores/ActoresDirectory";
 import { NormalizedPoliticalRecord } from "@/lib/dataMapper";
 import { ModuleInfo } from "@/components/actores/ModuleSelector";
 
+// Forzar renderizado dinamico para que Google Sheets se consulte en cada request,
+// no durante el build (donde las credenciales no estan disponibles).
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 // Map module names to display labels
 const MODULE_LABELS: Record<string, string> = {
   senado: "Senado",
-  camara: "Camara",
+  camara: "Cámara",
   diputados: "Diputados",
   concejales: "Concejales",
   ediles: "Ediles",
@@ -38,10 +43,13 @@ function computeModuleMetrics(records: NormalizedPoliticalRecord[]): ModuleInfo[
 
 export default async function ActoresPage() {
   let records: NormalizedPoliticalRecord[];
+  let fetchError: string | null = null;
   try {
     records = await fetchAllRecordsAction();
-  } catch {
+  } catch (e) {
     records = [];
+    fetchError = e instanceof Error ? e.message : "Error desconocido cargando datos";
+    console.error("[ActoresPage] Error fetching records:", e);
   }
 
   const moduleMetrics = computeModuleMetrics(records);
@@ -53,6 +61,7 @@ export default async function ActoresPage() {
         initialRecords={records}
         moduleMetrics={moduleMetrics}
         totalRecords={totalRecords}
+        fetchError={fetchError}
       />
     </PageTransition>
   );

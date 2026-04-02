@@ -51,9 +51,9 @@ export function mapStructureA(row: any[], role: string): NormalizedPoliticalReco
   const name = getCol(row, 3);
   const department = getCol(row, 1);
   const rawVotes = getCol(row, 5);
-  const numericVotes = parseInt(rawVotes.replace(/\\D/g, ''), 10) || 0;
+  const numericVotes = parseInt(rawVotes.replace(/\D/g, ''), 10) || 0;
   
-  const id = getCol(row, 0) || `${role}_${name}_${department}`.replace(/\\s+/g, '_').toLowerCase();
+  const id = getCol(row, 0) || `${role}_${name}_${department}`.replace(/\s+/g, '_').toLowerCase();
 
   const facebook = getCol(row, 11);
   const x = getCol(row, 12);
@@ -94,9 +94,9 @@ export function mapStructureB(row: any[], role: string): NormalizedPoliticalReco
   const name = getCol(row, 2);
   const department = getCol(row, 1);
   const rawVotes = getCol(row, 4);
-  const numericVotes = parseInt(rawVotes.replace(/\\D/g, ''), 10) || 0;
+  const numericVotes = parseInt(rawVotes.replace(/\D/g, ''), 10) || 0;
   
-  const id = getCol(row, 0) || `${role}_${name}_${department}`.replace(/\\s+/g, '_').toLowerCase();
+  const id = getCol(row, 0) || `${role}_${name}_${department}`.replace(/\s+/g, '_').toLowerCase();
 
   const facebook = getCol(row, 5);
   const x = getCol(row, 6);

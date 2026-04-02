@@ -272,7 +272,7 @@ class AgentOrchestrator:
         yield {"event": "plan", "data": json.dumps(plan_data)}
 
         accumulated_context = ""
-        _MAX_CONTEXT_CHARS = 15000  # Limite para evitar exceder context window del LLM
+        _MAX_CONTEXT_CHARS = 24000  # Limite para evitar exceder context window del LLM
 
         for i, step in enumerate(plan):
             agent = self.get_agent(step["agent_id"])
@@ -295,8 +295,16 @@ class AgentOrchestrator:
             if file_preamble:
                 parts.append(file_preamble)
             if accumulated_context:
-                # Truncar contexto si excede el limite para evitar overflow de tokens
-                ctx = accumulated_context if len(accumulated_context) <= _MAX_CONTEXT_CHARS else accumulated_context[-_MAX_CONTEXT_CHARS:]
+                # Truncar contexto si excede el limite, preservando secciones de cada agente
+                if len(accumulated_context) > _MAX_CONTEXT_CHARS:
+                    ctx = accumulated_context[-_MAX_CONTEXT_CHARS:]
+                    # Intentar cortar en un limite de seccion de agente para no partir respuestas
+                    section_start = ctx.find("\n\n[")
+                    if section_start > 0 and section_start < 500:
+                        ctx = ctx[section_start:]
+                    ctx = "[NOTA: Contexto parcial — respuestas de agentes anteriores fueron resumidas por limite de espacio.]\n" + ctx
+                else:
+                    ctx = accumulated_context
                 parts.append(f"CONTEXTO DE AGENTES ANTERIORES:\n{ctx}")
             parts.append(f"MENSAJE ORIGINAL DEL USUARIO: {user_message}")
             if total_steps > 1 or accumulated_context:
@@ -365,6 +373,22 @@ class AgentOrchestrator:
                 "Se selectivo y conciso."
             )
 
+        # 6. Instrucciones anti-alucinacion (CRITICO para precision)
+        parts.append(
+            "REGLAS DE PRECISION Y VERACIDAD (OBLIGATORIAS):\n"
+            "1. NUNCA inventes datos, cifras, estadisticas, nombres, fechas o hechos. "
+            "Si no tienes informacion verificada, di explicitamente: 'No tengo datos verificados sobre esto.'\n"
+            "2. Cuando uses informacion de herramientas, CITA LA FUENTE: menciona el nombre de la herramienta "
+            "y la fecha del dato (ej: 'Segun el monitor de noticias del 2026-03-28...').\n"
+            "3. Si una herramienta retorna un error o no encuentra resultados, NO improvises una respuesta. "
+            "Informa al usuario: 'La consulta no arrojo resultados' o 'Hubo un error al consultar [fuente].'\n"
+            "4. Distingue claramente entre HECHOS verificados y OPINIONES o ANALISIS propios. "
+            "Usa frases como 'Los datos muestran...' vs 'Mi analisis sugiere...'\n"
+            "5. Si la informacion disponible es incompleta o desactualizada, advierte al usuario.\n"
+            "6. NUNCA presentes resultados de herramientas que contengan mensajes de error "
+            "(como 'timeout', 'Error ejecutando') como si fueran datos reales."
+        )
+
         return "\n\n---\n\n".join(parts)
 
     async def _build_messages(
@@ -406,16 +430,23 @@ class AgentOrchestrator:
             raise TimeoutError(f"LLM timeout despues de {timeout}s")
 
     async def _execute_tool(self, name: str, args: dict, agent_id: str) -> str:
-        """Ejecuta una tool con timeout."""
+        """Ejecuta una tool con timeout. Los errores se marcan claramente para que el LLM no los confunda con datos."""
         try:
-            return await asyncio.wait_for(
+            result = await asyncio.wait_for(
                 call_tool(name, args, agent_id=agent_id),
                 timeout=TOOL_CALL_TIMEOUT,
             )
+            return result
         except asyncio.TimeoutError:
-            return f"Error: timeout ejecutando {name} ({TOOL_CALL_TIMEOUT}s)"
+            return (
+                f"[ERROR_HERRAMIENTA] La herramienta '{name}' no respondio en {TOOL_CALL_TIMEOUT}s. "
+                f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error."
+            )
         except Exception as e:
-            return f"Error ejecutando {name}: {e}"
+            return (
+                f"[ERROR_HERRAMIENTA] Fallo al ejecutar '{name}': {e}. "
+                f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error."
+            )
 
     async def _resolve_tools(
         self,
@@ -580,8 +611,8 @@ class AgentOrchestrator:
                     }
 
                     result = await self._execute_tool(tc.function.name, args, agent.id)
-                    result_preview = result[:200].replace("\n", " ")
-                    if len(result) > 200:
+                    result_preview = result[:400].replace("\n", " ")
+                    if len(result) > 400:
                         result_preview += "..."
 
                     yield {

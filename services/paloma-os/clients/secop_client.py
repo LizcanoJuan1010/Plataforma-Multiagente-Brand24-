@@ -6,6 +6,7 @@ Permite buscar contratos, consultar historial de contratistas,
 y realizar consultas genéricas a cualquier dataset de datos.gov.co.
 """
 
+import asyncio
 import httpx
 from datetime import datetime, timedelta, timezone
 from logger import get_logger
@@ -33,9 +34,15 @@ def _escape_soql(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "''")
 
 
+_MAX_RETRIES = 3
+_RETRY_BACKOFF_BASE = 1.5  # segundos: 1.5, 3.0, 6.0
+_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+
+
 async def _query_socrata(dataset_id: str, params: dict) -> list[dict]:
     """
     Ejecuta una consulta HTTP contra la API Socrata de datos.gov.co.
+    Incluye reintentos con backoff exponencial para errores transitorios.
 
     Args:
         dataset_id: Identificador del dataset en datos.gov.co (ej. 'jbjy-vk9h').
@@ -52,23 +59,37 @@ async def _query_socrata(dataset_id: str, params: dict) -> list[dict]:
     # Limpiar parámetros vacíos
     clean_params = {k: v for k, v in params.items() if v is not None}
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.get(url, params=clean_params, headers=headers)
-            response.raise_for_status()
-            return response.json()
-    except httpx.TimeoutException:
-        logger.error(f"[SECOP] Timeout al consultar dataset {dataset_id}")
-        return []
-    except httpx.HTTPStatusError as e:
-        logger.error(f"[SECOP] Error HTTP {e.response.status_code} al consultar dataset {dataset_id}: {e.response.text[:200]}", exc_info=True)
-        return []
-    except httpx.RequestError as e:
-        logger.error(f"[SECOP] Error de conexion al consultar dataset {dataset_id}: {e}", exc_info=True)
-        return []
-    except Exception as e:
-        logger.error(f"[SECOP] Error inesperado al consultar dataset {dataset_id}: {e}", exc_info=True)
-        return []
+    last_error = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.get(url, params=clean_params, headers=headers)
+                response.raise_for_status()
+                return response.json()
+        except httpx.TimeoutException as e:
+            last_error = e
+            logger.warning(f"[SECOP] Timeout al consultar dataset {dataset_id} (intento {attempt + 1}/{_MAX_RETRIES})")
+        except httpx.HTTPStatusError as e:
+            last_error = e
+            if e.response.status_code not in _RETRYABLE_STATUS_CODES:
+                logger.error(f"[SECOP] Error HTTP {e.response.status_code} (no reintentable) dataset {dataset_id}: {e.response.text[:200]}")
+                return []
+            logger.warning(f"[SECOP] Error HTTP {e.response.status_code} dataset {dataset_id} (intento {attempt + 1}/{_MAX_RETRIES})")
+        except httpx.RequestError as e:
+            last_error = e
+            logger.warning(f"[SECOP] Error de conexion dataset {dataset_id} (intento {attempt + 1}/{_MAX_RETRIES}): {e}")
+        except Exception as e:
+            logger.error(f"[SECOP] Error inesperado al consultar dataset {dataset_id}: {e}", exc_info=True)
+            return []
+
+        # Backoff exponencial antes del siguiente intento
+        if attempt < _MAX_RETRIES - 1:
+            wait = _RETRY_BACKOFF_BASE * (2 ** attempt)
+            logger.info(f"[SECOP] Reintentando en {wait:.1f}s...")
+            await asyncio.sleep(wait)
+
+    logger.error(f"[SECOP] Agotados {_MAX_RETRIES} intentos para dataset {dataset_id}. Ultimo error: {last_error}")
+    return []
 
 
 async def search_contracts(
@@ -268,11 +289,15 @@ async def search_secop1_contracts(
     Busca contratos en SECOP I con filtros combinables.
 
     SECOP I usa nombres de campo distintos a SECOP II.
+    Campos reales del dataset f789-7hwg:
+      nombre_entidad, identificacion_del_contratista, nom_razon_social_contratista,
+      cuantia_contrato, fecha_de_firma_del_contrato, detalle_del_objeto_a_contratar,
+      plazo_de_ejec_del_contrato, numero_de_proceso, modalidad_de_contratacion.
 
     Args:
         entity: Nombre (parcial) de la entidad contratante.
         contractor_nit: Documento del proveedor.
-        keyword: Palabra clave en la descripcion del proceso.
+        keyword: Palabra clave en el objeto del contrato.
         min_value: Valor minimo del contrato (COP).
         max_value: Valor maximo del contrato (COP).
         date_from: Fecha de firma desde (formato ISO, ej. '2026-01-01').
@@ -286,24 +311,23 @@ async def search_secop1_contracts(
     conditions = []
 
     if entity:
-        conditions.append(f"upper(nombre_de_la_entidad) like upper('%{_escape_soql(entity)}%')")
+        conditions.append(f"upper(nombre_entidad) like upper('%{_escape_soql(entity)}%')")
     if contractor_nit:
-        conditions.append(f"documento_del_proveedor = '{_escape_soql(contractor_nit)}'")
+        conditions.append(f"identificacion_del_contratista = '{_escape_soql(contractor_nit)}'")
     if keyword:
-        conditions.append(f"upper(descripci_n_del_proceso) like upper('%{_escape_soql(keyword)}%')")
+        conditions.append(f"upper(detalle_del_objeto_a_contratar) like upper('%{_escape_soql(keyword)}%')")
     if min_value is not None:
-        conditions.append(f"cuant_a_contrato > {min_value}")
+        conditions.append(f"cuantia_contrato > {min_value}")
     if max_value is not None:
-        conditions.append(f"cuant_a_contrato < {max_value}")
+        conditions.append(f"cuantia_contrato < {max_value}")
     if date_from:
-        conditions.append(f"fecha_de_firma >= '{_escape_soql(date_from)}'")
+        conditions.append(f"fecha_de_firma_del_contrato >= '{_escape_soql(date_from)}'")
     if date_to:
-        conditions.append(f"fecha_de_firma <= '{_escape_soql(date_to)}'")
-
+        conditions.append(f"fecha_de_firma_del_contrato <= '{_escape_soql(date_to)}'")
 
     params = {
         "$where": " AND ".join(conditions) if conditions else None,
-        "$order": "fecha_de_firma DESC",
+        "$order": "fecha_de_firma_del_contrato DESC",
         "$limit": str(limit),
         "$offset": str(offset),
     }
@@ -319,33 +343,37 @@ async def search_paco(
     offset: int = 0,
 ) -> list[dict]:
     """
-    Consulta el Plan Anual de Compras (PACO) en datos.gov.co.
+    Consulta ordenes de compra (PACO/CCE) en datos.gov.co.
+
+    Dataset: rgxm-mmea (Ordenes de Compra - Colombia Compra Eficiente).
+    Campos reales: entidad, proveedor, nit_proveedor, total, fecha,
+    fecha_vence, solicitud, items, estado, a_o.
 
     Permite verificar si las adquisiciones de una entidad estaban
     planeadas y presupuestadas.
 
     Args:
         entity: Nombre (parcial) de la entidad.
-        year: Vigencia del plan anual de compras.
-        keyword: Palabra clave en la descripcion de la adquisicion.
+        year: Ano de la orden de compra.
+        keyword: Palabra clave en items o solicitud.
         limit: Maximo de resultados (por defecto 50).
         offset: Desplazamiento para paginacion.
 
     Returns:
-        Lista de registros del Plan Anual de Compras.
+        Lista de registros de ordenes de compra.
     """
     conditions = []
 
     if entity:
-        conditions.append(f"upper(nombre_entidad) like upper('%{_escape_soql(entity)}%')")
+        conditions.append(f"upper(entidad) like upper('%{_escape_soql(entity)}%')")
     if year is not None:
-        conditions.append(f"vigencia = '{_escape_soql(str(year))}'")
+        conditions.append(f"a_o = '{_escape_soql(str(year))}'")
     if keyword:
-        conditions.append(f"upper(descripcion) like upper('%{_escape_soql(keyword)}%')")
+        conditions.append(f"upper(items) like upper('%{_escape_soql(keyword)}%')")
 
     params = {
         "$where": " AND ".join(conditions) if conditions else None,
-        "$order": "vigencia DESC",
+        "$order": "fecha DESC",
         "$limit": str(limit),
         "$offset": str(offset),
     }
@@ -365,8 +393,13 @@ async def search_siif(
     """
     Consulta ejecucion presupuestal del SIIF Nacion en datos.gov.co.
 
+    Campos reales del dataset f85n-h38d:
+      vigencia_id, periodo_id, sector, entidad_id, unidad_ejecutora,
+      tipo_presupuesto_id, bpin, tipo_gasto, apropiacion_inicial,
+      apropiacion_vigente, compromiso, obligacion, pago, nombre, rubro.
+
     Args:
-        entity: Nombre (parcial) de la entidad.
+        entity: Nombre (parcial) de la unidad ejecutora.
         sector: Sector presupuestal (ej. 'Educacion', 'Defensa').
         year: Vigencia fiscal.
         limit: Maximo de resultados.
@@ -377,15 +410,15 @@ async def search_siif(
     """
     conditions = []
     if entity:
-        conditions.append(f"upper(entidad) like upper('%{_escape_soql(entity)}%')")
+        conditions.append(f"upper(unidad_ejecutora) like upper('%{_escape_soql(entity)}%')")
     if sector:
         conditions.append(f"upper(sector) like upper('%{_escape_soql(sector)}%')")
     if year is not None:
-        conditions.append(f"vigencia = '{_escape_soql(str(year))}'")
+        conditions.append(f"vigencia_id = '{_escape_soql(str(year))}'")
 
     params = {
         "$where": " AND ".join(conditions) if conditions else None,
-        "$order": "vigencia DESC",
+        "$order": "vigencia_id DESC",
         "$limit": str(limit),
         "$offset": str(offset),
     }
@@ -415,6 +448,11 @@ async def search_spi(
     """
     Consulta proyectos de inversion publica (SGR) en datos.gov.co.
 
+    Campos reales del dataset mzgh-shtp:
+      codigobpin, nombre, estado, valortotal, sector,
+      codejecutor, entidadejecutora, departamento,
+      ejecucionfisica, ejecucionfinanciera, nomocad.
+
     Args:
         entity: Nombre (parcial) de la entidad ejecutora.
         department: Departamento.
@@ -427,7 +465,7 @@ async def search_spi(
     """
     conditions = []
     if entity:
-        conditions.append(f"upper(entidad_ejecutora) like upper('%{_escape_soql(entity)}%')")
+        conditions.append(f"upper(entidadejecutora) like upper('%{_escape_soql(entity)}%')")
     if department:
         conditions.append(f"upper(departamento) like upper('%{_escape_soql(department)}%')")
     if status:
@@ -435,7 +473,7 @@ async def search_spi(
 
     params = {
         "$where": " AND ".join(conditions) if conditions else None,
-        "$order": "valor_total_proyecto DESC",
+        "$order": "valortotal DESC",
         "$limit": str(limit),
         "$offset": str(offset),
     }
@@ -443,11 +481,9 @@ async def search_spi(
 
 
 async def get_recent_spi(hours: int = 96, limit: int = 100) -> list[dict]:
-    """Obtiene proyectos SPI actualizados recientemente."""
-    date_from = (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%S")
+    """Obtiene proyectos SPI ordenados por valor (no filtra por updated_at ya que el dataset no siempre lo soporta)."""
     params = {
-        "$where": f":updated_at >= '{_escape_soql(date_from)}'",
-        "$order": ":updated_at DESC",
+        "$order": "valortotal DESC",
         "$limit": str(limit),
     }
     return await _query_socrata(SPI_DATASET, params)
@@ -465,10 +501,14 @@ async def search_chip(
     """
     Consulta entidades registradas en el CHIP (Contaduria General).
 
+    Campos reales del dataset 5c7g-ptic:
+      a_o, periodo, id_entidad, nit, razon_social (raz_n_social),
+      ciudad, departamento, direcci_n, tel_fono, e_mail.
+
     Args:
         entity: Nombre (parcial) de la entidad o razon social.
         department: Departamento.
-        year: Ano de reporte.
+        year: Ano de reporte (si no hay datos para ese ano, busca sin filtro de ano).
         limit: Maximo de resultados.
         offset: Desplazamiento para paginacion.
 
@@ -485,7 +525,17 @@ async def search_chip(
 
     params = {
         "$where": " AND ".join(conditions) if conditions else None,
+        "$order": "a_o DESC",
         "$limit": str(limit),
         "$offset": str(offset),
     }
-    return await _query_socrata(CHIP_DATASET, params)
+
+    result = await _query_socrata(CHIP_DATASET, params)
+
+    # Si no hay datos para el ano solicitado, reintentar sin filtro de ano
+    if not result and year is not None:
+        conditions_no_year = [c for c in conditions if f"a_o = " not in c]
+        params["$where"] = " AND ".join(conditions_no_year) if conditions_no_year else None
+        result = await _query_socrata(CHIP_DATASET, params)
+
+    return result

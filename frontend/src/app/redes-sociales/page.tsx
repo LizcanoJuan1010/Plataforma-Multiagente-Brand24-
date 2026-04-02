@@ -2,21 +2,31 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { AlertTriangle, RefreshCw, Users } from "lucide-react";
 import {
-  SentimentDonut, PlatformBar, SentimentTrend, PlatformRingsGrid,
+  SentimentDonut, PlatformBar, PlatformRingsGrid,
 } from "@/components/redes-sociales/SentimentChart";
 import { PlatformFilterBar } from "@/components/redes-sociales/PlatformFilterBar";
 import { SourceTypeFilter } from "@/components/redes-sociales/SourceTypeFilter";
 import { CandidateSelector } from "@/components/redes-sociales/CandidateSelector";
 import { CandidateTrendChart } from "@/components/redes-sociales/CandidateTrendChart";
+import { CandidateRankingGrid } from "@/components/redes-sociales/CandidateRankingGrid";
+import { GoogleTrendsRanking } from "@/components/redes-sociales/GoogleTrendsRanking";
+import { PartySentimentSection } from "@/components/redes-sociales/PartySentimentSection";
 import { CommentCard } from "@/components/redes-sociales/CommentCard";
 import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
 import type {
-  SocialComment, SocialSettings, SentimentAggregate, CandidateSentimentPoint,
+  SocialComment, SocialSettings, CandidateSentimentPoint,
 } from "@/types/social-media";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
+
+// IDs that are actual candidates (not themes/parties)
+const ALL_CANDIDATE_IDS = [
+  "paloma_valencia", "clara_lopez", "oscar_lizcano", "raul_botero",
+  "miguel_uribe", "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
+  "claudia_lopez", "sergio_fajardo", "roy_barreras", "pipe_cordoba",
+];
 
 export default function RedesSocialesDashboard() {
   const { comments: streamComments, connected } = useSocialMediaStream();
@@ -26,7 +36,6 @@ export default function RedesSocialesDashboard() {
   const [collecting, setCollecting] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState("all");
   const [days, setDays] = useState(7);
-  const [history, setHistory] = useState<SentimentAggregate[]>([]);
 
   // Source type / news filtering
   const [sourceType, setSourceType] = useState<"all" | "social" | "news">("all");
@@ -36,9 +45,11 @@ export default function RedesSocialesDashboard() {
   // Multi-candidate timelines
   const [candidateTimeline, setCandidateTimeline] = useState<CandidateSentimentPoint[]>([]);
   const [candidates, setCandidates] = useState<Record<string, string>>({});
-  const [selectedCandidates, setSelectedCandidates] = useState<string[]>([
-    "paloma_valencia", "gustavo_petro", "fico_gutierrez",
-  ]);
+
+  // CANDIDATE FILTER — filtro principal de candidatos arriba de todo
+  // Vacio = sin filtro (muestra todo). Con IDs = filtra solo esos candidatos.
+  const [candidateFilter, setCandidateFilter] = useState<string[]>([]);
+
 
   // Derived effective source type
   const effectiveSourceType = selectedPlatform === "news" ? "news"
@@ -67,7 +78,6 @@ export default function RedesSocialesDashboard() {
       .then((data) => {
         const arr = Array.isArray(data) ? data : [];
         setStoredComments(arr);
-        // Auto-retry if empty (backend may still be warming up)
         if (arr.length === 0 && retryCountRef.current < 5) {
           const delay = 3000 * Math.pow(2, retryCountRef.current);
           retryCountRef.current += 1;
@@ -80,15 +90,7 @@ export default function RedesSocialesDashboard() {
     return () => { if (retryTimerRef.current) clearTimeout(retryTimerRef.current); };
   }, [selectedPlatform, days, effectiveSourceType, selectedNewspaper, retryTick]);
 
-  // Sentiment history (unfiltered — pre-aggregated)
-  useEffect(() => {
-    fetch(`${PALOMA_OS_URL}/api/social/sentiment?days=${days}`)
-      .then((r) => r.json())
-      .then((data) => setHistory(Array.isArray(data) ? data : []))
-      .catch(() => {});
-  }, [days, retryTick]);
-
-  // Candidate timelines (unfiltered — pre-aggregated)
+  // Candidate timelines
   useEffect(() => {
     fetch(`${PALOMA_OS_URL}/api/social/sentiment/candidates?days=${days}`)
       .then((r) => r.json())
@@ -99,7 +101,7 @@ export default function RedesSocialesDashboard() {
       .catch(() => {});
   }, [days, retryTick]);
 
-  // News sources (only when news filter active)
+  // News sources
   useEffect(() => {
     if (effectiveSourceType !== "news") return;
     fetch(`${PALOMA_OS_URL}/api/social/news-sources?days=${days}`)
@@ -108,7 +110,7 @@ export default function RedesSocialesDashboard() {
       .catch(() => {});
   }, [days, effectiveSourceType]);
 
-  // Pending + settings (once)
+  // Pending + settings
   useEffect(() => {
     fetch(`${PALOMA_OS_URL}/api/social/pending`)
       .then((r) => r.json())
@@ -122,14 +124,22 @@ export default function RedesSocialesDashboard() {
 
   // ---- Derived data ----
 
-  // Merge streamed + stored, filter stream client-side
+  // Merge streamed + stored
   const filteredStream =
     selectedPlatform === "all"
       ? streamComments
       : streamComments.filter((c) => c.platform === selectedPlatform);
-  const allComments = [...filteredStream, ...storedComments];
+  const allCommentsRaw = [...filteredStream, ...storedComments];
 
-  // Single-pass: count sentiment + group by platform in one loop
+  // FILTRO DE CANDIDATOS: si hay candidatos seleccionados, filtrar comentarios
+  const allComments = useMemo(() => {
+    if (candidateFilter.length === 0) return allCommentsRaw;
+    return allCommentsRaw.filter((c) =>
+      c.entities?.some((e) => candidateFilter.includes(e))
+    );
+  }, [allCommentsRaw, candidateFilter]);
+
+  // Single-pass: count sentiment + group by platform
   let pos = 0, neg = 0, neu = 0, crisisCount = 0;
   const byPlatform: Record<string, { positive: number; negative: number; neutral: number }> = {};
   const platformCounts: Record<string, number> = {};
@@ -150,34 +160,9 @@ export default function RedesSocialesDashboard() {
     ...counts,
   }));
 
-  // Filtered trend (from comments when filter active, from API when not)
-  const filteredHistory = useMemo<SentimentAggregate[]>(() => {
-    if (selectedPlatform === "all" && effectiveSourceType === "all") return history;
-    const byDate: Record<string, { pos: number; neg: number; neu: number }> = {};
-    for (const c of allComments) {
-      const dateStr = (c.timestamp || c.collected_at || "").slice(0, 10);
-      if (!dateStr) continue;
-      if (!byDate[dateStr]) byDate[dateStr] = { pos: 0, neg: 0, neu: 0 };
-      if (c.sentiment === "positive") byDate[dateStr].pos++;
-      else if (c.sentiment === "negative") byDate[dateStr].neg++;
-      else byDate[dateStr].neu++;
-    }
-    return Object.keys(byDate).sort().map((dateStr) => {
-      const d = byDate[dateStr];
-      const t = d.pos + d.neg + d.neu;
-      return {
-        date: dateStr, positive: d.pos, negative: d.neg, neutral: d.neu, total: t,
-        positive_pct: t ? Math.round((d.pos / t) * 1000) / 10 : 0,
-        negative_pct: t ? Math.round((d.neg / t) * 1000) / 10 : 0,
-        neutral_pct: t ? Math.round((d.neu / t) * 1000) / 10 : 0,
-        updated_at: "",
-      };
-    });
-  }, [allComments, history, selectedPlatform, effectiveSourceType]);
-
-  // Filtered candidate timeline (from comments when filter active)
+  // Filtered candidate timeline
   const filteredCandidateTimeline = useMemo<CandidateSentimentPoint[]>(() => {
-    if (selectedPlatform === "all" && effectiveSourceType === "all") return candidateTimeline;
+    if (selectedPlatform === "all" && effectiveSourceType === "all" && candidateFilter.length === 0) return candidateTimeline;
     const byDateEntity: Record<string, Record<string, { pos: number; neg: number; neu: number }>> = {};
     for (const c of allComments) {
       const dateStr = (c.timestamp || c.collected_at || "").slice(0, 10);
@@ -206,7 +191,7 @@ export default function RedesSocialesDashboard() {
       }
     }
     return timeline;
-  }, [allComments, candidateTimeline, selectedPlatform, effectiveSourceType, candidates]);
+  }, [allComments, candidateTimeline, selectedPlatform, effectiveSourceType, candidates, candidateFilter]);
 
   // Top comments
   const topPositive = allComments
@@ -233,18 +218,19 @@ export default function RedesSocialesDashboard() {
     setSelectedNewspaper("all");
   }, []);
 
-  const handleCandidateToggle = useCallback((entityId: string) => {
-    setSelectedCandidates((prev) =>
+  const handleCandidateFilterToggle = useCallback((entityId: string) => {
+    setCandidateFilter((prev) =>
       prev.includes(entityId)
         ? prev.filter((id) => id !== entityId)
         : [...prev, entityId]
     );
   }, []);
 
+
   const handleCollect = async () => {
     setCollecting(true);
     try {
-      const res = await fetch(`${PALOMA_OS_URL}/api/social/collect?query=Paloma+Valencia`, { method: "POST" });
+      const res = await fetch(`${PALOMA_OS_URL}/api/social/collect?query=candidatos+presidenciales+Colombia+2026`, { method: "POST" });
       const data = await res.json();
       if (data.comments) {
         setStoredComments((prev) => [...data.comments, ...prev].slice(0, 500));
@@ -256,6 +242,33 @@ export default function RedesSocialesDashboard() {
   // ---- Visibility flags ----
   const showSourceTypeFilter = selectedPlatform === "all";
   const showPlatformRings = effectiveSourceType !== "news" && selectedPlatform === "all" && Object.keys(byPlatform).length > 0;
+
+  // Build candidate options for the filter (only actual candidates)
+  const candidateFilterOptions = useMemo(() => {
+    const opts: Record<string, string> = {};
+    for (const id of ALL_CANDIDATE_IDS) {
+      if (candidates[id]) opts[id] = candidates[id];
+    }
+    // Fallback labels if backend hasn't returned candidate names yet
+    const fallbackLabels: Record<string, string> = {
+      paloma_valencia: "Paloma Valencia",
+      clara_lopez: "Clara Lopez",
+      oscar_lizcano: "Oscar Lizcano",
+      raul_botero: "Raul Botero",
+      miguel_uribe: "Miguel Uribe",
+      sondra_macollins: "Sondra Macollins",
+      ivan_cepeda: "Ivan Cepeda",
+      abelardo_espriella: "Abelardo Espriella",
+      claudia_lopez: "Claudia Lopez",
+      sergio_fajardo: "Sergio Fajardo",
+      roy_barreras: "Roy Barreras",
+      pipe_cordoba: "Pipe Cordoba",
+    };
+    for (const id of ALL_CANDIDATE_IDS) {
+      if (!opts[id]) opts[id] = fallbackLabels[id] || id;
+    }
+    return opts;
+  }, [candidates]);
 
   const stats = [
     { label: "Total", value: total, color: "#3B82F6", showPct: false },
@@ -274,7 +287,7 @@ export default function RedesSocialesDashboard() {
             Redes Sociales
           </h1>
           <p className="text-sm text-campaign-text-sec dark:text-slate-400 mt-1">
-            Monitoreo, sentimiento y tendencias en todas las plataformas
+            Monitoreo, sentimiento y tendencias de candidatos presidenciales 2026
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -303,7 +316,42 @@ export default function RedesSocialesDashboard() {
         </div>
       )}
 
-      {/* Filter bar */}
+      {/* ========== FILTRO DE CANDIDATOS (ARRIBA DE TODO) ========== */}
+      <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Users size={14} className="text-violet-500" />
+            <span className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500">
+              Filtrar por Candidato
+            </span>
+            {candidateFilter.length > 0 && (
+              <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-500 border border-violet-500/20">
+                {candidateFilter.length} activo{candidateFilter.length > 1 ? "s" : ""}
+              </span>
+            )}
+          </div>
+          {candidateFilter.length > 0 && (
+            <button
+              onClick={() => setCandidateFilter([])}
+              className="text-[10px] font-bold text-campaign-primary hover:underline"
+            >
+              Mostrar todos
+            </button>
+          )}
+        </div>
+        <CandidateSelector
+          candidates={candidateFilterOptions}
+          selected={candidateFilter}
+          onToggle={handleCandidateFilterToggle}
+        />
+        {candidateFilter.length === 0 && (
+          <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-2">
+            Selecciona un candidato para filtrar todos los datos de sentimiento
+          </p>
+        )}
+      </div>
+
+      {/* Filter bar (plataformas) */}
       <PlatformFilterBar
         selectedPlatform={selectedPlatform}
         onPlatformChange={handlePlatformChange}
@@ -355,7 +403,10 @@ export default function RedesSocialesDashboard() {
           <div className="flex items-center gap-2 mb-4">
             <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
             <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
-              Distribucion General
+              {candidateFilter.length > 0
+                ? `Sentimiento — ${candidateFilter.map(id => candidateFilterOptions[id] || id).join(", ")}`
+                : "Distribucion General"
+              }
             </h3>
           </div>
           <SentimentDonut positive={pos} negative={neg} neutral={neu} />
@@ -391,7 +442,7 @@ export default function RedesSocialesDashboard() {
         </div>
       </div>
 
-      {/* Platform Rings (only when viewing all, not news-only) */}
+      {/* Platform Rings */}
       {showPlatformRings && (
         <div>
           <div className="flex items-center gap-2 mb-3">
@@ -404,6 +455,12 @@ export default function RedesSocialesDashboard() {
         </div>
       )}
 
+      {/* Ranking del Dia + Google Trends */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <CandidateRankingGrid comments={allCommentsRaw} candidates={candidates} />
+        <GoogleTrendsRanking />
+      </div>
+
       {/* Candidate Sentiment Trend */}
       <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
         <div className="flex items-center gap-2 mb-4">
@@ -412,30 +469,15 @@ export default function RedesSocialesDashboard() {
             Tendencia por Candidato ({days === 1 ? "24h" : `${days} dias`})
           </h3>
         </div>
-        <CandidateSelector
+        <CandidateTrendChart
+          timeline={filteredCandidateTimeline}
           candidates={candidates}
-          selected={selectedCandidates}
-          onToggle={handleCandidateToggle}
+          selectedCandidates={candidateFilter.length > 0 ? candidateFilter : ALL_CANDIDATE_IDS}
         />
-        <div className="mt-4">
-          <CandidateTrendChart
-            timeline={filteredCandidateTimeline}
-            candidates={candidates}
-            selectedCandidates={selectedCandidates}
-          />
-        </div>
       </div>
 
-      {/* General Sentiment Trend */}
-      <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <div className="w-0.5 h-4 bg-campaign-primary rounded-full" />
-          <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
-            Tendencia General ({days === 1 ? "24h" : `${days}d`})
-          </h3>
-        </div>
-        <SentimentTrend data={filteredHistory} />
-      </div>
+      {/* Sentimiento por Partido / Movimiento */}
+      <PartysentimentSection comments={allCommentsRaw} />
 
       {/* Top Positive / Negative comments */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

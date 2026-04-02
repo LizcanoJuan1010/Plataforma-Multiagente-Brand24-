@@ -43,17 +43,32 @@ def _load_json(path: Path) -> list | dict:
 
 
 def _matches_query(text: str, query: str) -> bool:
-    """Simple keyword matching: all query words must appear (case-insensitive)."""
+    """Keyword matching mejorado: busca cada palabra del query en el texto.
+    Soporta coincidencia parcial (substring) para capturar variantes
+    como 'seguridad' dentro de 'inseguridad', plurales, etc.
+    Requiere que al menos la mitad+1 de las palabras coincidan (tolerancia a typos).
+    """
     if not text or not query:
         return False
     text_lower = text.lower()
-    return all(word in text_lower for word in query.lower().split())
+    words = query.lower().split()
+    if not words:
+        return False
+    matches = sum(1 for word in words if word in text_lower)
+    # Para queries de 1-2 palabras, exigir todas; para 3+, tolerar 1 fallo
+    threshold = len(words) if len(words) <= 2 else len(words) - 1
+    return matches >= threshold
 
 
-def _truncate(text: str, max_len: int = 300) -> str:
+def _truncate(text: str, max_len: int = 600) -> str:
+    """Trunca texto preservando palabras completas."""
     if not text:
         return ""
-    return text[:max_len] + "..." if len(text) > max_len else text
+    if len(text) <= max_len:
+        return text
+    # Cortar en el último espacio antes del límite para no partir palabras
+    truncated = text[:max_len].rsplit(" ", 1)[0]
+    return truncated + "..."
 
 
 # ---- 1. Search News / Monitor Items ----
@@ -63,6 +78,8 @@ async def rag_search_news(query: str = "", days: int = 7, limit: int = 10) -> st
     """
     Busca noticias y items del monitor. Retorna titulo, fuente, fecha, resumen, sentimiento.
     Si query esta vacio, retorna las mas recientes.
+    Usa published_at (fecha de publicacion real) cuando esta disponible,
+    con fallback a collected_at.
     """
     cutoff = _days_ago(days)
     results = []
@@ -88,8 +105,12 @@ async def rag_search_news(query: str = "", days: int = 7, limit: int = 10) -> st
                     async for doc in cursor:
                         results.append(doc)
             else:
+                # Filter by published_at if available, fallback to collected_at
                 cursor = col.find(
-                    {"collected_at": {"$gte": cutoff}},
+                    {"$or": [
+                        {"published_at": {"$gte": cutoff}},
+                        {"published_at": {"$exists": False}, "collected_at": {"$gte": cutoff}},
+                    ]},
                 ).sort("collected_at", -1).limit(limit)
                 async for doc in cursor:
                     results.append(doc)
@@ -106,8 +127,11 @@ async def rag_search_news(query: str = "", days: int = 7, limit: int = 10) -> st
                     f"{item.get('title', '')} {item.get('text', '')}", query
                 ):
                     continue
-                if not query and item.get("collected_at", "") < cutoff:
-                    continue
+                if not query:
+                    # Use published_at for freshness when available
+                    date_field = item.get("published_at", item.get("collected_at", ""))
+                    if date_field < cutoff:
+                        continue
                 results.append(item)
             results = results[:limit]
 
@@ -118,8 +142,9 @@ async def rag_search_news(query: str = "", days: int = 7, limit: int = 10) -> st
     for item in results:
         title = item.get("title", "Sin titulo")
         source = item.get("feed", item.get("source", "?"))
-        date = item.get("collected_at", "")[:10]
-        text = _truncate(item.get("text", ""), 200)
+        # Show published_at (real news date) when available
+        date = item.get("published_at", item.get("collected_at", ""))[:10]
+        text = _truncate(item.get("text", ""), 400)
         url = item.get("url", "")
         lines.append(f"- **{title}** ({source}, {date})")
         if text:
@@ -170,7 +195,7 @@ async def rag_search_social(
     for c in results:
         plat = c.get("platform", "?")
         author = c.get("author", "?")
-        text = _truncate(c.get("text", ""), 200)
+        text = _truncate(c.get("text", ""), 400)
         sentiment = c.get("sentiment", "?")
         date = c.get("collected_at", c.get("timestamp", ""))[:10]
         emoji = {"POS": "🟢", "NEG": "🔴", "NEU": "⚪"}.get(sentiment, "⚪")
@@ -219,7 +244,7 @@ async def rag_get_briefs(days: int = 7, limit: int = 5) -> str:
         date = brief.get("date", "?")
         semaforo = data.get("semaforo", "?")
         emoji = {"verde": "🟢", "amarillo": "🟡", "rojo": "🔴"}.get(semaforo, "⚪")
-        resumen = _truncate(data.get("resumen_ejecutivo", ""), 400)
+        resumen = _truncate(data.get("resumen_ejecutivo", ""), 800)
         acciones = data.get("acciones_recomendadas", [])[:3]
 
         lines.append(f"### {emoji} Briefing {date} — Semaforo: {semaforo.upper()}")
@@ -228,7 +253,7 @@ async def rag_get_briefs(days: int = 7, limit: int = 5) -> str:
             lines.append("**Acciones recomendadas:**")
             for i, a in enumerate(acciones, 1):
                 accion = a if isinstance(a, str) else str(a)
-                lines.append(f"  {i}. {_truncate(accion, 150)}")
+                lines.append(f"  {i}. {_truncate(accion, 300)}")
         lines.append("")
 
     return "\n".join(lines)
@@ -301,7 +326,7 @@ async def rag_search_profiles(query: str = "", limit: int = 5) -> str:
         tendency = p.get("tendencia_politica", "?")
         risk = p.get("riesgo_reputacional", "?")
         temas = ", ".join(p.get("temas_clave", [])[:5])
-        recomendacion = _truncate(p.get("recomendacion_acercamiento", ""), 200)
+        recomendacion = _truncate(p.get("recomendacion_acercamiento", ""), 400)
 
         lines.append(f"### {record_id} — Influencia: {influence}/100")
         lines.append(f"  Sector: {sector} | Tendencia: {tendency} | Riesgo: {risk}")
@@ -346,7 +371,7 @@ async def rag_get_dashboard_summary() -> str:
             semaforo = data.get("semaforo", "?")
             emoji = {"verde": "🟢", "amarillo": "🟡", "rojo": "🔴"}.get(semaforo, "⚪")
             parts.append(f"**Semaforo:** {emoji} {semaforo.upper()} ({brief.get('date', '?')})")
-            resumen = _truncate(data.get("resumen_ejecutivo", ""), 300)
+            resumen = _truncate(data.get("resumen_ejecutivo", ""), 600)
             if resumen:
                 parts.append(f"**Resumen:** {resumen}")
     except Exception:
@@ -467,7 +492,7 @@ async def rag_search_alerts(
         title = a.get("title", "Sin titulo")
         cat = a.get("category", "general")
         ts = a.get("timestamp", "")[:16]
-        msg = _truncate(a.get("message", ""), 200)
+        msg = _truncate(a.get("message", ""), 400)
         lines.append(f"- {emoji} **[{cat.upper()}]** {title} ({ts})")
         if msg:
             lines.append(f"  {msg}")
@@ -526,7 +551,7 @@ async def rag_search_legal_fiscal(
         severity = r.get("severity", r.get("tipo", r.get("probabilidad", "?")))
         date = r.get("fecha", r.get("created_at", r.get("fecha_identificacion", "")))[:16]
         desc = _truncate(
-            r.get("description", r.get("descripcion", "")), 200
+            r.get("description", r.get("descripcion", "")), 400
         )
         emoji = {"alerta_legal": "📜", "riesgo_legal": "⚠️", "alerta_fiscal": "💰"}.get(rtype, "📋")
         lines.append(f"- {emoji} **[{rtype}]** {title} ({severity}, {date})")

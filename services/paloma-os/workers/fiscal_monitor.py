@@ -126,77 +126,108 @@ def _normalize_secop2(raw: dict) -> dict:
 
 
 def _normalize_secop1(raw: dict) -> dict:
-    """Normaliza un contrato SECOP I al schema comun."""
+    """Normaliza un contrato SECOP I al schema comun.
+
+    Campos reales SECOP I (dataset f789-7hwg):
+      nombre_entidad, identificacion_del_contratista, nom_razon_social_contratista,
+      cuantia_contrato, fecha_de_firma_del_contrato, detalle_del_objeto_a_contratar,
+      plazo_de_ejec_del_contrato, numero_de_proceso, modalidad_de_contratacion,
+      tipo_de_contrato, numero_de_contrato, uid.
+    """
     return {
         "source": "secop",
-        "id": raw.get("id_contrato", "") or raw.get("uid", "") or str(uuid.uuid4())[:12],
-        "nombre_entidad": raw.get("nombre_de_la_entidad", ""),
-        "documento_proveedor": raw.get("documento_del_proveedor", ""),
-        "proveedor_adjudicado": raw.get("proveedor_adjudicado", raw.get("nombre_del_proveedor", "")),
-        "valor_del_contrato": raw.get("cuant_a_contrato", 0),
+        "id": raw.get("numero_de_contrato", "") or raw.get("uid", "") or str(uuid.uuid4())[:12],
+        "nombre_entidad": raw.get("nombre_entidad", ""),
+        "documento_proveedor": raw.get("identificacion_del_contratista", ""),
+        "proveedor_adjudicado": raw.get("nom_razon_social_contratista", ""),
+        "valor_del_contrato": raw.get("cuantia_contrato", 0),
         "modalidad_de_contratacion": raw.get("modalidad_de_contratacion", ""),
         "tipo_de_contrato": raw.get("tipo_de_contrato", ""),
-        "fecha_de_firma": raw.get("fecha_de_firma", ""),
-        "objeto_del_contrato": raw.get("descripci_n_del_proceso", raw.get("objeto_del_contrato", "")),
-        "duraci_n_del_contrato": raw.get("duracion_del_contrato", ""),
-        "proceso_de_compra": raw.get("proceso_de_compra", ""),
+        "fecha_de_firma": raw.get("fecha_de_firma_del_contrato", ""),
+        "objeto_del_contrato": raw.get("detalle_del_objeto_a_contratar", raw.get("objeto_del_contrato_a_la", "")),
+        "duraci_n_del_contrato": raw.get("plazo_de_ejec_del_contrato", ""),
+        "proceso_de_compra": raw.get("numero_de_proceso", ""),
         "_raw_source": "secop1",
     }
 
 
 def _normalize_paco(raw: dict) -> dict:
-    """Normaliza un registro del Plan Anual de Compras."""
+    """Normaliza un registro de Ordenes de Compra (CCE/PACO).
+
+    Campos reales dataset rgxm-mmea:
+      entidad, proveedor, nit_proveedor, total, fecha, fecha_vence,
+      solicitud, items, estado, a_o, identificador_de_la_orden.
+    """
     return {
         "source": "paco",
-        "id": raw.get("id", "") or str(uuid.uuid4())[:12],
-        "nombre_entidad": raw.get("nombre_entidad", ""),
-        "documento_proveedor": None,
-        "proveedor_adjudicado": None,
-        "valor_del_contrato": raw.get("valor_total_estimado", 0),
-        "modalidad_de_contratacion": "plan_adquisicion",
-        "tipo_de_contrato": "plan_compras",
-        "fecha_de_firma": raw.get("fecha_estimada_de_inicio_de_proceso_de_seleccion", ""),
-        "objeto_del_contrato": raw.get("descripcion", raw.get("descripci_n", "")),
+        "id": raw.get("identificador_de_la_orden", "") or raw.get("solicitud", "") or str(uuid.uuid4())[:12],
+        "nombre_entidad": raw.get("entidad", ""),
+        "documento_proveedor": raw.get("nit_proveedor", ""),
+        "proveedor_adjudicado": raw.get("proveedor", ""),
+        "valor_del_contrato": raw.get("total", 0),
+        "modalidad_de_contratacion": "orden_compra",
+        "tipo_de_contrato": "orden_compra",
+        "fecha_de_firma": raw.get("fecha", ""),
+        "objeto_del_contrato": raw.get("items", raw.get("solicitud", "")),
         "duraci_n_del_contrato": "",
-        "proceso_de_compra": "",
+        "proceso_de_compra": raw.get("solicitud", ""),
         "_raw_source": "paco",
     }
 
 
 def _normalize_siif(raw: dict) -> dict:
-    """Normaliza un registro de ejecucion presupuestal SIIF."""
+    """Normaliza un registro de ejecucion presupuestal SIIF Nacion.
+
+    Campos reales dataset f85n-h38d:
+      vigencia_id, periodo_id, sector, entidad_id, unidad_ejecutora,
+      tipo_presupuesto_id, bpin, tipo_gasto, programa_id, nombre,
+      apropiacion_inicial, apropiacion_vigente, compromiso, obligacion, pago, rubro.
+    """
+    # Valores vienen como strings (".00", "10416844.67") - parsear a float
+    def _parse_money(val):
+        try:
+            return float(val) if val else 0
+        except (ValueError, TypeError):
+            return 0
+
     return {
         "source": "siif",
-        "id": raw.get("id", "") or str(uuid.uuid4())[:12],
-        "nombre_entidad": raw.get("entidad", raw.get("nombre_entidad", "")),
+        "id": raw.get("entidad_id", "") or raw.get("rubro", "") or str(uuid.uuid4())[:12],
+        "nombre_entidad": raw.get("unidad_ejecutora", raw.get("entidad_id", "")),
         "documento_proveedor": None,
         "proveedor_adjudicado": None,
-        "valor_del_contrato": raw.get("apropiacion_vigente", raw.get("obligaciones", 0)),
+        "valor_del_contrato": _parse_money(raw.get("apropiacion_vigente")) or _parse_money(raw.get("obligacion")) or _parse_money(raw.get("compromiso")),
         "modalidad_de_contratacion": raw.get("sector", "presupuesto"),
         "tipo_de_contrato": "ejecucion_presupuestal",
-        "fecha_de_firma": raw.get("vigencia", ""),
-        "objeto_del_contrato": raw.get("concepto", raw.get("rubro", raw.get("cuenta", ""))),
+        "fecha_de_firma": raw.get("vigencia_id", ""),
+        "objeto_del_contrato": raw.get("nombre", raw.get("rubro", "")),
         "duraci_n_del_contrato": "",
-        "proceso_de_compra": "",
+        "proceso_de_compra": raw.get("bpin", ""),
         "_raw_source": "siif",
     }
 
 
 def _normalize_spi(raw: dict) -> dict:
-    """Normaliza un proyecto de inversion SGR (SPI)."""
+    """Normaliza un proyecto de inversion SGR (SPI).
+
+    Campos reales dataset mzgh-shtp:
+      codigobpin, nombre, estado, valortotal, sector,
+      codejecutor, entidadejecutora, departamento,
+      ejecucionfisica, ejecucionfinanciera, nomocad.
+    """
     return {
         "source": "spi",
-        "id": raw.get("codigobpin", raw.get("codigo_bpin", "")) or str(uuid.uuid4())[:12],
-        "nombre_entidad": raw.get("entidad_ejecutora", raw.get("nombre_entidad", "")),
+        "id": raw.get("codigobpin", "") or str(uuid.uuid4())[:12],
+        "nombre_entidad": raw.get("entidadejecutora", ""),
         "documento_proveedor": None,
         "proveedor_adjudicado": None,
-        "valor_del_contrato": raw.get("valor_total_proyecto", raw.get("valor_total", 0)),
+        "valor_del_contrato": raw.get("valortotal", 0),
         "modalidad_de_contratacion": "inversion_sgr",
         "tipo_de_contrato": "proyecto_inversion",
-        "fecha_de_firma": raw.get("fecha_inicio", raw.get("fecha_de_inicio", "")),
-        "objeto_del_contrato": raw.get("nombre_proyecto", raw.get("nombre", "")),
+        "fecha_de_firma": "",
+        "objeto_del_contrato": raw.get("nombre", ""),
         "duraci_n_del_contrato": "",
-        "proceso_de_compra": "",
+        "proceso_de_compra": raw.get("codigobpin", ""),
         "estado_proyecto": raw.get("estado", ""),
         "departamento": raw.get("departamento", ""),
         "_raw_source": "spi",
@@ -204,18 +235,24 @@ def _normalize_spi(raw: dict) -> dict:
 
 
 def _normalize_chip(raw: dict) -> dict:
-    """Normaliza un registro de entidad CHIP."""
+    """Normaliza un registro de entidad CHIP.
+
+    Campos reales dataset 5c7g-ptic:
+      a_o, periodo, id_entidad, nit, razon_social,
+      ciudad, departamento, direcci_n, tel_fono, e_mail.
+    """
+    razon = raw.get("razon_social", "") or raw.get("raz_n_social", "")
     return {
         "source": "chip",
-        "id": raw.get("nit", "") or str(uuid.uuid4())[:12],
-        "nombre_entidad": raw.get("raz_n_social", raw.get("razon_social", "")),
+        "id": raw.get("nit", "") or raw.get("id_entidad", "") or str(uuid.uuid4())[:12],
+        "nombre_entidad": razon,
         "documento_proveedor": raw.get("nit", ""),
         "proveedor_adjudicado": None,
         "valor_del_contrato": 0,
         "modalidad_de_contratacion": "registro_contable",
         "tipo_de_contrato": "entidad_chip",
         "fecha_de_firma": raw.get("a_o", raw.get("periodo", "")),
-        "objeto_del_contrato": f"Entidad CHIP: {raw.get('raz_n_social', '')} - {raw.get('departamento', '')}",
+        "objeto_del_contrato": f"Entidad CHIP: {razon} - {raw.get('departamento', '')}",
         "duraci_n_del_contrato": "",
         "proceso_de_compra": "",
         "_raw_source": "chip",
@@ -246,14 +283,14 @@ async def _collect_recent_contracts() -> list[dict]:
         from datetime import datetime, timezone, timedelta
         date_from = (datetime.now(timezone.utc) - timedelta(hours=96)).strftime("%Y-%m-%d")
 
-        # Fetch all sources in parallel
+        # Fetch all sources in parallel (sin limite artificialmente bajo)
         results = await asyncio.gather(
-            _fetch_source("SECOP II", get_recent_contracts(hours=96, limit=200), _normalize_secop2),
-            _fetch_source("SECOP I", search_secop1_contracts(date_from=date_from, limit=100), _normalize_secop1),
-            _fetch_source("PACO", search_paco(year=datetime.now().year, limit=100), _normalize_paco),
-            _fetch_source("SIIF", get_recent_siif(hours=96, limit=100), _normalize_siif),
-            _fetch_source("SPI", get_recent_spi(hours=96, limit=100), _normalize_spi),
-            _fetch_source("CHIP", search_chip(year=datetime.now().year, limit=50), _normalize_chip),
+            _fetch_source("SECOP II", get_recent_contracts(hours=96, limit=1000), _normalize_secop2),
+            _fetch_source("SECOP I", search_secop1_contracts(date_from=date_from, limit=1000), _normalize_secop1),
+            _fetch_source("PACO", search_paco(year=datetime.now().year, limit=1000), _normalize_paco),
+            _fetch_source("SIIF", get_recent_siif(hours=96, limit=1000), _normalize_siif),
+            _fetch_source("SPI", get_recent_spi(hours=96, limit=1000), _normalize_spi),
+            _fetch_source("CHIP", search_chip(year=datetime.now().year, limit=500), _normalize_chip),
         )
 
         all_records = []
@@ -512,6 +549,7 @@ def _detect_anomalies(contracts: list[dict], all_recent: list[dict]) -> list[dic
         obj_text = c.get("objeto_del_contrato", "") or c.get("descripcion_del_proceso", "") or ""
         obj_tokens = _text_tokens(obj_text)
         dur_days = _parse_duration_days(c.get("duraci_n_del_contrato"))
+        raw_source = c.get("_raw_source", c.get("source", ""))
 
         # ── R1: FRACCIONAMIENTO_OBJETO ──
         # Misma entidad, objetos con >60% similitud Jaccard, contratos separados
@@ -580,7 +618,9 @@ def _detect_anomalies(contracts: list[dict], all_recent: list[dict]) -> list[dic
 
         # ── R5: CONTRATISTA_PULPO ──
         # Proveedor con contratos en muchas entidades distintas (red de influencia)
-        if nit and nit != "No Definido":
+        # No aplica a PACO/ordenes de compra: proveedores de acuerdos marco (CCE)
+        # naturalmente tienen contratos con cientos de entidades
+        if nit and nit != "No Definido" and nit != "No Aplica" and raw_source not in ("paco",):
             n_entities = len(idx["nit_entities"].get(nit, set()))
             if n_entities >= 4:
                 total_nit_val = sum(_val(cc) for cc in idx["by_nit"].get(nit, []))
@@ -634,7 +674,8 @@ def _detect_anomalies(contracts: list[dict], all_recent: list[dict]) -> list[dic
 
         # ── R10: PROVEEDOR_FANTASMA ──
         # Datos de proveedor incompletos o "No Definido" en contrato de alto valor
-        if val > 50_000_000:
+        # Solo aplica a fuentes que tienen datos de proveedor (SECOP, PACO), no a SIIF/SPI/CHIP
+        if val > 50_000_000 and raw_source in ("secop", "secop1", "secop2", "paco"):
             nit_raw = c.get("documento_proveedor", "") or ""
             nombre_raw = c.get("proveedor_adjudicado", "") or ""
             tipodoc = c.get("tipodocproveedor", "") or ""
@@ -881,7 +922,7 @@ async def fiscal_monitor_loop(orchestrator):
             cycle = _fiscal_state["cycle_count"]
             now = datetime.now(timezone.utc).isoformat()
 
-            # Stage 1: Collect from SECOP II
+            # Stage 1: Collect from all fiscal sources (SECOP I/II, PACO, SIIF, SPI, CHIP)
             new_contracts = await _collect_recent_contracts()
             _fiscal_state["last_collection_run"] = now
             _fiscal_state["total_contracts_collected"] += len(new_contracts)

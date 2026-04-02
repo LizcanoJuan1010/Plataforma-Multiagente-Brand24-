@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import ReactMarkdown from "react-markdown";
+import { MarkdownRenderer } from "../paloma-os/MarkdownRenderer";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
 import {
@@ -411,7 +411,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
                         {msg.content ? (
                           msg.role === "assistant" ? (
                             <div className="prose-chat">
-                              <ReactMarkdown>{msg.content}</ReactMarkdown>
+                              <MarkdownRenderer>{msg.content}</MarkdownRenderer>
                             </div>
                           ) : (
                             msg.content

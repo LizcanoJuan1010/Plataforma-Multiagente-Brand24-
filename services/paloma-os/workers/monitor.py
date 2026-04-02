@@ -4,10 +4,12 @@ Pipeline: Recoleccion (RSS/Trends/Search) -> Preprocesamiento (NLP) -> Analisis 
 Corre como background task, alimenta el panel MonitorPipeline del Centro Neural.
 """
 import asyncio
+import hashlib
 import json
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from calendar import timegm
 
 from config import BASE_DIR, SOCIAL_MEDIA_KEYWORDS
 from features.activity_log import create_activity, complete_activity
@@ -45,6 +47,97 @@ _monitor_state = {
     "running": False,
 }
 
+# ---- Deduplication caches ----
+# Items: set of content_hash values already stored
+_seen_item_hashes: set[str] = set()
+# Alerts: dict of title_hash -> timestamp (ISO) for sent alerts (24h window)
+_sent_alert_hashes: dict[str, str] = {}
+_ALERT_DEDUP_HOURS = 24
+# Max retries for failed analysis before permanently skipping
+_MAX_ANALYSIS_RETRIES = 1
+
+
+def _content_hash(title: str, url: str) -> str:
+    """Compute a dedup hash from title + URL."""
+    normalized = (title.lower().strip() + "|" + url.strip()).encode("utf-8")
+    return hashlib.md5(normalized).hexdigest()
+
+
+def _alert_title_hash(title: str) -> str:
+    """Compute a dedup hash from an alert title."""
+    normalized = title.lower().strip().encode("utf-8")
+    return hashlib.md5(normalized).hexdigest()
+
+
+def _is_alert_duplicate(title: str) -> bool:
+    """Check if an alert with similar title was already sent within the dedup window."""
+    h = _alert_title_hash(title)
+    ts = _sent_alert_hashes.get(h)
+    if ts is None:
+        return False
+    try:
+        sent_at = datetime.fromisoformat(ts)
+        if (datetime.now(timezone.utc) - sent_at).total_seconds() < _ALERT_DEDUP_HOURS * 3600:
+            return True
+    except (ValueError, TypeError):
+        pass
+    return False
+
+
+def _record_alert_sent(title: str):
+    """Record that an alert was sent for dedup tracking."""
+    h = _alert_title_hash(title)
+    _sent_alert_hashes[h] = datetime.now(timezone.utc).isoformat()
+    # Prune old entries (> 24h)
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=_ALERT_DEDUP_HOURS)).isoformat()
+    stale = [k for k, v in _sent_alert_hashes.items() if v < cutoff]
+    for k in stale:
+        del _sent_alert_hashes[k]
+
+
+def _init_seen_hashes():
+    """Load existing item hashes into memory from items.json."""
+    if _seen_item_hashes:
+        return
+    items = _load_json(ITEMS_FILE)
+    for item in items:
+        h = item.get("content_hash")
+        if h:
+            _seen_item_hashes.add(h)
+        else:
+            # Backfill hash for legacy items
+            h = _content_hash(item.get("title", ""), item.get("url", ""))
+            _seen_item_hashes.add(h)
+
+
+def _is_response_usable(response: str) -> bool:
+    """Check if an LLM response contains actual analysis (not errors or empty results)."""
+    if not response or len(response.strip()) < 150:
+        return False
+    lower = response.lower()
+    error_indicators = [
+        "lo siento, el sistema esta tardando",
+        "lo siento, ocurrio un error",
+        "lmm timeout despues de",
+        "timeout despues de",
+        "error procesando tu mensaje",
+        "intenta de nuevo",
+        "no pude generar una respuesta",
+    ]
+    if any(ind in lower for ind in error_indicators):
+        return False
+    empty_indicators = [
+        "no se encontraron noticias", "no se encontraron menciones",
+        "no hay noticias", "sin resultados relevantes",
+        "no se pudo obtener",
+    ]
+    # If the ENTIRE response is basically "no results found"
+    stripped = response.strip()
+    for ind in empty_indicators:
+        if ind in lower and len(stripped) < 300:
+            return False
+    return True
+
 
 def _load_json(path: Path) -> list:
     if not path.exists():
@@ -73,13 +166,29 @@ def get_monitor_alerts(limit: int = 20) -> list[dict]:
     return sorted(alerts, key=lambda x: x.get("created_at", ""), reverse=True)[:limit]
 
 
-def _save_item(item: dict):
+def _save_item(item: dict) -> bool:
+    """Save a collected item. Returns False if duplicate (already seen)."""
+    h = item.get("content_hash") or _content_hash(item.get("title", ""), item.get("url", ""))
+    item["content_hash"] = h
+
+    if h in _seen_item_hashes:
+        logger.debug(f"[Monitor] Item duplicado descartado: {item.get('title', '')[:60]}")
+        return False
+
+    _seen_item_hashes.add(h)
     items = _load_json(ITEMS_FILE)
     items.append(item)
-    # Keep max 500 items
-    if len(items) > 500:
-        items = items[-500:]
+    # Keep max 2000 items
+    if len(items) > 2000:
+        items = items[-2000:]
+        # Sync seen hashes with trimmed list
+        _seen_item_hashes.clear()
+        for it in items:
+            ch = it.get("content_hash")
+            if ch:
+                _seen_item_hashes.add(ch)
     _save_json(ITEMS_FILE, items)
+    return True
 
 
 def _classify_alert_sentiment(alert: dict) -> dict:
@@ -156,21 +265,28 @@ async def _collect_rss() -> list[dict]:
 
     KEYWORDS = SOCIAL_MEDIA_KEYWORDS
 
+    now_utc = datetime.now(timezone.utc)
+    max_age = timedelta(hours=48)
+
     # Try FreshRSS first (if available)
     try:
         from clients.freshrss_client import is_available, get_unread_items, FRESHRSS_URL
         if FRESHRSS_URL and await is_available():
             freshrss_items = await get_unread_items(limit=50)
             for item in freshrss_items:
+                title = item.get("title", "")
+                link = item.get("link", "")
                 # Normalize to monitor item format
                 normalized = {
                     "id": uuid.uuid4().hex[:12],
-                    "title": item.get("title", ""),
+                    "title": title,
                     "text": item.get("description", "")[:500],
-                    "url": item.get("link", ""),
+                    "url": link,
                     "source": f"freshrss:{item.get('source', 'unknown')}",
-                    "collected_at": datetime.now(timezone.utc).isoformat(),
+                    "collected_at": now_utc.isoformat(),
+                    "published_at": item.get("published", now_utc.isoformat()),
                     "analyzed": False,
+                    "content_hash": _content_hash(title, link),
                 }
                 # Keyword filter (same as existing)
                 text_lower = (normalized["title"] + " " + normalized["text"]).lower()
@@ -190,16 +306,33 @@ async def _collect_rss() -> list[dict]:
         "https://www.semana.com/rss/nacion.xml",
         "https://www.elespectador.com/rss/politica.xml",
         "https://www.rcnradio.com/rss/politica.xml",
+        "https://www.bluradio.com/rss/politica.xml",
+        "https://www.wradio.com.co/rss/noticias.xml",
+        "https://news.google.com/rss/search?q=elecciones+colombia+2026&hl=es-419&gl=CO&ceid=CO:es-419",
+        "https://news.google.com/rss/search?q=candidatos+presidenciales+colombia&hl=es-419&gl=CO&ceid=CO:es-419",
     ]
 
     loop = asyncio.get_running_loop()
     for feed_url in RSS_FEEDS:
         try:
             feed = await loop.run_in_executor(None, feedparser.parse, feed_url)
-            for entry in feed.entries[:5]:
+            for entry in feed.entries[:10]:  # Ampliado de 5 a 10 entradas por feed
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
                 link = entry.get("link", "")
+
+                # Parse publication date from RSS entry
+                published_at = now_utc.isoformat()
+                pub_parsed = entry.get("published_parsed")
+                if pub_parsed:
+                    try:
+                        pub_dt = datetime.fromtimestamp(timegm(pub_parsed), tz=timezone.utc)
+                        if (now_utc - pub_dt) > max_age:
+                            logger.debug(f"[Monitor] RSS item descartado por antiguo ({pub_dt.date()}): {title[:60]}")
+                            continue
+                        published_at = pub_dt.isoformat()
+                    except (ValueError, OSError, OverflowError):
+                        pass
 
                 # Filter: only if keywords are mentioned
                 combined = f"{title} {summary}".lower()
@@ -211,8 +344,10 @@ async def _collect_rss() -> list[dict]:
                         "text": summary[:500],
                         "url": link,
                         "feed": feed_url.split("/")[2],
-                        "collected_at": datetime.now(timezone.utc).isoformat(),
+                        "collected_at": now_utc.isoformat(),
+                        "published_at": published_at,
                         "analyzed": False,
+                        "content_hash": _content_hash(title, link),
                     })
         except Exception as e:
             logger.error(f"[Monitor] RSS error ({feed_url}): {e}", exc_info=True)
@@ -233,40 +368,73 @@ async def _collect_web_search() -> list[dict]:
 
     # Filtro de relevancia: solo noticias que mencionan temas de campaña colombiana
     RELEVANCE_TERMS = [
-        "paloma", "valencia", "cepeda", "petro", "uribe", "centro democr",
-        "pacto hist", "eleccion", "candidat", "president", "campana",
+        # Candidatos presidenciales 2026
+        "clara lopez", "lopez obregon", "esperanza democr",
+        "oscar lizcano", "lizcano", "coalicion familia",
+        "raul botero", "botero jaramillo", "romper el sistema",
+        "miguel uribe", "uribe londono", "democrata colombiano",
+        "sondra macollins", "macollins", "abogada de hierro",
+        "ivan cepeda", "cepeda castro", "pacto hist",
+        "abelardo", "espriella", "defensores de la patria",
+        "claudia lopez", "claudia imparables",
+        "paloma", "valencia", "centro democr",
+        "sergio fajardo", "fajardo", "dignidad compromiso",
+        "roy barreras", "barreras", "la fuerza partido",
+        "pipe cordoba", "felipe cordoba",
+        # Gobierno y temas
+        "petro", "uribe", "eleccion", "candidat", "president", "campana",
         "colombia", "bogota", "senado", "congreso", "reform", "seguridad",
-        "corrupcion", "paz total", "fico", "fajardo", "vargas lleras",
+        "corrupcion", "paz total", "encuesta presidencial",
     ]
 
+    now_utc = datetime.now(timezone.utc)
+    max_age = timedelta(hours=48)
     loop = asyncio.get_running_loop()
-    for keyword in SOCIAL_MEDIA_KEYWORDS[:3]:  # Limitar queries para free-tier
+    for keyword in SOCIAL_MEDIA_KEYWORDS[:12]:  # Ampliado para mayor cobertura de candidatos
         try:
             query = f'"{keyword}" Colombia 2026'
 
             def _search(q=query):
                 with DDGS() as ddgs:
-                    return list(ddgs.news(q, max_results=5, region="co-es"))
+                    return list(ddgs.news(q, max_results=10, region="co-es"))
 
             results = await loop.run_in_executor(None, _search)
             for r in results:
                 title = r.get("title", "")
                 body = r.get("body", "")
+                url = r.get("url", "")
                 combined = f"{title} {body}".lower()
 
                 # Filtro: solo si menciona temas colombianos relevantes
                 if not any(term in combined for term in RELEVANCE_TERMS):
                     continue
 
+                # Parse publication date from DDG result
+                published_at = now_utc.isoformat()
+                ddg_date = r.get("date", "")
+                if ddg_date:
+                    try:
+                        pub_dt = datetime.fromisoformat(ddg_date.replace("Z", "+00:00"))
+                        if pub_dt.tzinfo is None:
+                            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                        if (now_utc - pub_dt) > max_age:
+                            logger.debug(f"[Monitor] DDG item descartado por antiguo ({pub_dt.date()}): {title[:60]}")
+                            continue
+                        published_at = pub_dt.isoformat()
+                    except (ValueError, TypeError):
+                        pass
+
                 items.append({
                     "id": uuid.uuid4().hex[:12],
                     "source": "web_search",
                     "title": title,
                     "text": body[:500],
-                    "url": r.get("url", ""),
+                    "url": url,
                     "keyword": keyword,
-                    "collected_at": datetime.now(timezone.utc).isoformat(),
+                    "collected_at": now_utc.isoformat(),
+                    "published_at": published_at,
                     "analyzed": False,
+                    "content_hash": _content_hash(title, url),
                 })
         except Exception as e:
             msg = str(e)
@@ -299,32 +467,42 @@ async def _analyze_batch(items: list[dict], orchestrator) -> dict | None:
     )
 
     prompt = (
-        f"TAREA PROACTIVA - ANALISIS DE INTELIGENCIA ELECTORAL\n\n"
+        f"TAREA PROACTIVA - ANALISIS DE INTELIGENCIA ELECTORAL 2026\n\n"
         f"Se han recolectado {len(items)} items de noticias y redes sociales.\n"
-        f"Fecha: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n"
-        f"Candidata: Paloma Valencia (Centro Democratico) — #ConFirmezaYCorazon\n\n"
+        f"Fecha: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n\n"
+        f"CANDIDATOS PRESIDENCIALES MONITOREADOS:\n"
+        f"1. Clara Eugenia López Obregón — Esperanza Democrática\n"
+        f"2. Óscar Mauricio Lizcano Arango — Coalición F.A.M.I.L.I.A\n"
+        f"3. Raúl Santiago Botero Jaramillo — Romper el sistema\n"
+        f"4. Miguel Uribe Londoño — Demócrata Colombiano\n"
+        f"5. Sondra Macollins Garvin Pinto — La abogada de hierro\n"
+        f"6. Iván Cepeda Castro — Pacto Histórico\n"
+        f"7. Abelardo de la Espriella — Defensores de la patria\n"
+        f"8. Claudia López Hernández — Con Claudia imparables\n"
+        f"9. Paloma Valencia Laserna — Centro Democrático\n"
+        f"10. Sergio Fajardo Valderrama — Dignidad & Compromiso\n"
+        f"11. Roy Barreras Montealegre — La Fuerza\n"
+        f"12. Pipe Córdoba\n\n"
         f"ITEMS:\n{items_text}\n\n"
         f"INSTRUCCIONES — Para CADA noticia relevante (ALTA o MEDIA), genera:\n\n"
         f"## 1. RESUMEN EJECUTIVO\n"
-        f"Resume la noticia en 3-4 lineas. Explica por que es relevante para la campana.\n"
+        f"Resume la noticia en 3-4 lineas. Indica a que candidato(s) afecta.\n"
         f"Clasifica: [CRISIS] / [OPORTUNIDAD] / [MENCION] / [TENDENCIA]\n"
         f"Severidad: CRITICO / ALTO / MEDIO / BAJO\n\n"
-        f"## 2. IDEA DE POST PARA REDES\n"
-        f"Genera un post listo para publicar (tweet de max 280 chars) en la voz de Paloma.\n"
-        f"Debe posicionar a Paloma como lider en el tema. Incluye hashtag de campana.\n\n"
-        f"## 3. GUION DE VIDEO (30-60 seg)\n"
-        f"Escribe un guion corto para TikTok/Reels que aproveche esta noticia:\n"
-        f"- HOOK (3 seg): Frase de apertura que enganche\n"
-        f"- CUERPO (20-40 seg): Posicion de Paloma sobre el tema\n"
-        f"- CTA (5 seg): Llamado a la accion\n"
-        f"- TEXTO EN PANTALLA sugerido\n\n"
+        f"## 2. IMPACTO POR CANDIDATO\n"
+        f"Indica que candidatos se ven afectados por la noticia y como:\n"
+        f"- Candidato | Impacto (positivo/negativo/neutro) | Explicacion breve\n\n"
+        f"## 3. ANALISIS DE SENTIMIENTO\n"
+        f"- Sentimiento general del tema: POSITIVO / NEGATIVO / NEUTRO\n"
+        f"- Reaccion en redes sociales (si hay datos)\n\n"
         f"## 4. CLASIFICACION\n"
         f"- Relevancia: ALTA / MEDIA / BAJA\n"
         f"- Tipo: CRISIS / OPORTUNIDAD / MENCION / TENDENCIA\n"
-        f"- Entidades mencionadas: (Paloma, Petro, Cepeda, etc.)\n"
+        f"- Candidatos mencionados\n"
+        f"- Partidos/movimientos involucrados\n"
         f"- Sentimiento general del tema: POSITIVO / NEGATIVO / NEUTRO\n\n"
-        f"IMPORTANTE: Si detectas una CRISIS o ATAQUE contra Paloma, marca como CRITICO.\n"
-        f"Prioriza noticias donde Paloma pueda tomar posicion y ganar terreno narrativo.\n"
+        f"IMPORTANTE: Analiza las noticias de forma objetiva para TODOS los candidatos.\n"
+        f"Detecta crisis, ataques cruzados, alianzas y tendencias entre candidatos.\n"
     )
 
     activity = create_activity(
@@ -367,6 +545,11 @@ async def _analyze_batch(items: list[dict], orchestrator) -> dict | None:
             "duration_ms": completed["duration_ms"] if completed else None,
             "tokens_used": tokens_est,
         })
+
+        # Validate response before creating alerts
+        if not _is_response_usable(response):
+            logger.warning(f"[Monitor] Response descartado (error/vacio): {response[:120]}")
+            return None
 
         # Create digest
         digest = {
@@ -432,6 +615,7 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
     if matches:
         # Split response into sections per news item
         alert_count = 0
+        skipped_dedup = 0
         for i, match in enumerate(matches):
             start = match.start()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(response)
@@ -440,6 +624,14 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
             # Extract title (clean markdown)
             title = match.group(2).strip().strip("*").strip()
             if len(title) < 5:
+                continue
+
+            alert_title = f"[{title[:150]}]"
+
+            # Dedup: skip if a similar alert was already sent recently
+            if _is_alert_duplicate(alert_title):
+                skipped_dedup += 1
+                logger.debug(f"[Monitor] Alerta duplicada descartada: {alert_title[:80]}")
                 continue
 
             # Determine type from section content
@@ -468,6 +660,7 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
                         source_url = items[idx]["url"]
                         break
 
+            full_title = f"[{stype.upper()}] {title[:150]}"
             _save_alert({
                 "id": uuid.uuid4().hex[:12],
                 "agent_id": agent_id,
@@ -475,7 +668,7 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
                 "type": stype,
                 "severity": sev,
                 "category": stype,
-                "title": f"[{stype.upper()}] {title[:150]}",
+                "title": full_title,
                 "message": section[:4000],
                 "created_at": now,
                 "source": "monitor_analysis",
@@ -483,13 +676,25 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
                 "source_name": items[0].get("feed", items[0].get("source", "")) if items else "",
                 "read": False,
             })
+            _record_alert_sent(alert_title)
             alert_count += 1
 
         _save_content_from_analysis(response, items, now)
-        logger.info(f"[Monitor] {alert_count} alertas generadas (por noticia)")
+        if skipped_dedup:
+            logger.info(f"[Monitor] {alert_count} alertas generadas, {skipped_dedup} duplicadas descartadas")
+        else:
+            logger.info(f"[Monitor] {alert_count} alertas generadas (por noticia)")
         return
 
-    # No individual news items found — save as single comprehensive alert
+    # No individual news items found — validate before creating fallback alert
+    # Check if response is mostly empty/error content
+    empty_indicators = ["no se encontraron", "no hay noticias", "sin resultados", "no se pudo"]
+    response_lower = response.lower()
+    if any(ind in response_lower for ind in empty_indicators) and len(response.strip()) < 500:
+        logger.info("[Monitor] Analisis sin resultados relevantes, no se genera alerta")
+        _save_content_from_analysis(response, items, now)
+        return
+
     if any(kw in response_upper for kw in crisis_kw):
         sev, stype = "critical", "crisis"
     elif any(kw in response_upper for kw in opportunity_kw):
@@ -504,6 +709,12 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
         if clean and len(clean) > 15 and not clean.startswith("He consultado"):
             title = clean[:150]
             break
+
+    # Dedup check for fallback alert
+    if _is_alert_duplicate(title):
+        logger.debug(f"[Monitor] Alerta fallback duplicada descartada: {title[:80]}")
+        _save_content_from_analysis(response, items, now)
+        return
 
     # Append source links to message
     source_links = "\n\n---\n**Fuentes:**\n"
@@ -526,6 +737,7 @@ def _extract_and_save_alerts(response: str, items: list[dict], agent_id: str, ag
         "source_name": items[0].get("feed", items[0].get("source", "")) if items else "",
         "read": False,
     })
+    _record_alert_sent(title)
     _save_content_from_analysis(response, items, now)
     logger.info("[Monitor] 1 alerta generada (análisis completo)")
 
@@ -644,6 +856,7 @@ async def monitor_loop(orchestrator):
 
     logger.info("[Monitor] Pipeline proactivo iniciado")
     await asyncio.sleep(45)  # Espera inicial
+    _init_seen_hashes()
     _monitor_state["running"] = True
     cycle_count = 0
 
@@ -652,44 +865,65 @@ async def monitor_loop(orchestrator):
             cycle_count += 1
             now = datetime.now(timezone.utc).isoformat()
 
-            # Phase 1: Collect from RSS
+            # Phase 1: Collect from RSS (dedup via content_hash)
             rss_items = await _collect_rss()
             _monitor_state["last_rss_run"] = now
+            saved_items: list[dict] = []
             for item in rss_items:
-                _save_item(item)
+                if _save_item(item):
+                    saved_items.append(item)
 
-            # Phase 2: Collect from web search
+            # Phase 2: Collect from web search (dedup via content_hash)
             search_items = await _collect_web_search()
             _monitor_state["last_search_run"] = now
-
             for item in search_items:
-                _save_item(item)
+                if _save_item(item):
+                    saved_items.append(item)
 
             # Update counts
             all_items = _load_json(ITEMS_FILE)
-            pending = [i for i in all_items if not i.get("analyzed", True)]
+            pending = [
+                i for i in all_items
+                if not i.get("analyzed", True)
+                and i.get("analysis_retries", 0) <= _MAX_ANALYSIS_RETRIES
+            ]
             _monitor_state["total_items"] = len(all_items)
             _monitor_state["pending_analysis"] = len(pending)
 
-            collected_count = len(rss_items) + len(search_items)
-            logger.info(f"[Monitor] Ciclo {cycle_count}: {collected_count} items recolectados, {len(pending)} pendientes de analisis")
+            total_collected = len(rss_items) + len(search_items)
+            total_new = len(saved_items)
+            total_dup = total_collected - total_new
+            logger.info(
+                f"[Monitor] Ciclo {cycle_count}: {total_new} nuevos "
+                f"({total_dup} duplicados descartados), "
+                f"{len(pending)} pendientes de analisis"
+            )
 
-            # Phase 2.5: Feed news items into sentiment pipeline
-            await _feed_news_to_sentiment(rss_items + search_items)
+            # Phase 2.5: Feed only NEW (non-duplicate) items into sentiment pipeline
+            if saved_items:
+                await _feed_news_to_sentiment(saved_items)
 
             # Phase 3: LLM Analysis (every N cycles to save tokens)
             if cycle_count % ANALYSIS_EVERY_N_CYCLES == 0 and pending:
                 _monitor_state["last_analysis_run"] = now
-                digest = await _analyze_batch(pending[:10], orchestrator)
+                batch = pending[:10]
+                digest = await _analyze_batch(batch, orchestrator)
 
-                # Mark analyzed items
-                if digest:
-                    analyzed_ids = {i["id"] for i in pending[:10]}
-                    for item in all_items:
-                        if item["id"] in analyzed_ids:
+                # Mark items as analyzed regardless of success/failure
+                # to prevent infinite re-analysis loops
+                analyzed_ids = {i["id"] for i in batch}
+                for item in all_items:
+                    if item["id"] in analyzed_ids:
+                        if digest:
                             item["analyzed"] = True
-                    _save_json(ITEMS_FILE, all_items)
-                    _monitor_state["pending_analysis"] = max(0, _monitor_state["pending_analysis"] - len(analyzed_ids))
+                        else:
+                            # Failed analysis: increment retry counter
+                            item["analysis_retries"] = item.get("analysis_retries", 0) + 1
+                            if item["analysis_retries"] > _MAX_ANALYSIS_RETRIES:
+                                item["analyzed"] = True  # Give up after max retries
+                                logger.debug(f"[Monitor] Item descartado tras {_MAX_ANALYSIS_RETRIES} reintentos: {item.get('title', '')[:60]}")
+                _save_json(ITEMS_FILE, all_items)
+                _monitor_state["pending_analysis"] = max(0, _monitor_state["pending_analysis"] - len(analyzed_ids))
 
         except Exception as e:
             logger.error(f"[Monitor] Error en ciclo {cycle_count}: {e}", exc_info=True)

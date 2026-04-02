@@ -56,19 +56,42 @@ def create_video_brief(
     script: str = "",
     shot_list: str = "",
     music_suggestions: str = "",
+    # Higgsfield-specific fields
+    visual_description: str = "",
+    tone: str = "",
+    cta: str = "",
+    character_id: str = "",
+    character_slug: str = "",
+    camera_preset: str = "static",
+    motion_strength: float = 0.7,
+    style_id: str = "realistic",
+    voice_id: str = "",
+    reference_images: list = None,
+    script_feedback: list = None,
 ) -> dict:
-    """Crea un brief de video para produccion."""
+    """Crea un brief de video para produccion con Higgsfield."""
     briefs = _load_json(BRIEFS_FILE)
     brief = {
         "id": str(uuid.uuid4())[:8],
-        "platform": platform,          # tiktok / youtube / instagram / youtube_shorts
+        "platform": platform,
         "topic": topic,
-        "format": format,              # short / long / reel / live
+        "format": format,
         "duration": duration,
         "hook": hook,
         "script": script,
         "shot_list": shot_list,
         "music_suggestions": music_suggestions,
+        "visual_description": visual_description,
+        "tone": tone,
+        "cta": cta,
+        "character_id": character_id,
+        "character_slug": character_slug,
+        "camera_preset": camera_preset,
+        "motion_strength": motion_strength,
+        "style_id": style_id,
+        "voice_id": voice_id,
+        "reference_images": reference_images or [],
+        "script_feedback": script_feedback or [],
         "status": "draft",
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -118,6 +141,66 @@ def approve_video_brief(brief_id: str) -> dict | None:
 
 def reject_video_brief(brief_id: str) -> dict | None:
     return update_video_brief_status(brief_id, "rejected")
+
+
+def update_video_brief(brief_id: str, updates: dict) -> dict | None:
+    """Actualiza campos arbitrarios de un brief."""
+    briefs = _load_json(BRIEFS_FILE)
+    for b in briefs:
+        if b.get("id") == brief_id:
+            for key, value in updates.items():
+                if key != "id":
+                    b[key] = value
+            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            _save_json(BRIEFS_FILE, briefs)
+            return b
+    return None
+
+
+def add_script_feedback(brief_id: str, feedback: str, author: str = "usuario") -> dict | None:
+    """Agrega feedback al guion de un brief."""
+    briefs = _load_json(BRIEFS_FILE)
+    for b in briefs:
+        if b.get("id") == brief_id:
+            if "script_feedback" not in b:
+                b["script_feedback"] = []
+            b["script_feedback"].append({
+                "id": str(uuid.uuid4())[:8],
+                "feedback": feedback,
+                "author": author,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            })
+            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            _save_json(BRIEFS_FILE, briefs)
+            return b
+    return None
+
+
+def add_reference_image(brief_id: str, image_path: str) -> dict | None:
+    """Agrega una imagen de referencia a un brief."""
+    briefs = _load_json(BRIEFS_FILE)
+    for b in briefs:
+        if b.get("id") == brief_id:
+            if "reference_images" not in b:
+                b["reference_images"] = []
+            b["reference_images"].append(image_path)
+            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            _save_json(BRIEFS_FILE, briefs)
+            return b
+    return None
+
+
+def remove_reference_image(brief_id: str, image_path: str) -> dict | None:
+    """Elimina una imagen de referencia de un brief."""
+    briefs = _load_json(BRIEFS_FILE)
+    for b in briefs:
+        if b.get("id") == brief_id:
+            if "reference_images" in b:
+                b["reference_images"] = [i for i in b["reference_images"] if i != image_path]
+            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            _save_json(BRIEFS_FILE, briefs)
+            return b
+    return None
 
 
 # ---- Video Generation Tasks ----

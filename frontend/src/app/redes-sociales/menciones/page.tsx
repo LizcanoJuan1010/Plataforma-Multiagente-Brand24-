@@ -1,12 +1,28 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Users } from "lucide-react";
 import { PlatformFilterBar } from "@/components/redes-sociales/PlatformFilterBar";
 import { SourceTypeFilter } from "@/components/redes-sociales/SourceTypeFilter";
 import { CandidateSelector } from "@/components/redes-sociales/CandidateSelector";
 import { CommentCard } from "@/components/redes-sociales/CommentCard";
 import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
 import type { SocialComment } from "@/types/social-media";
+
+const ALL_CANDIDATE_IDS = [
+  "paloma_valencia", "clara_lopez", "oscar_lizcano", "raul_botero",
+  "miguel_uribe", "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
+  "claudia_lopez", "sergio_fajardo", "roy_barreras", "pipe_cordoba",
+];
+
+const FALLBACK_LABELS: Record<string, string> = {
+  paloma_valencia: "Paloma Valencia", clara_lopez: "Clara Lopez",
+  oscar_lizcano: "Oscar Lizcano", raul_botero: "Raul Botero",
+  miguel_uribe: "Miguel Uribe", sondra_macollins: "Sondra Macollins",
+  ivan_cepeda: "Ivan Cepeda", abelardo_espriella: "Abelardo Espriella",
+  claudia_lopez: "Claudia Lopez", sergio_fajardo: "Sergio Fajardo",
+  roy_barreras: "Roy Barreras", pipe_cordoba: "Pipe Cordoba",
+};
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
@@ -122,6 +138,15 @@ export default function MencionesPage() {
     window.open(`/paloma-os?agent=social_media_responder&message=${msg}`, "_blank");
   };
 
+  // Build candidate filter options with fallback labels
+  const candidateFilterOptions = useMemo(() => {
+    const opts: Record<string, string> = {};
+    for (const id of ALL_CANDIDATE_IDS) {
+      opts[id] = candidates[id] || FALLBACK_LABELS[id] || id;
+    }
+    return opts;
+  }, [candidates]);
+
   const showSourceTypeFilter = selectedPlatform === "all";
 
   return (
@@ -131,7 +156,7 @@ export default function MencionesPage() {
           Menciones
         </h1>
         <p className="text-sm text-campaign-text-sec dark:text-slate-400 mt-1">
-          Todas las menciones del candidato en redes sociales
+          Todas las menciones de los candidatos presidenciales en redes sociales
         </p>
       </div>
 
@@ -155,50 +180,68 @@ export default function MencionesPage() {
         />
       )}
 
-      {/* Sentiment + Candidate filters */}
-      <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4 space-y-3">
-        {/* Sentiment filter */}
-        <div className="flex flex-wrap gap-2">
-          {sentimentOptions.map((s) => {
-            const isActive = sentiment === s.key;
-            return (
-              <button
-                key={s.key}
-                onClick={() => setSentiment(s.key)}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all duration-200 ${
-                  isActive
-                    ? "shadow-sm"
-                    : "bg-transparent border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-500 hover:border-gray-300 dark:hover:border-[#2a4070]"
-                }`}
-                style={
-                  isActive
-                    ? {
-                        backgroundColor: s.color ? `${s.color}15` : "#4A7AE515",
-                        borderColor: s.color ? `${s.color}40` : "#4A7AE540",
-                        color: s.color || "#4A7AE5",
-                      }
-                    : undefined
-                }
-              >
-                {s.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Candidate filter */}
-        {Object.keys(candidates).length > 0 && (
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-campaign-text-sec dark:text-slate-500 mb-1.5 block">
-              Filtrar por candidato
+      {/* ── Filtro de Candidatos (arriba) ── */}
+      <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Users size={14} className="text-violet-500" />
+            <span className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500">
+              Filtrar por Candidato
             </span>
-            <CandidateSelector
-              candidates={candidates}
-              selected={selectedCandidates}
-              onToggle={handleCandidateToggle}
-            />
+            {selectedCandidates.length > 0 && (
+              <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-500 border border-violet-500/20">
+                {selectedCandidates.length} activo{selectedCandidates.length > 1 ? "s" : ""}
+              </span>
+            )}
           </div>
+          {selectedCandidates.length > 0 && (
+            <button
+              onClick={() => setSelectedCandidates([])}
+              className="text-[10px] font-bold text-campaign-primary hover:underline"
+            >
+              Mostrar todos
+            </button>
+          )}
+        </div>
+        <CandidateSelector
+          candidates={candidateFilterOptions}
+          selected={selectedCandidates}
+          onToggle={handleCandidateToggle}
+        />
+        {selectedCandidates.length === 0 && (
+          <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-2">
+            Selecciona un candidato para filtrar las menciones
+          </p>
         )}
+      </div>
+
+      {/* Sentiment filter */}
+      <div className="flex flex-wrap gap-2">
+        {sentimentOptions.map((s) => {
+          const isActive = sentiment === s.key;
+          return (
+            <button
+              key={s.key}
+              onClick={() => setSentiment(s.key)}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all duration-200 ${
+                isActive
+                  ? "shadow-sm"
+                  : "bg-transparent border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-500 hover:border-gray-300 dark:hover:border-[#2a4070]"
+              }`}
+              style={
+                isActive
+                  ? {
+                      backgroundColor: s.color ? `${s.color}15` : "#4A7AE515",
+                      borderColor: s.color ? `${s.color}40` : "#4A7AE540",
+                      color: s.color || "#4A7AE5",
+                    }
+                  : undefined
+              }
+            >
+              {s.label}
+            </button>
+          );
+        })}
       </div>
 
       {/* Results count */}

@@ -114,6 +114,7 @@ services:
       dockerfile: Dockerfile
       args:
         - NEXT_PUBLIC_PALOMA_OS_URL=${NEXT_PUBLIC_PALOMA_OS_URL:-}
+        - PALOMA_OS_URL=http://paloma-os:8000
     restart: unless-stopped
     env_file:
       - .env.production

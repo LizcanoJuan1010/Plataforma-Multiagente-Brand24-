@@ -12,9 +12,10 @@ interface ActoresDirectoryProps {
   initialRecords: NormalizedPoliticalRecord[];
   moduleMetrics: ModuleInfo[];
   totalRecords: number;
+  fetchError?: string | null;
 }
 
-export default function ActoresDirectory({ initialRecords, moduleMetrics, totalRecords }: ActoresDirectoryProps) {
+export default function ActoresDirectory({ initialRecords, moduleMetrics, totalRecords, fetchError }: ActoresDirectoryProps) {
   // Nivel 1: null (selector de módulos), Nivel 2: string (módulo seleccionado)
   const [activeModule, setActiveModule] = useState<string | null>(null);
   // Nivel 3: record seleccionado para ProfileCard modal
@@ -107,6 +108,7 @@ export default function ActoresDirectory({ initialRecords, moduleMetrics, totalR
             modules={moduleMetrics}
             totalRecords={totalRecords}
             onSelect={handleModuleSelect}
+            fetchError={fetchError}
           />
         )}
 

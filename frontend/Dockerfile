@@ -14,6 +14,10 @@ COPY . .
 ARG NEXT_PUBLIC_PALOMA_OS_URL=""
 ENV NEXT_PUBLIC_PALOMA_OS_URL=$NEXT_PUBLIC_PALOMA_OS_URL
 
+# PALOMA_OS_URL is needed at build time for next.config.ts rewrites
+ARG PALOMA_OS_URL="http://paloma-os:8000"
+ENV PALOMA_OS_URL=$PALOMA_OS_URL
+
 RUN npm run build
 
 # ---- Stage 3: Runner ----

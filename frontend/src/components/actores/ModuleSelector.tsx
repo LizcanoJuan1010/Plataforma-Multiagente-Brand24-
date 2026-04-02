@@ -1,7 +1,8 @@
 "use client";
 
-import { Building2, Landmark, Users, UserCheck, Vote, ChevronRight, TrendingUp } from "lucide-react";
+import { Building2, Landmark, Users, UserCheck, Vote, ChevronRight, TrendingUp, AlertTriangle, RefreshCw } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
+import { useRouter } from "next/navigation";
 
 export interface ModuleInfo {
   key: string;
@@ -52,10 +53,12 @@ interface ModuleSelectorProps {
   modules: ModuleInfo[];
   totalRecords: number;
   onSelect: (moduleKey: string) => void;
+  fetchError?: string | null;
 }
 
-export function ModuleSelector({ modules, totalRecords, onSelect }: ModuleSelectorProps) {
+export function ModuleSelector({ modules, totalRecords, onSelect, fetchError }: ModuleSelectorProps) {
   const prefersReduced = useReducedMotion();
+  const router = useRouter();
 
   return (
     <div className="space-y-8">
@@ -76,13 +79,41 @@ export function ModuleSelector({ modules, totalRecords, onSelect }: ModuleSelect
         </div>
       </div>
 
+      {/* Error state */}
+      {(fetchError || (totalRecords === 0 && modules.length === 0)) && (
+        <div className="bg-[#1a1425] border border-amber-500/30 rounded-2xl p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={20} className="text-amber-400 mt-0.5 shrink-0" />
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-amber-300">
+                {fetchError ? "Error cargando el directorio" : "No se encontraron actores politicos"}
+              </p>
+              <p className="text-xs text-slate-400">
+                {fetchError
+                  ? "No se pudo conectar con Google Sheets. Verifica las credenciales y permisos del Service Account."
+                  : "Las hojas de Google Sheets pueden estar vacias o no accesibles. Verifica que las pestanas SENADO, CAMARA, DIPUTADOS, CONCEJALES y EDILES tengan datos."}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => router.refresh()}
+            className="flex items-center gap-2 px-4 py-2 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-xl text-sm font-bold transition-colors"
+          >
+            <RefreshCw size={14} />
+            Reintentar
+          </button>
+        </div>
+      )}
+
       {/* Subtitle */}
-      <div className="flex items-center gap-3">
-        <div className="w-1.5 h-6 bg-campaign-yellow rounded-full" />
-        <p className="text-xs font-black uppercase tracking-[0.25em] text-campaign-text-sec/60">
-          Selecciona una Agrupacion Electoral
-        </p>
-      </div>
+      {modules.length > 0 && (
+        <div className="flex items-center gap-3">
+          <div className="w-1.5 h-6 bg-campaign-yellow rounded-full" />
+          <p className="text-xs font-black uppercase tracking-[0.25em] text-campaign-text-sec/60">
+            Selecciona una Agrupacion Electoral
+          </p>
+        </div>
+      )}
 
       {/* Module Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-5">

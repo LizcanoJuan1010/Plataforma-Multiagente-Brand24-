@@ -1,11 +1,11 @@
 # PalomaOS - Configuracion del Monitor Proactivo
 # Editar este archivo para ajustar el monitoreo. Se recarga automaticamente.
 
-# Intervalos de recoleccion (segundos)
+# Intervalos de recoleccion (segundos) - reducidos para mayor volumen
 intervals:
-  news_rss: 600        # 10 min
-  google_trends: 900   # 15 min
-  web_search: 1200     # 20 min
+  news_rss: 480        # 8 min
+  google_trends: 600   # 10 min
+  web_search: 600      # 10 min
 
 # Fuentes RSS adicionales (se suman a las de news_feeds.py)
 extra_rss_feeds:
@@ -17,22 +17,72 @@ extra_rss_feeds:
 # Watchlists de keywords con pesos para scoring
 # IMPORTANTE: Solo keywords especificos para la campana. Evitar terminos genericos.
 watchlists:
-  candidate:
+  candidatos_presidenciales:
     keywords:
+      # Clara Eugenia López Obregón — Esperanza Democrática
+      - "clara lopez"
+      - "clara eugenia lopez"
+      - "lopez obregon"
+      - "esperanza democratica"
+      # Óscar Mauricio Lizcano Arango — Coalición F.A.M.I.L.I.A
+      - "oscar lizcano"
+      - "lizcano arango"
+      - "coalicion familia"
+      # Raúl Santiago Botero Jaramillo — Romper el sistema
+      - "raul botero"
+      - "botero jaramillo"
+      - "romper el sistema"
+      # Miguel Uribe Londoño — Partido Demócrata Colombiano
+      - "miguel uribe"
+      - "uribe londono"
+      - "democrata colombiano"
+      # Sondra Macollins Garvin Pinto — La abogada de hierro
+      - "sondra macollins"
+      - "macollins garvin"
+      - "abogada de hierro"
+      # Iván Cepeda Castro — Pacto Histórico
+      - "ivan cepeda"
+      - "cepeda castro"
+      - "pacto historico"
+      # Abelardo de la Espriella — Defensores de la patria
+      - "abelardo espriella"
+      - "de la espriella"
+      - "defensores de la patria"
+      # Claudia López Hernández — Con Claudia imparables
+      - "claudia lopez"
+      - "claudia imparables"
+      - "lopez hernandez"
+      # Paloma Valencia Laserna — Centro Democrático
       - "paloma valencia"
-      - "valencia senadora"
-      - "valencia centro democratico"
-      - "valencia congreso"
-      - "valencia uribismo"
+      - "valencia laserna"
+      - "centro democratico"
+      # Sergio Fajardo Valderrama — Dignidad & Compromiso
+      - "sergio fajardo"
+      - "fajardo valderrama"
+      - "dignidad compromiso"
+      # Roy Barreras Montealegre — La Fuerza
+      - "roy barreras"
+      - "barreras montealegre"
+      - "la fuerza partido"
+      # Pipe Córdoba
+      - "pipe cordoba"
+      - "felipe cordoba"
     weight: 3.0
 
-  party:
+  partidos_movimientos:
     keywords:
+      - "esperanza democratica partido"
+      - "coalicion familia"
+      - "romper el sistema movimiento"
+      - "democrata colombiano partido"
+      - "pacto historico movimiento"
+      - "defensores de la patria"
+      - "con claudia imparables"
       - "centro democratico"
+      - "dignidad compromiso partido"
+      - "la fuerza partido politico"
       - "uribismo"
       - "alvaro uribe"
-      - "partido centro democratico"
-      - "bancada uribista"
     weight: 2.0
 
   crisis_terms:
@@ -44,13 +94,15 @@ watchlists:
       - "captura congresista"
       - "soborno politico"
       - "fake news campana"
+      - "inhabilitacion candidato"
+      - "investigacion candidato"
     weight: 2.5
 
-  opponents:
+  gobierno_actual:
     keywords:
       - "gustavo petro"
       - "francia marquez"
-      - "pacto historico"
+      - "gobierno petro"
       - "coalicion gobierno petro"
     weight: 1.5
 
@@ -59,10 +111,11 @@ watchlists:
       - "elecciones colombia 2026"
       - "campana presidencial colombia"
       - "candidatos presidenciales colombia"
-      - "encuestas electorales colombia"
+      - "encuestas electorales colombia 2026"
+      - "encuestas presidenciales 2026"
+      - "debate presidencial colombia"
+      - "primera vuelta 2026"
       - "reforma electoral colombia"
-      - "senado colombia elecciones"
-      - "congreso colombia reforma"
     weight: 1.5
 
   media_priority:

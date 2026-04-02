@@ -37,17 +37,23 @@ export async function getPoliticalRecordsByModule(moduleName: string): Promise<N
     }
 
     // Process rows
-    const records: NormalizedPoliticalRecord[] = rows
-      .map((row, index) => {
-         // Create a synthetic stable ID if not present
-         if (!row[0]) row[0] = `${normalizedModule}_idx_${index}`;
-         return isStructureA ? mapStructureA(row, normalizedModule) : mapStructureB(row, normalizedModule);
-      })
-      .filter((record): record is NormalizedPoliticalRecord => record !== null);
+    const mapped = rows.map((row, index) => {
+      // Create a synthetic stable ID if not present
+      if (!row[0]) row[0] = `${normalizedModule}_idx_${index}`;
+      return isStructureA ? mapStructureA(row, normalizedModule) : mapStructureB(row, normalizedModule);
+    });
+    const records = mapped.filter((record): record is NormalizedPoliticalRecord => record !== null);
+
+    const nullCount = mapped.length - records.length;
+    console.log(`[DataService] ${normalizedModule}: ${rows.length} rows → ${records.length} records${nullCount > 0 ? ` (${nullCount} filtrados por datos incompletos)` : ''}`);
 
     return records;
-  } catch (error) {
+  } catch (error: any) {
     console.error("[DataService] Error fetching module:", moduleName, error);
+    // Propagar errores de credenciales/config para que getAllRecords los detecte
+    if (error?.message?.includes("credentials") || error?.message?.includes("PALOMA")) {
+      throw error;
+    }
     return [];
   }
 }
@@ -245,19 +251,34 @@ export async function updateRecordComment(sheetRow: number, newText: string, req
 export async function getAllRecords(): Promise<NormalizedPoliticalRecord[]> {
   const modules = ['CAMARA', 'SENADO', 'DIPUTADOS', 'CONCEJALES', 'EDILES'];
 
+  // Verificar credenciales antes de intentar (fail-fast con mensaje claro)
+  if (!process.env.PALOMA_KEY || !process.env.PALOMA_MAIL) {
+    throw new Error(
+      "Credenciales de Google Sheets no configuradas. " +
+      "Verifica las variables PALOMA_KEY y PALOMA_MAIL en el entorno."
+    );
+  }
+
   // Fetch all modules in parallel (Google Sheets API allows concurrent reads)
   const results = await Promise.allSettled(
     modules.map((mod) => getPoliticalRecordsByModule(mod))
   );
 
   const allRecords: NormalizedPoliticalRecord[] = [];
+  const errors: string[] = [];
   results.forEach((result, i) => {
     if (result.status === 'fulfilled') {
       allRecords.push(...result.value);
     } else {
+      errors.push(`${modules[i]}: ${result.reason}`);
       console.error(`[getAllRecords] Error fetching ${modules[i]}:`, result.reason);
     }
   });
+
+  // Si todos los modulos fallaron, propagar el error para que el UI lo muestre
+  if (allRecords.length === 0 && errors.length > 0) {
+    throw new Error(`Error cargando datos de Google Sheets: ${errors[0]}`);
+  }
 
   return allRecords;
 }
