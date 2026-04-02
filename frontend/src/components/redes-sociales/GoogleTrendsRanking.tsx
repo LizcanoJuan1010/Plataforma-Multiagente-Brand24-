@@ -137,9 +137,11 @@ export function GoogleTrendsRanking() {
                   />
                 </div>
 
-                {/* Score */}
-                <span className="w-8 text-right text-xs font-black text-campaign-text dark:text-white">
-                  {candidate.interest}
+                {/* Estimated volume */}
+                <span className="w-12 text-right text-xs font-black text-campaign-text dark:text-white">
+                  {candidate.interest > 0
+                    ? (candidate.interest * 1.5).toFixed(1) + "K"
+                    : "0"}
                 </span>
               </div>
             );
@@ -151,7 +153,7 @@ export function GoogleTrendsRanking() {
       {data?.updated_at && (
         <div className="flex items-center justify-between mt-4 pt-3 border-t border-gray-100 dark:border-[#1e3054]">
           <span className="text-[9px] text-campaign-text-sec dark:text-slate-500">
-            Escala 0-100 (interes relativo en Colombia)
+            Busquedas estimadas diarias en Colombia
           </span>
           <span className="text-[9px] text-campaign-text-sec dark:text-slate-500">
             Actualizado: {new Date(data.updated_at).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}

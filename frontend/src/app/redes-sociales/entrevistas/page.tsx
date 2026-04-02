@@ -1,43 +1,90 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { RedesSocialesTabNav } from "@/components/redes-sociales/RedesSocialesTabNav";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { InterviewAnalysis, CandidatePosition } from "@/types/social-media";
-import { Mic, Play, ChevronDown, ChevronUp, AlertTriangle, Eye, Clock, Loader2 } from "lucide-react";
+import {
+  Mic, Play, ChevronDown, ChevronUp, AlertTriangle, Eye, Clock,
+  Loader2, Search, SlidersHorizontal, X, ThumbsUp, BarChart3, Target,
+} from "lucide-react";
+
+import { CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
-const CANDIDATE_COLORS: Record<string, string> = {
-  clara_lopez: "#E53E3E", oscar_lizcano: "#DD6B20", raul_botero: "#D69E2E",
-  miguel_uribe: "#38A169", sondra_macollins: "#319795", ivan_cepeda: "#3182CE",
-  abelardo_espriella: "#5A67D8", claudia_lopez: "#805AD5", paloma_valencia: "#D53F8C",
-  sergio_fajardo: "#718096", roy_barreras: "#E53E3E", pipe_cordoba: "#2D3748",
-};
+const TONE_OPTIONS = [
+  { value: "agresivo", label: "Agresivo", color: "bg-red-500/10 text-red-500" },
+  { value: "conciliador", label: "Conciliador", color: "bg-green-500/10 text-green-500" },
+  { value: "técnico", label: "Técnico", color: "bg-blue-500/10 text-blue-500" },
+  { value: "populista", label: "Populista", color: "bg-orange-500/10 text-orange-500" },
+  { value: "defensivo", label: "Defensivo", color: "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400" },
+];
+
+const TONE_MAP = Object.fromEntries(TONE_OPTIONS.map((t) => [t.value, t]));
+
+const SORT_OPTIONS = [
+  { value: "recent", label: "Más recientes" },
+  { value: "views", label: "Más vistas" },
+  { value: "published", label: "Fecha publicación" },
+  { value: "relevance", label: "Más relevantes" },
+];
 
 const fmt = (n: number) =>
   n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
 
+function fmtDuration(iso: string, seconds?: number) {
+  if (seconds && seconds > 0) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  }
+  const match = iso?.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  if (!match) return iso || "";
+  const [, hh, mm] = match;
+  const h = parseInt(hh || "0");
+  const m = parseInt(mm || "0");
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
 function contradictionBadge(level: string) {
   switch (level) {
-    case "grave":
-      return "bg-red-500/10 text-red-500";
-    case "moderada":
-      return "bg-orange-500/10 text-orange-500";
-    default:
-      return "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400";
+    case "grave": return "bg-red-500/10 text-red-500";
+    case "moderada": return "bg-orange-500/10 text-orange-500";
+    default: return "bg-yellow-500/10 text-yellow-600 dark:text-yellow-400";
   }
+}
+
+// ---- Hook: debounce ----
+function useDebounce<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
 }
 
 export default function EntrevistasPage() {
   const [candidates, setCandidates] = useState<Record<string, string>>({});
-  const [selectedCandidate, setSelectedCandidate] = useState<string>("");
+  const [selectedCandidates, setSelectedCandidates] = useState<string[]>([]);
   const [interviews, setInterviews] = useState<InterviewAnalysis[]>([]);
   const [positions, setPositions] = useState<CandidatePosition[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [expandedInterview, setExpandedInterview] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
 
-  // Fetch candidate names
+  // Filters
+  const [searchInput, setSearchInput] = useState("");
+  const searchQuery = useDebounce(searchInput, 400);
+  const [sortBy, setSortBy] = useState("recent");
+  const [toneFilter, setToneFilter] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+
+  // Track active filter count for badge
+  const activeFilterCount = [searchQuery, toneFilter].filter(Boolean).length
+    + (sortBy !== "recent" ? 1 : 0);
+
+  // Fetch candidate names on mount
   useEffect(() => {
     (async () => {
       try {
@@ -50,44 +97,149 @@ export default function EntrevistasPage() {
     })();
   }, []);
 
-  // Fetch interviews and positions when candidate selected
+  // Fetch interviews and positions when filters change (debounced search)
   const fetchData = useCallback(async () => {
-    if (!selectedCandidate) {
-      setInterviews([]);
-      setPositions([]);
-      return;
-    }
     setLoading(true);
     try {
+      const candidateParam = selectedCandidates.length > 0
+        ? selectedCandidates.join(",")
+        : "all";
+
+      const params = new URLSearchParams({
+        candidate: candidateParam,
+        days: "180",
+        limit: "50",
+        sort: sortBy,
+      });
+      if (searchQuery) params.set("search", searchQuery);
+      if (toneFilter) params.set("tone", toneFilter);
+
       const [intRes, posRes] = await Promise.all([
-        fetch(`${PALOMA_OS_URL}/api/social/interviews?candidate=${selectedCandidate}&days=30&limit=20`),
-        fetch(`${PALOMA_OS_URL}/api/social/candidate-positions?candidate=${selectedCandidate}`),
+        fetch(`${PALOMA_OS_URL}/api/social/interviews?${params}`),
+        fetch(`${PALOMA_OS_URL}/api/social/candidate-positions?candidate=${candidateParam}`),
       ]);
+
       const intJson = await intRes.json();
       const posJson = await posRes.json();
-      setInterviews(Array.isArray(intJson) ? intJson : intJson.interviews || []);
+      setInterviews(intJson.interviews || []);
+      setTotal(intJson.total || intJson.interviews?.length || 0);
       setPositions(Array.isArray(posJson) ? posJson : posJson.positions || []);
     } catch (e) {
       console.error("Error fetching interview data:", e);
     } finally {
       setLoading(false);
     }
-  }, [selectedCandidate]);
+  }, [selectedCandidates, sortBy, searchQuery, toneFilter]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
+  // ---- Computed stats (dynamic, react to current interviews) ----
+  const stats = useMemo(() => {
+    if (interviews.length === 0) return null;
+
+    const totalPositions = interviews.reduce((s, iv) => s + (iv.positions?.length || 0), 0);
+    const totalPromises = interviews.reduce((s, iv) => s + (iv.promises?.length || 0), 0);
+    const totalAttacks = interviews.reduce((s, iv) => s + (iv.opponent_attacks?.length || 0), 0);
+    const totalContradictions = interviews.reduce((s, iv) => s + (iv.contradictions?.length || 0), 0);
+    const totalViews = interviews.reduce((s, iv) => s + (iv.views || 0), 0);
+
+    // Tone distribution
+    const toneCount: Record<string, number> = {};
+    interviews.forEach((iv) => {
+      if (iv.tone) toneCount[iv.tone] = (toneCount[iv.tone] || 0) + 1;
+    });
+
+    // Avg aggressiveness
+    const aggrScores = interviews
+      .map((iv) => iv.summary?.aggressiveness)
+      .filter((a): a is number => a != null && a > 0);
+    const avgAggr = aggrScores.length > 0
+      ? Math.round(aggrScores.reduce((s, a) => s + a, 0) / aggrScores.length * 10) / 10
+      : 0;
+
+    // Top topics (from positions across all interviews)
+    const topicCount: Record<string, number> = {};
+    interviews.forEach((iv) =>
+      iv.positions?.forEach((p) => {
+        const t = p.topic?.toLowerCase().trim();
+        if (t) topicCount[t] = (topicCount[t] || 0) + 1;
+      })
+    );
+    const topTopics = Object.entries(topicCount)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+
+    // Candidates in current results
+    const candidatesInResults = new Set(interviews.map((iv) => iv.candidate_id));
+
+    return {
+      totalPositions, totalPromises, totalAttacks, totalContradictions,
+      totalViews, toneCount, avgAggr, topTopics, candidatesInResults,
+    };
+  }, [interviews]);
+
+  // Filter positions to only show candidates present in current interview results
+  const filteredPositions = useMemo(() => {
+    if (!stats?.candidatesInResults || stats.candidatesInResults.size === 0) return positions;
+    return positions.filter((p) => stats.candidatesInResults.has(p.candidate_id));
+  }, [positions, stats]);
+
+  // Toggle candidate selection
+  const toggleCandidate = (id: string) => {
+    setSelectedCandidates((prev) =>
+      prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]
+    );
+  };
+
+  const clearFilters = () => {
+    setSearchInput("");
+    setSortBy("recent");
+    setToneFilter("");
+    setSelectedCandidates([]);
+  };
+
   const handleAnalyze = async () => {
-    if (!selectedCandidate) return;
+    const targets = selectedCandidates.length > 0
+      ? selectedCandidates
+      : ["paloma_valencia", "ivan_cepeda", "abelardo_espriella", "pipe_cordoba"];
+
     setAnalyzing(true);
     try {
-      await fetch(`${PALOMA_OS_URL}/api/social/interviews/analyze`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ candidate_id: selectedCandidate }),
-      });
-      await fetchData();
+      await Promise.all(
+        targets.map((cid) =>
+          fetch(`${PALOMA_OS_URL}/api/social/interviews/analyze`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ candidate_id: cid }),
+          })
+        )
+      );
+
+      const prevCount = interviews.length;
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 10000));
+        try {
+          const candidateParam = selectedCandidates.length > 0
+            ? selectedCandidates.join(",") : "all";
+          const res = await fetch(
+            `${PALOMA_OS_URL}/api/social/interviews?candidate=${candidateParam}&days=180&limit=50`
+          );
+          const data = await res.json();
+          const newInterviews = data.interviews || [];
+          if (newInterviews.length > prevCount) {
+            setInterviews(newInterviews);
+            setTotal(data.total || newInterviews.length);
+            const posRes = await fetch(
+              `${PALOMA_OS_URL}/api/social/candidate-positions?candidate=${candidateParam}`
+            );
+            const posData = await posRes.json();
+            setPositions(posData.positions || []);
+            break;
+          }
+        } catch { /* keep polling */ }
+      }
     } catch (e) {
       console.error("Error analyzing:", e);
     } finally {
@@ -96,256 +248,521 @@ export default function EntrevistasPage() {
   };
 
   return (
-    <div className="space-y-0">
-      <RedesSocialesTabNav />
-      <div className="px-4 pb-6 space-y-6 animate-[fade-in-up_0.4s_ease-out]">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-black text-campaign-text dark:text-white">Entrevistas</h1>
-            <p className="text-sm text-campaign-text-sec dark:text-slate-500 mt-1">
-              Analisis de entrevistas en YouTube
-            </p>
-          </div>
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-black text-campaign-text dark:text-white">Entrevistas</h1>
+          <p className="text-sm text-campaign-text-sec dark:text-slate-500 mt-1">
+            Análisis de entrevistas en YouTube — últimos 6 meses
+            {total > 0 && <span className="ml-2 font-medium">({total} analizadas)</span>}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowFilters((p) => !p)}
+            className={`relative flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-xl border transition-colors ${
+              showFilters || activeFilterCount > 0
+                ? "bg-campaign-primary/10 border-campaign-primary text-campaign-primary"
+                : "border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-[#1e3054]"
+            }`}
+          >
+            <SlidersHorizontal size={13} />
+            Filtros
+            {activeFilterCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 w-4 h-4 text-[9px] font-bold rounded-full bg-campaign-primary text-white flex items-center justify-center">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
           <button
             onClick={handleAnalyze}
-            disabled={!selectedCandidate || analyzing}
+            disabled={analyzing}
             className="flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl bg-campaign-primary text-white disabled:opacity-40 hover:bg-campaign-dark transition-colors"
           >
             {analyzing ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-            Analizar Nuevas
+            {analyzing ? "Analizando..." : "Analizar Nuevas"}
           </button>
         </div>
+      </div>
 
-        {/* Candidate Selector */}
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(candidates).map(([id, label]) => (
+      {/* Candidate Selector (multi-select) */}
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(candidates).map(([id, label]) => {
+          const isSelected = selectedCandidates.includes(id);
+          return (
             <button
               key={id}
-              onClick={() => setSelectedCandidate((prev) => (prev === id ? "" : id))}
+              onClick={() => toggleCandidate(id)}
               className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                selectedCandidate === id
+                isSelected
                   ? "border-transparent text-white"
                   : "border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-[#1e3054]"
               }`}
-              style={
-                selectedCandidate === id
-                  ? { backgroundColor: CANDIDATE_COLORS[id] || "#3182CE" }
-                  : undefined
-              }
+              style={isSelected ? { backgroundColor: CANDIDATE_COLORS[id] || "#3182CE" } : undefined}
             >
               {label}
             </button>
-          ))}
-        </div>
-
-        {!selectedCandidate ? (
-          <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-12 text-center">
-            <Mic className="mx-auto mb-3 text-campaign-text-sec dark:text-slate-500" size={32} />
-            <p className="text-sm text-campaign-text-sec dark:text-slate-500">
-              Selecciona un candidato para ver sus entrevistas
-            </p>
-          </div>
-        ) : loading ? (
-          <div className="space-y-4">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-28 bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] animate-pulse" />
-            ))}
-          </div>
-        ) : (
-          <>
-            {/* Section 1: Interviews */}
-            <div className="space-y-3">
-              <h2 className="text-sm font-bold text-campaign-text dark:text-white">
-                Entrevistas Analizadas ({interviews.length})
-              </h2>
-              {interviews.length === 0 ? (
-                <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-8 text-center">
-                  <p className="text-sm text-campaign-text-sec dark:text-slate-500">Sin datos</p>
-                </div>
-              ) : (
-                interviews.map((iv) => {
-                  const isExpanded = expandedInterview === iv.video_id;
-                  return (
-                    <div
-                      key={iv.video_id}
-                      className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] overflow-hidden"
-                    >
-                      <button
-                        onClick={() => setExpandedInterview(isExpanded ? null : iv.video_id)}
-                        className="w-full p-4 text-left"
-                      >
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex-1 min-w-0">
-                            <h3 className="text-sm font-semibold text-campaign-text dark:text-white truncate">
-                              {iv.video_title}
-                            </h3>
-                            <div className="flex items-center gap-3 mt-1.5 text-xs text-campaign-text-sec dark:text-slate-500">
-                              <span>{iv.channel}</span>
-                              <span>{iv.published_at?.slice(0, 10)}</span>
-                              <span className="flex items-center gap-1">
-                                <Eye size={11} /> {fmt(iv.views)}
-                              </span>
-                              <span className="flex items-center gap-1">
-                                <Clock size={11} /> {iv.duration}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 mt-2">
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500">
-                                {iv.positions?.length || 0} posturas
-                              </span>
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/10 text-green-500">
-                                {iv.promises?.length || 0} promesas
-                              </span>
-                              {(iv.contradictions?.length || 0) > 0 && (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/10 text-red-500">
-                                  {iv.contradictions.length} contradicciones
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {isExpanded ? (
-                            <ChevronUp size={16} className="text-campaign-text-sec shrink-0 mt-1" />
-                          ) : (
-                            <ChevronDown size={16} className="text-campaign-text-sec shrink-0 mt-1" />
-                          )}
-                        </div>
-                      </button>
-
-                      {isExpanded && (
-                        <div className="px-4 pb-4 space-y-4 border-t border-gray-100 dark:border-[#1e3054] pt-4">
-                          {/* Positions */}
-                          {iv.positions?.length > 0 && (
-                            <div>
-                              <h4 className="text-xs font-bold text-campaign-text dark:text-slate-300 mb-2">
-                                Posturas
-                              </h4>
-                              <div className="space-y-2">
-                                {iv.positions.map((p, i) => (
-                                  <div key={i} className="p-3 rounded-lg bg-gray-50 dark:bg-[#0f1729]">
-                                    <span className="text-xs font-semibold text-campaign-primary">{p.topic}</span>
-                                    <p className="text-xs text-campaign-text dark:text-slate-300 mt-0.5">{p.stance}</p>
-                                    {p.quote && (
-                                      <p className="text-[11px] text-campaign-text-sec dark:text-slate-500 mt-1 italic">
-                                        &ldquo;{p.quote}&rdquo;
-                                      </p>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Promises */}
-                          {iv.promises?.length > 0 && (
-                            <div>
-                              <h4 className="text-xs font-bold text-campaign-text dark:text-slate-300 mb-2">
-                                Promesas
-                              </h4>
-                              <div className="space-y-2">
-                                {iv.promises.map((p, i) => (
-                                  <div key={i} className="p-3 rounded-lg bg-gray-50 dark:bg-[#0f1729]">
-                                    <p className="text-xs text-campaign-text dark:text-slate-300">{p.promise}</p>
-                                    {p.quote && (
-                                      <p className="text-[11px] text-campaign-text-sec dark:text-slate-500 mt-1 italic">
-                                        &ldquo;{p.quote}&rdquo;
-                                      </p>
-                                    )}
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Contradictions */}
-                          {iv.contradictions?.length > 0 && (
-                            <div>
-                              <h4 className="text-xs font-bold text-red-500 flex items-center gap-1 mb-2">
-                                <AlertTriangle size={12} /> Contradicciones
-                              </h4>
-                              <div className="space-y-2">
-                                {iv.contradictions.map((c, i) => (
-                                  <div key={i} className="p-3 rounded-lg bg-red-50 dark:bg-red-500/5 border border-red-100 dark:border-red-500/20">
-                                    <div className="flex items-center justify-between mb-1">
-                                      <span className="text-xs font-semibold text-campaign-text dark:text-white">
-                                        {c.topic}
-                                      </span>
-                                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${contradictionBadge(c.level)}`}>
-                                        {c.level}
-                                      </span>
-                                    </div>
-                                    <p className="text-xs text-campaign-text-sec dark:text-slate-400">
-                                      <strong>Antes:</strong> {c.previous_stance}
-                                    </p>
-                                    <p className="text-xs text-campaign-text-sec dark:text-slate-400">
-                                      <strong>Ahora:</strong> {c.current_stance}
-                                    </p>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {iv.video_url && (
-                            <a
-                              href={iv.video_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs text-campaign-primary hover:underline"
-                            >
-                              <Play size={12} /> Ver en YouTube
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Section 2: Candidate Positions */}
-            {positions.length > 0 && (
-              <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-6">
-                <h2 className="text-sm font-bold text-campaign-text dark:text-white mb-4">
-                  Posturas del Candidato
-                </h2>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="text-left text-xs text-campaign-text-sec dark:text-slate-500 border-b border-gray-100 dark:border-[#1e3054]">
-                        <th className="px-4 py-3 font-medium">Tema</th>
-                        <th className="px-4 py-3 font-medium">Postura Actual</th>
-                        <th className="px-4 py-3 font-medium">Historial</th>
-                        <th className="px-4 py-3 font-medium">Actualizado</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {positions.map((p) => (
-                        <tr
-                          key={p.topic}
-                          className="border-b border-gray-50 dark:border-[#1e3054]/50 hover:bg-gray-50 dark:hover:bg-[#1a2844] transition-colors"
-                        >
-                          <td className="px-4 py-3 font-medium text-campaign-text dark:text-white">{p.topic}</td>
-                          <td className="px-4 py-3 text-campaign-text-sec dark:text-slate-300 max-w-[300px] truncate">
-                            {p.current_stance}
-                          </td>
-                          <td className="px-4 py-3 text-campaign-text-sec dark:text-slate-400">
-                            {p.history?.length || 0} registros
-                          </td>
-                          <td className="px-4 py-3 text-xs text-campaign-text-sec dark:text-slate-500">
-                            {p.updated_at?.slice(0, 10)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </>
+          );
+        })}
+        {(selectedCandidates.length > 0 || activeFilterCount > 0) && (
+          <button
+            onClick={clearFilters}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:bg-red-50 dark:hover:bg-red-500/10 hover:text-red-500 transition-colors"
+          >
+            <X size={12} className="inline mr-1" />
+            Limpiar todo
+          </button>
         )}
       </div>
+
+      {/* Filters Panel */}
+      {showFilters && (
+        <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {/* Search */}
+            <div>
+              <label className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-500 mb-1.5 block">
+                Buscar
+              </label>
+              <div className="relative">
+                <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-campaign-text-sec dark:text-slate-500" />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Título, canal..."
+                  className="w-full pl-8 pr-8 py-2 text-xs rounded-lg border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-campaign-text dark:text-white placeholder-gray-400 focus:outline-none focus:ring-1 focus:ring-campaign-primary"
+                />
+                {searchInput && (
+                  <button
+                    onClick={() => setSearchInput("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Sort */}
+            <div>
+              <label className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-500 mb-1.5 block">
+                Ordenar por
+              </label>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-campaign-text dark:text-white focus:outline-none focus:ring-1 focus:ring-campaign-primary"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Tone filter (static options, not derived from results) */}
+            <div>
+              <label className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-500 mb-1.5 block">
+                Tono
+              </label>
+              <select
+                value={toneFilter}
+                onChange={(e) => setToneFilter(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-campaign-text dark:text-white focus:outline-none focus:ring-1 focus:ring-campaign-primary"
+              >
+                <option value="">Todos los tonos</option>
+                {TONE_OPTIONS.map((t) => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Content */}
+      {loading ? (
+        <div className="space-y-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-28 bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <>
+          {/* Dynamic Stats Summary */}
+          {stats && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              <StatCard label="Entrevistas" value={interviews.length} />
+              <StatCard label="Vistas totales" value={fmt(stats.totalViews)} />
+              <StatCard label="Posturas" value={stats.totalPositions} accent="blue" />
+              <StatCard label="Promesas" value={stats.totalPromises} accent="green" />
+              <StatCard label="Contradicciones" value={stats.totalContradictions} accent="red" />
+              <StatCard label="Agresividad" value={`${stats.avgAggr}/10`} accent="orange" />
+            </div>
+          )}
+
+          {/* Tone Distribution + Top Topics (side by side) */}
+          {stats && (Object.keys(stats.toneCount).length > 0 || stats.topTopics.length > 0) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Tone Distribution */}
+              {Object.keys(stats.toneCount).length > 0 && (
+                <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+                  <h3 className="text-xs font-bold text-campaign-text dark:text-white mb-3 flex items-center gap-1.5">
+                    <BarChart3 size={13} /> Distribución de Tono
+                  </h3>
+                  <div className="space-y-2">
+                    {Object.entries(stats.toneCount)
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([tone, count]) => {
+                        const pct = Math.round((count / interviews.length) * 100);
+                        const info = TONE_MAP[tone];
+                        return (
+                          <button
+                            key={tone}
+                            onClick={() => setToneFilter((prev) => prev === tone ? "" : tone)}
+                            className={`w-full flex items-center gap-3 px-2 py-1.5 rounded-lg transition-colors text-left ${
+                              toneFilter === tone
+                                ? "bg-campaign-primary/10 ring-1 ring-campaign-primary"
+                                : "hover:bg-gray-50 dark:hover:bg-[#1a2844]"
+                            }`}
+                          >
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${info?.color || "bg-gray-500/10 text-gray-500"}`}>
+                              {info?.label || tone}
+                            </span>
+                            <div className="flex-1 h-2 bg-gray-100 dark:bg-[#0f1729] rounded-full overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-campaign-primary/60"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-400 tabular-nums w-12 text-right">
+                              {count} ({pct}%)
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              {/* Top Topics */}
+              {stats.topTopics.length > 0 && (
+                <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+                  <h3 className="text-xs font-bold text-campaign-text dark:text-white mb-3 flex items-center gap-1.5">
+                    <Target size={13} /> Temas Más Frecuentes
+                  </h3>
+                  <div className="space-y-2">
+                    {stats.topTopics.map(([topic, count]) => {
+                      const maxCount = stats.topTopics[0][1];
+                      const pct = Math.round((count / maxCount) * 100);
+                      return (
+                        <button
+                          key={topic}
+                          onClick={() => {
+                            setSearchInput(topic);
+                            setShowFilters(true);
+                          }}
+                          className="w-full flex items-center gap-3 px-2 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-[#1a2844] transition-colors text-left"
+                        >
+                          <span className="text-xs font-medium text-campaign-text dark:text-white capitalize shrink-0 w-28 truncate">
+                            {topic}
+                          </span>
+                          <div className="flex-1 h-2 bg-gray-100 dark:bg-[#0f1729] rounded-full overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-blue-500/60"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <span className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-400 tabular-nums w-8 text-right">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Section: Interviews List */}
+          <div className="space-y-3">
+            <h2 className="text-sm font-bold text-campaign-text dark:text-white">
+              Entrevistas Analizadas ({interviews.length})
+            </h2>
+            {interviews.length === 0 ? (
+              <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-8 text-center">
+                <Mic className="mx-auto mb-3 text-campaign-text-sec dark:text-slate-500" size={32} />
+                <p className="text-sm text-campaign-text-sec dark:text-slate-500">
+                  {activeFilterCount > 0 || selectedCandidates.length > 0
+                    ? "Sin resultados para los filtros seleccionados"
+                    : 'Haz clic en "Analizar Nuevas" para escanear entrevistas de YouTube'}
+                </p>
+              </div>
+            ) : (
+              interviews.map((iv) => {
+                const isExpanded = expandedInterview === iv.video_id;
+                const candidateLabel = candidates[iv.candidate_id] || iv.candidate_id;
+                const toneInfo = TONE_MAP[iv.tone];
+                return (
+                  <div
+                    key={iv.video_id}
+                    className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] overflow-hidden"
+                  >
+                    <button
+                      onClick={() => setExpandedInterview(isExpanded ? null : iv.video_id)}
+                      className="w-full p-4 text-left"
+                    >
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full text-white shrink-0"
+                              style={{ backgroundColor: CANDIDATE_COLORS[iv.candidate_id] || "#3182CE" }}
+                            >
+                              {candidateLabel.split(" ")[0]}
+                            </span>
+                            {toneInfo && (
+                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${toneInfo.color}`}>
+                                {toneInfo.label}
+                              </span>
+                            )}
+                            {iv.summary?.aggressiveness != null && iv.summary.aggressiveness >= 7 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/10 text-red-500">
+                                Aggr {iv.summary.aggressiveness}/10
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-sm font-semibold text-campaign-text dark:text-white line-clamp-2">
+                            {iv.video_title}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-3 mt-1.5 text-xs text-campaign-text-sec dark:text-slate-500">
+                            <span>{iv.channel}</span>
+                            <span>{iv.published_at?.slice(0, 10)}</span>
+                            <span className="flex items-center gap-1">
+                              <Eye size={11} /> {fmt(iv.views)}
+                            </span>
+                            {iv.likes != null && iv.likes > 0 && (
+                              <span className="flex items-center gap-1">
+                                <ThumbsUp size={11} /> {fmt(iv.likes)}
+                              </span>
+                            )}
+                            <span className="flex items-center gap-1">
+                              <Clock size={11} /> {fmtDuration(iv.duration, iv.duration_seconds)}
+                            </span>
+                            {iv.chunks_analyzed != null && iv.chunks_analyzed > 1 && (
+                              <span className="text-[10px] text-campaign-primary font-medium">
+                                {iv.chunks_analyzed} fragmentos
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 mt-2">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500">
+                              {iv.positions?.length || 0} posturas
+                            </span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/10 text-green-500">
+                              {iv.promises?.length || 0} promesas
+                            </span>
+                            {(iv.opponent_attacks?.length || 0) > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/10 text-purple-500">
+                                {iv.opponent_attacks.length} ataques
+                              </span>
+                            )}
+                            {(iv.contradictions?.length || 0) > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/10 text-red-500">
+                                {iv.contradictions.length} contradicciones
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {isExpanded ? (
+                          <ChevronUp size={16} className="text-campaign-text-sec shrink-0 mt-1" />
+                        ) : (
+                          <ChevronDown size={16} className="text-campaign-text-sec shrink-0 mt-1" />
+                        )}
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-4 space-y-4 border-t border-gray-100 dark:border-[#1e3054] pt-4">
+                        {/* Key Points */}
+                        {iv.summary?.key_points?.length > 0 && (
+                          <div>
+                            <h4 className="text-xs font-bold text-campaign-text dark:text-slate-300 mb-2">Puntos Clave</h4>
+                            <ul className="space-y-1">
+                              {iv.summary.key_points.map((kp, i) => (
+                                <li key={i} className="text-xs text-campaign-text-sec dark:text-slate-400 flex items-start gap-2">
+                                  <span className="text-campaign-primary mt-0.5">•</span> {kp}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {/* Positions */}
+                        {iv.positions?.length > 0 && (
+                          <div>
+                            <h4 className="text-xs font-bold text-campaign-text dark:text-slate-300 mb-2">Posturas</h4>
+                            <div className="space-y-2">
+                              {iv.positions.map((p, i) => (
+                                <div key={i} className="p-3 rounded-lg bg-gray-50 dark:bg-[#0f1729]">
+                                  <span className="text-xs font-semibold text-campaign-primary">{p.topic}</span>
+                                  <p className="text-xs text-campaign-text dark:text-slate-300 mt-0.5">{p.stance}</p>
+                                  {p.quote && (
+                                    <p className="text-[11px] text-campaign-text-sec dark:text-slate-500 mt-1 italic">
+                                      &ldquo;{p.quote}&rdquo;
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Promises */}
+                        {iv.promises?.length > 0 && (
+                          <div>
+                            <h4 className="text-xs font-bold text-campaign-text dark:text-slate-300 mb-2">Promesas</h4>
+                            <div className="space-y-2">
+                              {iv.promises.map((p, i) => (
+                                <div key={i} className="p-3 rounded-lg bg-gray-50 dark:bg-[#0f1729]">
+                                  <p className="text-xs text-campaign-text dark:text-slate-300">{p.promise}</p>
+                                  {p.quote && (
+                                    <p className="text-[11px] text-campaign-text-sec dark:text-slate-500 mt-1 italic">
+                                      &ldquo;{p.quote}&rdquo;
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Opponent Attacks */}
+                        {iv.opponent_attacks?.length > 0 && (
+                          <div>
+                            <h4 className="text-xs font-bold text-purple-500 mb-2">Ataques a Oponentes</h4>
+                            <div className="space-y-2">
+                              {iv.opponent_attacks.map((a, i) => (
+                                <div key={i} className="p-3 rounded-lg bg-purple-50 dark:bg-purple-500/5 border border-purple-100 dark:border-purple-500/20">
+                                  <span className="text-xs font-semibold text-purple-600 dark:text-purple-400">vs. {a.opponent}</span>
+                                  <p className="text-xs text-campaign-text dark:text-slate-300 mt-0.5">{a.criticism}</p>
+                                  {a.quote && (
+                                    <p className="text-[11px] text-campaign-text-sec dark:text-slate-500 mt-1 italic">
+                                      &ldquo;{a.quote}&rdquo;
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Contradictions */}
+                        {iv.contradictions?.length > 0 && (
+                          <div>
+                            <h4 className="text-xs font-bold text-red-500 flex items-center gap-1 mb-2">
+                              <AlertTriangle size={12} /> Contradicciones
+                            </h4>
+                            <div className="space-y-2">
+                              {iv.contradictions.map((c, i) => (
+                                <div key={i} className="p-3 rounded-lg bg-red-50 dark:bg-red-500/5 border border-red-100 dark:border-red-500/20">
+                                  <div className="flex items-center justify-between mb-1">
+                                    <span className="text-xs font-semibold text-campaign-text dark:text-white">{c.topic}</span>
+                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${contradictionBadge(c.level)}`}>{c.level}</span>
+                                  </div>
+                                  <p className="text-xs text-campaign-text-sec dark:text-slate-400"><strong>Antes:</strong> {c.previous_stance}</p>
+                                  <p className="text-xs text-campaign-text-sec dark:text-slate-400"><strong>Ahora:</strong> {c.current_stance}</p>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {iv.video_url && (
+                          <a href={iv.video_url} target="_blank" rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs text-campaign-primary hover:underline">
+                            <Play size={12} /> Ver en YouTube
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Section: Candidate Positions (filtered to match current results) */}
+          {filteredPositions.length > 0 && (
+            <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-6">
+              <h2 className="text-sm font-bold text-campaign-text dark:text-white mb-4">
+                Posturas de Candidatos ({filteredPositions.length})
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-left text-xs text-campaign-text-sec dark:text-slate-500 border-b border-gray-100 dark:border-[#1e3054]">
+                      {selectedCandidates.length !== 1 && (
+                        <th className="px-4 py-3 font-medium">Candidato</th>
+                      )}
+                      <th className="px-4 py-3 font-medium">Tema</th>
+                      <th className="px-4 py-3 font-medium">Postura Actual</th>
+                      <th className="px-4 py-3 font-medium">Historial</th>
+                      <th className="px-4 py-3 font-medium">Actualizado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredPositions.map((p, idx) => (
+                      <tr
+                        key={`${p.candidate_id}-${p.topic}-${idx}`}
+                        className="border-b border-gray-50 dark:border-[#1e3054]/50 hover:bg-gray-50 dark:hover:bg-[#1a2844] transition-colors"
+                      >
+                        {selectedCandidates.length !== 1 && (
+                          <td className="px-4 py-3">
+                            <span
+                              className="text-[10px] font-bold px-2 py-0.5 rounded-full text-white"
+                              style={{ backgroundColor: CANDIDATE_COLORS[p.candidate_id] || "#3182CE" }}
+                            >
+                              {(candidates[p.candidate_id] || p.candidate_id).split(" ")[0]}
+                            </span>
+                          </td>
+                        )}
+                        <td className="px-4 py-3 font-medium text-campaign-text dark:text-white capitalize">{p.topic}</td>
+                        <td className="px-4 py-3 text-campaign-text-sec dark:text-slate-300 max-w-[300px]">
+                          <span className="line-clamp-2">{p.current_stance}</span>
+                        </td>
+                        <td className="px-4 py-3 text-campaign-text-sec dark:text-slate-400">{p.history?.length || 0} registros</td>
+                        <td className="px-4 py-3 text-xs text-campaign-text-sec dark:text-slate-500">{p.updated_at?.slice(0, 10)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---- Stat Card Component ----
+function StatCard({ label, value, accent }: { label: string; value: string | number; accent?: string }) {
+  const colorMap: Record<string, string> = {
+    blue: "text-blue-500",
+    green: "text-green-500",
+    red: "text-red-500",
+    orange: "text-orange-500",
+    purple: "text-purple-500",
+  };
+  return (
+    <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
+      <p className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-500">{label}</p>
+      <p className={`text-lg font-black mt-1 ${accent ? colorMap[accent] || "text-campaign-text dark:text-white" : "text-campaign-text dark:text-white"}`}>
+        {value}
+      </p>
     </div>
   );
 }

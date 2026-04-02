@@ -37,3 +37,4 @@ bertopic>=0.16.0
 sentence-transformers>=2.2.0
 networkx>=3.0
 weasyprint>=60.0
+selenium>=4.0.0

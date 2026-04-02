@@ -209,8 +209,12 @@ def detect_astroturfing(
     comments: list[dict],
     candidate_id: str = "",
 ) -> list[dict]:
-    """Detecta campanas de astroturfing: multiples cuentas nuevas o de baja actividad
-    que repentinamente apoyan/atacan a un candidato.
+    """Detecta campanas de astroturfing: coordinacion de cuentas para atacar o difamar.
+
+    Solo alerta sobre contenido NEGATIVO de alto impacto:
+    - Campanas negativas coordinadas (multiples cuentas nuevas atacando)
+    - Contenido difamatorio con alto alcance (muchas vistas/engagement)
+    - Ignora sentimiento neutro y positivo (no son amenazas)
 
     Returns: [{
         "alert_type": "astroturfing",
@@ -218,46 +222,93 @@ def detect_astroturfing(
         "description": str,
         "target": str,
         "accounts": [str],
+        "total_reach": int,
         "sentiment_pattern": str,
     }]
     """
     alerts = []
 
-    # Filtrar por candidato si se especifica
     if candidate_id:
         comments = [c for c in comments if candidate_id in c.get("entities", [])]
 
-    # Agrupar por sentimiento hacia el candidato
-    sentiment_groups: dict[str, list[dict]] = defaultdict(list)
-    for c in comments:
-        sent = c.get("sentiment", "neutral")
-        sentiment_groups[sent].append(c)
+    # Solo analizar comentarios NEGATIVOS — neutros y positivos no son manipulacion
+    negative_comments = [c for c in comments if c.get("sentiment") == "negative"]
 
-    for sentiment, group in sentiment_groups.items():
-        if len(group) < 5:
-            continue
+    if len(negative_comments) < 5:
+        return alerts
 
-        # Detectar cuentas con baja interaccion historica
-        low_engagement = [
-            c for c in group
-            if (c.get("follower_count", 0) or 0) < 50
-            and (c.get("engagement_score", 0) or 0) < 5
-        ]
+    # Detectar cuentas de bajo perfil con actividad negativa coordinada
+    low_profile = [
+        c for c in negative_comments
+        if (c.get("follower_count", 0) or 0) < 50
+        and (c.get("engagement_score", 0) or 0) < 5
+    ]
 
-        if len(low_engagement) >= 5 and len(low_engagement) / len(group) > 0.6:
-            unique_authors = set(c.get("author", "") for c in low_engagement)
-            alerts.append({
-                "alert_type": "astroturfing",
-                "severity": "alto",
-                "description": (
-                    f"{len(unique_authors)} cuentas de bajo perfil con sentimiento "
-                    f"'{sentiment}' masivo — posible astroturfing"
-                ),
-                "target": candidate_id,
-                "accounts": list(unique_authors)[:20],
-                "sentiment_pattern": sentiment,
-                "count": len(low_engagement),
-            })
+    if len(low_profile) >= 5 and len(low_profile) / len(negative_comments) > 0.5:
+        unique_authors = set(c.get("author", "") for c in low_profile)
+        total_reach = sum(c.get("reach_estimate", 0) for c in low_profile)
+        alerts.append({
+            "alert_type": "astroturfing",
+            "severity": "alto" if len(unique_authors) >= 10 else "medio",
+            "description": (
+                f"{len(unique_authors)} cuentas de bajo perfil con ataques negativos "
+                f"coordinados — posible astroturfing (alcance: {total_reach:,})"
+            ),
+            "target": candidate_id,
+            "accounts": list(unique_authors)[:20],
+            "total_reach": total_reach,
+            "sentiment_pattern": "negative",
+            "count": len(low_profile),
+        })
+
+    # Detectar contenido negativo VIRAL — alto alcance, pocas fuentes
+    high_reach_negative = [
+        c for c in negative_comments
+        if (c.get("reach_estimate", 0) or 0) > 10000
+        or (c.get("views", 0) or 0) > 50000
+    ]
+
+    if high_reach_negative:
+        total_views = sum(c.get("views", 0) or 0 for c in high_reach_negative)
+        total_reach = sum(c.get("reach_estimate", 0) for c in high_reach_negative)
+        unique_sources = set(c.get("author", "") for c in high_reach_negative)
+        alerts.append({
+            "alert_type": "contenido_viral_negativo",
+            "severity": "critico" if total_views > 500000 else "alto",
+            "description": (
+                f"{len(high_reach_negative)} publicaciones negativas de alto impacto "
+                f"({total_views:,} vistas, {total_reach:,} alcance estimado)"
+            ),
+            "target": candidate_id,
+            "accounts": list(unique_sources)[:20],
+            "total_views": total_views,
+            "total_reach": total_reach,
+            "sentiment_pattern": "negative",
+            "count": len(high_reach_negative),
+        })
+
+    # Detectar contenido con indicadores de agresividad/odio
+    hate_comments = [
+        c for c in negative_comments
+        if c.get("is_hate_speech") or c.get("is_aggressive")
+    ]
+
+    if len(hate_comments) >= 3:
+        unique_authors = set(c.get("author", "") for c in hate_comments)
+        total_reach = sum(c.get("reach_estimate", 0) for c in hate_comments)
+        alerts.append({
+            "alert_type": "discurso_de_odio",
+            "severity": "critico" if len(hate_comments) >= 10 else "alto",
+            "description": (
+                f"{len(hate_comments)} comentarios con discurso de odio o agresividad "
+                f"de {len(unique_authors)} cuentas (alcance: {total_reach:,})"
+            ),
+            "target": candidate_id,
+            "accounts": list(unique_authors)[:20],
+            "total_reach": total_reach,
+            "sentiment_pattern": "negative",
+            "count": len(hate_comments),
+        })
 
     return alerts
 

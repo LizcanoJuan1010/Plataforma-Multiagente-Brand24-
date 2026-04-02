@@ -1,11 +1,19 @@
 """
-Script para obtener el YOUTUBE_REFRESH_TOKEN.
+Script para obtener YOUTUBE_REFRESH_TOKEN para uno o multiples canales.
 
 Uso:
+  # Token para canal principal:
   docker compose run --rm -p 9090:9090 paloma-os python get_youtube_token.py
+
+  # Token para un canal especifico (inicia sesion con la cuenta de ESE canal):
+  docker compose run --rm -p 9090:9090 paloma-os python get_youtube_token.py UC2d3cQi9QTF-in6AEtP2GFg
+
+El token se genera para la cuenta de Google que autorice en el navegador.
+Para responder comentarios en un canal, debes autorizar con la cuenta duena de ese canal.
 """
 
 import os
+import sys
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -16,6 +24,8 @@ CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 if not CLIENT_ID or not CLIENT_SECRET:
     print("Error: Configura GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en .env primero.")
     exit(1)
+
+channel_id = sys.argv[1] if len(sys.argv) > 1 else ""
 
 from google_auth_oauthlib.flow import Flow
 
@@ -38,7 +48,14 @@ flow = Flow.from_client_config(
 auth_url, _ = flow.authorization_url(prompt="consent", access_type="offline")
 
 print("\n" + "=" * 60)
-print("Abre esta URL en tu navegador:\n")
+if channel_id:
+    print(f"Generando token para canal: {channel_id}")
+    print("IMPORTANTE: Inicia sesion con la cuenta de Google")
+    print("que es DUENA de este canal de YouTube.")
+else:
+    print("Generando token para canal principal.")
+print("=" * 60)
+print("\nAbre esta URL en tu navegador:\n")
 print(auth_url)
 print("\n" + "=" * 60)
 
@@ -75,8 +92,28 @@ flow.fetch_token(code=auth_code)
 creds = flow.credentials
 
 print("\n" + "=" * 60)
-print("YOUTUBE_REFRESH_TOKEN obtenido!")
+print("TOKEN OBTENIDO!")
 print("=" * 60)
-print(f"\nPega esto en tu .env:\n")
-print(f'YOUTUBE_REFRESH_TOKEN="{creds.refresh_token}"')
-print("=" * 60)
+
+if channel_id:
+    print(f"\nCanal: {channel_id}")
+    print(f"\nAgrega este par al YOUTUBE_CHANNEL_TOKENS en .env:")
+    print(f"  {channel_id}:{creds.refresh_token}")
+    print(f"\nEjemplo completo en .env:")
+
+    # Leer tokens existentes
+    existing = os.getenv("YOUTUBE_CHANNEL_TOKENS", "")
+    if existing:
+        # Reemplazar o agregar
+        pairs = [p.strip() for p in existing.split(",") if p.strip()]
+        updated = [p for p in pairs if not p.startswith(channel_id + ":")]
+        updated.append(f"{channel_id}:{creds.refresh_token}")
+        new_value = ",".join(updated)
+    else:
+        new_value = f"{channel_id}:{creds.refresh_token}"
+    print(f'YOUTUBE_CHANNEL_TOKENS="{new_value}"')
+else:
+    print(f"\nPega esto en tu .env:\n")
+    print(f'YOUTUBE_REFRESH_TOKEN="{creds.refresh_token}"')
+
+print("\n" + "=" * 60)

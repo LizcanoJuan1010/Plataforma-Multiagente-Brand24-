@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 
 logger = logging.getLogger("paloma.app")
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -61,6 +61,7 @@ from storage.social_media_storage import (
     get_pending_responses_async,
     get_response_audit_async,
     approve_response_async, reject_response_async,
+    get_metrics_history_async,
 )
 from features.activity_log import (
     get_activity, get_activities, get_activity_stats,
@@ -342,6 +343,10 @@ async def lifespan(app: FastAPI):
     from workers.engagement_collector import engagement_collection_loop
     engagement_task = asyncio.create_task(engagement_collection_loop())
 
+    # Interview scanner: periodically scan YouTube for candidate interviews
+    from workers.interview_scanner import interview_scanner_loop
+    interview_task = asyncio.create_task(interview_scanner_loop())
+
     # Alert dispatcher: centralized queue for Telegram/Email notifications
     from features.alert_dispatcher import alert_dispatcher_loop
     dispatcher_task = asyncio.create_task(alert_dispatcher_loop())
@@ -351,7 +356,7 @@ async def lifespan(app: FastAPI):
     telegram_task = asyncio.create_task(telegram_polling_loop())
 
     port = os.getenv("PORT", "8000")
-    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal + engagement + telegram + dispatcher). http://localhost:{port}\n")
+    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal + engagement + interviews + telegram + dispatcher). http://localhost:{port}\n")
 
     yield
 
@@ -1106,6 +1111,16 @@ async def social_news_sources(days: int = Query(1)):
     return JSONResponse(content=sources)
 
 
+@app.get("/api/social/metrics-history")
+async def social_metrics_history(days: int = Query(365)):
+    """Historial de metricas a largo plazo (hasta 365 dias).
+    Retorna snapshot diario con: sentimiento, engagement, alcance,
+    desglose por candidato, plataforma y medio.
+    Ideal para graficas de evolucion temporal."""
+    history = await get_metrics_history_async(days=days)
+    return JSONResponse(content=history)
+
+
 @app.get("/api/social/trends/candidates")
 async def social_trends_candidates():
     """Interes de busqueda en Google Trends para los candidatos presidenciales.
@@ -1186,6 +1201,65 @@ async def social_trends_candidates():
     return JSONResponse(content={
         "candidates": ranking,
         "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+@app.get("/api/social/trends/timeline")
+async def social_trends_timeline():
+    """Timeline diaria de Google Trends con volumenes estimados."""
+    import asyncio as _asyncio
+
+    batches = [
+        {
+            "names": ["Paloma Valencia", "Ivan Cepeda", "Abelardo Espriella", "Claudia Lopez", "Sergio Fajardo"],
+            "ids": ["paloma_valencia", "ivan_cepeda", "abelardo_espriella", "claudia_lopez", "sergio_fajardo"],
+        },
+        {
+            "names": ["Miguel Uribe", "Pipe Cordoba", "Roy Barreras", "Clara Lopez", "Oscar Lizcano"],
+            "ids": ["miguel_uribe", "pipe_cordoba", "roy_barreras", "clara_lopez", "oscar_lizcano"],
+        },
+    ]
+
+    VOLUME_FACTOR = 1500
+    timeline: list[dict] = []
+    name_to_id: dict[str, str] = {}
+
+    try:
+        from core.tools import _build_pytrends
+        loop = _asyncio.get_running_loop()
+
+        for batch in batches:
+            for n, cid in zip(batch["names"], batch["ids"]):
+                name_to_id[n] = cid
+            pt = _build_pytrends()
+            bnames = batch["names"]
+            await loop.run_in_executor(None, lambda: pt.build_payload(bnames, timeframe="now 7-d", geo="CO"))
+            df = await loop.run_in_executor(None, pt.interest_over_time)
+            if not df.empty:
+                daily = df.drop(columns=["isPartial"], errors="ignore").resample("D").mean()
+                for date_idx, row in daily.iterrows():
+                    date_str = date_idx.strftime("%Y-%m-%d")
+                    day_entry = next((t for t in timeline if t["date"] == date_str), None)
+                    if not day_entry:
+                        day_entry = {"date": date_str}
+                        timeline.append(day_entry)
+                    for name in bnames:
+                        if name in row.index:
+                            day_entry[name_to_id[name]] = {
+                                "interest": int(round(row[name])),
+                                "volume": int(round(row[name])) * VOLUME_FACTOR,
+                            }
+            await _asyncio.sleep(2)
+        timeline.sort(key=lambda t: t["date"])
+    except Exception as e:
+        return JSONResponse(content={"error": str(e), "timeline": [], "updated_at": ""})
+
+    from datetime import datetime as _dt, timezone as _tz
+    return JSONResponse(content={
+        "timeline": timeline,
+        "volume_factor": VOLUME_FACTOR,
+        "note": "Volumenes estimados. 1 punto indice ~ 1,500 busquedas/dia en Colombia.",
+        "updated_at": _dt.now(_tz.utc).isoformat(),
     })
 
 
@@ -1279,12 +1353,22 @@ async def social_overview(
         from db import get_db
         db = get_db()
         if db is not None:
-            cid = candidate if candidate != "all" else "paloma_valencia"
-            doc = await db["presence_scores"].find_one(
-                {"candidate_id": cid}, sort=[("date", -1)]
-            )
-            if doc:
-                presence_score = doc.get("score", 0)
+            if candidate != "all":
+                doc = await db["presence_scores"].find_one(
+                    {"candidate_id": candidate}, sort=[("date", -1)]
+                )
+                if doc:
+                    presence_score = doc.get("score", 0)
+            else:
+                # Average presence score across all candidates
+                cursor = db["presence_scores"].aggregate([
+                    {"$sort": {"date": -1}},
+                    {"$group": {"_id": "$candidate_id", "score": {"$first": "$score"}}},
+                    {"$group": {"_id": None, "avg": {"$avg": "$score"}}},
+                ])
+                result = await cursor.to_list(length=1)
+                if result:
+                    presence_score = round(result[0].get("avg", 0))
     except Exception:
         pass
 
@@ -1658,44 +1742,102 @@ async def social_engagement_status():
 @app.get("/api/social/interviews")
 async def social_interviews(
     candidate: str = Query("all"),
-    days: int = Query(30),
-    limit: int = Query(20),
+    days: int = Query(180),
+    limit: int = Query(50),
+    sort: str = Query("recent"),
+    search: str = Query(""),
+    tone: str = Query(""),
+    min_views: int = Query(0),
 ):
-    """List analyzed interviews."""
+    """List analyzed interviews with filtering, search, and sorting.
+
+    Params:
+        candidate: candidate_id or "all"
+        days: lookback window (default 180 = 6 months)
+        limit: max results
+        sort: "recent" (by analyzed_at), "views" (by views), "relevance" (by positions count)
+        search: text search in video_title, channel
+        tone: filter by tone (agresivo, conciliador, técnico, populista, defensivo)
+        min_views: minimum view count filter
+    """
     from db import get_db as _get_db
     db = _get_db()
     if db is None:
-        return JSONResponse(content={"interviews": []})
+        return JSONResponse(content={"interviews": [], "total": 0})
 
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     query: dict = {"analyzed_at": {"$gte": cutoff}}
     if candidate != "all":
-        query["candidate_id"] = candidate
+        # Support comma-separated candidate list
+        cids = [c.strip() for c in candidate.split(",") if c.strip()]
+        if len(cids) == 1:
+            query["candidate_id"] = cids[0]
+        elif len(cids) > 1:
+            query["candidate_id"] = {"$in": cids}
+    if search:
+        query["$or"] = [
+            {"video_title": {"$regex": search, "$options": "i"}},
+            {"channel": {"$regex": search, "$options": "i"}},
+        ]
+    if tone:
+        query["tone"] = tone
+    if min_views > 0:
+        query["views"] = {"$gte": min_views}
+
+    # Sorting
+    sort_field = {
+        "recent": [("analyzed_at", -1)],
+        "views": [("views", -1)],
+        "published": [("published_at", -1)],
+        "relevance": [("views", -1)],  # fallback, re-sort in Python below
+    }.get(sort, [("analyzed_at", -1)])
 
     try:
-        cursor = db["interview_analyses"].find(query, {"_id": 0}).sort("analyzed_at", -1).limit(limit)
+        # Get total count for pagination info
+        total = await db["interview_analyses"].count_documents(query)
+        cursor = db["interview_analyses"].find(query, {"_id": 0}).sort(sort_field).limit(limit)
         interviews = await cursor.to_list(length=limit)
+
+        # Re-sort by "relevance" = positions + promises + attacks count
+        if sort == "relevance":
+            interviews.sort(
+                key=lambda iv: (
+                    len(iv.get("positions", []))
+                    + len(iv.get("promises", []))
+                    + len(iv.get("opponent_attacks", []))
+                ),
+                reverse=True,
+            )
     except Exception:
         interviews = []
+        total = 0
 
-    return JSONResponse(content={"interviews": interviews})
+    return JSONResponse(content={"interviews": interviews, "total": total})
 
 
 @app.get("/api/social/candidate-positions")
 async def social_candidate_positions(
     candidate: str = Query(...),
 ):
-    """Consolidated positions for a candidate across all analyzed interviews."""
+    """Consolidated positions for a candidate (or all) across all analyzed interviews."""
     from db import get_db as _get_db
     db = _get_db()
     if db is None:
         return JSONResponse(content={"positions": []})
 
+    query: dict = {}
+    if candidate != "all":
+        cids = [c.strip() for c in candidate.split(",") if c.strip()]
+        if len(cids) == 1:
+            query["candidate_id"] = cids[0]
+        elif len(cids) > 1:
+            query["candidate_id"] = {"$in": cids}
+
     try:
         cursor = db["candidate_positions"].find(
-            {"candidate_id": candidate}, {"_id": 0}
+            query, {"_id": 0}
         ).sort("updated_at", -1)
-        positions = await cursor.to_list(length=100)
+        positions = await cursor.to_list(length=200)
     except Exception:
         positions = []
 
@@ -1760,7 +1902,9 @@ async def social_interviews_analyze(request: Request):
 
     async def _run():
         try:
-            results = await analyzer.run_full_pipeline(candidate_id, candidate_name, max_interviews=5)
+            results = await analyzer.run_full_pipeline(
+                candidate_id, candidate_name, max_interviews=10, days=180
+            )
             return len(results)
         except Exception as e:
             logger.error(f"[Interviews] Pipeline error: {e}")
@@ -1770,6 +1914,13 @@ async def social_interviews_analyze(request: Request):
     asyncio.create_task(_run())
 
     return JSONResponse(content={"status": "queued", "candidate_id": candidate_id})
+
+
+@app.get("/api/social/interviews/scanner-status")
+async def social_interviews_scanner_status():
+    """Status of the automatic interview scanner worker."""
+    from workers.interview_scanner import get_interview_scanner_status
+    return JSONResponse(content=get_interview_scanner_status())
 
 
 # ---- Electoral Nowcasting (Daily Prediction) ----
@@ -2030,7 +2181,7 @@ async def intelligence_narratives(
 ):
     """Extrae narrativas/temas de los comentarios recientes usando NLP clustering."""
     from core.narratives import extract_narratives
-    comments = await sm_get_comments_async(hours=hours, candidate=candidate)
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate, limit=10000)
     texts = [c.get("text", "") for c in comments if c.get("text")]
     timestamps = [c.get("timestamp", "") for c in comments if c.get("text")]
     result = extract_narratives(texts, timestamps, n_topics=n_topics)

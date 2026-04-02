@@ -1,5 +1,26 @@
 "use client";
 
+export const ALL_CANDIDATE_IDS = [
+  "paloma_valencia", "clara_lopez", "oscar_lizcano", "raul_botero",
+  "miguel_uribe", "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
+  "claudia_lopez", "sergio_fajardo", "roy_barreras", "pipe_cordoba",
+];
+
+export const CANDIDATE_LABELS: Record<string, string> = {
+  paloma_valencia: "Paloma Valencia",
+  clara_lopez: "Clara Lopez",
+  oscar_lizcano: "Oscar Lizcano",
+  raul_botero: "Raul Botero",
+  miguel_uribe: "Miguel Uribe",
+  sondra_macollins: "Sondra Macollins",
+  ivan_cepeda: "Ivan Cepeda",
+  abelardo_espriella: "Abelardo Espriella",
+  claudia_lopez: "Claudia Lopez",
+  sergio_fajardo: "Sergio Fajardo",
+  roy_barreras: "Roy Barreras",
+  pipe_cordoba: "Pipe Cordoba",
+};
+
 export const CANDIDATE_COLORS: Record<string, string> = {
   // Candidatos presidenciales 2026
   paloma_valencia: "#7C3AED",     // Violeta — enfasis principal

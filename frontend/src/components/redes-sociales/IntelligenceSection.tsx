@@ -4,13 +4,15 @@ import { useEffect, useState } from "react";
 import {
   Brain, Shield, Network, BarChart3, FileText, AlertTriangle,
   TrendingUp, TrendingDown, Minus, Eye, Heart, Frown, Angry,
-  Zap, Meh, MessageCircleWarning, Bot, Users2, Target,
+  Zap, Meh, MessageCircleWarning, Bot, Users2, Target, Info,
 } from "lucide-react";
 import {
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip,
   BarChart, Bar, XAxis, YAxis, CartesianGrid,
   RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar,
+  AreaChart, Area, Legend,
 } from "recharts";
+import { CANDIDATE_COLORS } from "./CandidateSelector";
 
 interface Props {
   palomaUrl: string;
@@ -35,18 +37,40 @@ const VOTER_COLORS: Record<string, string> = {
   esperanzado: "#F59E0B", mixto: "#94A3B8",
 };
 
+type TabId = "sov" | "emotions" | "narratives" | "manipulation" | "influence" | "prediction";
+
+const PRED_COLORS = CANDIDATE_COLORS;
+
 export function IntelligenceSection({ palomaUrl, hours }: Props) {
-  const [activeTab, setActiveTab] = useState<"sov" | "emotions" | "narratives" | "manipulation" | "influence">("sov");
+  const [activeTab, setActiveTab] = useState<TabId>("sov");
   const [sovData, setSovData] = useState<any>(null);
   const [emotionsData, setEmotionsData] = useState<any>(null);
   const [narrativesData, setNarrativesData] = useState<any>(null);
   const [manipulationData, setManipulationData] = useState<any>(null);
   const [influenceData, setInfluenceData] = useState<any>(null);
+  const [predictionData, setPredictionData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
 
   // Fetch data for active tab
   useEffect(() => {
     setLoading(true);
+
+    if (activeTab === "prediction") {
+      // Prediction uses different endpoints
+      Promise.all([
+        fetch(`${palomaUrl}/api/prediction/electoral?days=30`).then((r) => r.json()),
+        fetch(`${palomaUrl}/api/prediction/model-info`).then((r) => r.json()).catch(() => null),
+      ])
+        .then(([pred, model]) => {
+          const latest = Array.isArray(pred) ? (pred.length > 0 ? pred[pred.length - 1] : null) : (pred.latest || pred);
+          const history = Array.isArray(pred) ? pred : (pred.history || (latest ? [latest] : []));
+          setPredictionData({ latest, history, model });
+        })
+        .catch(() => {})
+        .finally(() => setLoading(false));
+      return;
+    }
+
     const endpoints: Record<string, string> = {
       sov: `/api/intelligence/sov?hours=${hours}`,
       emotions: `/api/intelligence/emotions?hours=${hours}`,
@@ -73,6 +97,7 @@ export function IntelligenceSection({ palomaUrl, hours }: Props) {
     { id: "narratives" as const, label: "Narrativas", icon: FileText, color: "#F59E0B" },
     { id: "manipulation" as const, label: "Manipulacion", icon: Shield, color: "#EF4444" },
     { id: "influence" as const, label: "Influencia", icon: Network, color: "#10B981" },
+    { id: "prediction" as const, label: "Prediccion Electoral", icon: Target, color: "#D53F8C" },
   ];
 
   return (
@@ -124,6 +149,7 @@ export function IntelligenceSection({ palomaUrl, hours }: Props) {
             {activeTab === "narratives" && <NarrativesContent data={narrativesData} />}
             {activeTab === "manipulation" && <ManipulationContent data={manipulationData} />}
             {activeTab === "influence" && <InfluenceContent data={influenceData} />}
+            {activeTab === "prediction" && <PredictionContent data={predictionData} />}
           </>
         )}
       </div>
@@ -489,6 +515,165 @@ function StatCard({ label, value, color }: { label: string; value: string | numb
     <div className="bg-gray-50 dark:bg-[#1a2744] rounded-xl p-3 border border-gray-100 dark:border-[#1e3054] text-center">
       <p className="text-lg font-black" style={{ color }}>{value}</p>
       <p className="text-[9px] font-bold uppercase tracking-wider text-campaign-text-sec dark:text-slate-500">{label}</p>
+    </div>
+  );
+}
+
+// ---- Prediction Content ----
+
+function PredictionContent({ data }: { data: any }) {
+  if (!data?.latest) return <EmptyState msg="Sin datos de prediccion electoral" />;
+
+  const { latest, history, model } = data;
+  const predictions = latest.predictions
+    ? [...latest.predictions].sort((a: any, b: any) => b.vote_share - a.vote_share)
+    : [];
+
+  // Previous day change
+  const prevPredictions = history?.length >= 2 ? history[history.length - 2]?.predictions : null;
+  const prevMap: Record<string, number> = {};
+  if (prevPredictions) prevPredictions.forEach((p: any) => { prevMap[p.candidate_id] = p.vote_share; });
+
+  // Area chart data
+  const allCandidateIds = new Set<string>();
+  (history || []).forEach((h: any) => h.predictions?.forEach((p: any) => allCandidateIds.add(p.candidate_id)));
+  const areaData = (history || [])
+    .map((h: any) => {
+      const point: Record<string, number | string> = { date: h.date };
+      h.predictions?.forEach((p: any) => { point[p.candidate_id] = +p.vote_share.toFixed(2); });
+      return point;
+    })
+    .sort((a: any, b: any) => String(a.date).localeCompare(String(b.date)));
+  const candidateIds = Array.from(allCandidateIds);
+
+  const fmt = (n: number) => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
+
+  return (
+    <div className="space-y-6">
+      {/* Ranking Electoral */}
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-bold text-campaign-text dark:text-white">Ranking Electoral</h2>
+          <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">{latest.date}</span>
+        </div>
+        <div className="space-y-3">
+          {predictions.map((p: any, idx: number) => {
+            const change = prevMap[p.candidate_id] !== undefined
+              ? +(p.vote_share - prevMap[p.candidate_id]).toFixed(2)
+              : null;
+            return (
+              <div key={p.candidate_id} className="flex items-center gap-3">
+                <span className="w-5 text-xs font-mono text-campaign-text-sec dark:text-slate-500 text-right">
+                  {idx + 1}
+                </span>
+                <span
+                  className="w-3 h-3 rounded-full shrink-0"
+                  style={{ backgroundColor: PRED_COLORS[p.candidate_id] || "#3182CE" }}
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-sm font-semibold text-campaign-text dark:text-white truncate">
+                      {p.candidate_name || p.candidate_id.replace(/_/g, " ")}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-campaign-text dark:text-white">
+                        {p.vote_share.toFixed(1)}%
+                      </span>
+                      {change !== null && (
+                        <span className={`flex items-center gap-0.5 text-[10px] font-bold ${
+                          change > 0 ? "text-green-500" : change < 0 ? "text-red-500" : "text-gray-400"
+                        }`}>
+                          {change > 0 ? <TrendingUp size={10} /> : change < 0 ? <TrendingDown size={10} /> : <Minus size={10} />}
+                          {change > 0 ? "+" : ""}{change.toFixed(1)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="w-full h-2 bg-gray-100 dark:bg-[#0f1729] rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(p.vote_share * 2, 100)}%`,
+                        backgroundColor: PRED_COLORS[p.candidate_id] || "#3182CE",
+                      }}
+                    />
+                  </div>
+                  <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
+                    IC: {p.confidence_low.toFixed(1)}% - {p.confidence_high.toFixed(1)}%
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Trend Chart */}
+      {areaData.length > 1 && (
+        <div>
+          <h2 className="text-sm font-bold text-campaign-text dark:text-white mb-4">Tendencia Electoral</h2>
+          <ResponsiveContainer width="100%" height={320}>
+            <AreaChart data={areaData} margin={{ left: 10, right: 10, top: 5, bottom: 5 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#1e3054" />
+              <XAxis dataKey="date" tick={{ fontSize: 11, fill: "#718096" }} tickFormatter={(v) => String(v).slice(5)} />
+              <YAxis tick={{ fontSize: 11, fill: "#718096" }} tickFormatter={(v) => v + "%"} />
+              <Tooltip
+                contentStyle={{ backgroundColor: "#162036", border: "1px solid #1e3054", borderRadius: "12px", fontSize: "12px", color: "#fff" }}
+                formatter={((value: any, name: any) => [Number(value).toFixed(1) + "%", String(name).replace(/_/g, " ")]) as any}
+              />
+              <Legend wrapperStyle={{ fontSize: "10px" }} formatter={(value) => value.replace(/_/g, " ")} />
+              {candidateIds.map((cid) => (
+                <Area
+                  key={cid}
+                  type="monotone"
+                  dataKey={cid}
+                  stroke={PRED_COLORS[cid] || "#3182CE"}
+                  fill={PRED_COLORS[cid] || "#3182CE"}
+                  fillOpacity={0.08}
+                  strokeWidth={2}
+                  dot={false}
+                />
+              ))}
+            </AreaChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {/* Model Info */}
+      {(model || latest.model_version) && (
+        <div className="border-t border-gray-100 dark:border-[#1e3054] pt-4">
+          <div className="flex items-center gap-2 mb-3">
+            <Info size={14} className="text-campaign-primary" />
+            <h2 className="text-sm font-bold text-campaign-text dark:text-white">Modelo</h2>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
+            <div>
+              <span className="text-campaign-text-sec dark:text-slate-500">Version</span>
+              <p className="font-semibold text-campaign-text dark:text-white mt-0.5">
+                {latest.model_version || model?.model_version || "N/A"}
+              </p>
+            </div>
+            {model?.training_samples !== undefined && (
+              <div>
+                <span className="text-campaign-text-sec dark:text-slate-500">Training Samples</span>
+                <p className="font-semibold text-campaign-text dark:text-white mt-0.5">{fmt(model.training_samples)}</p>
+              </div>
+            )}
+            {latest.polling_anchor && (
+              <>
+                <div>
+                  <span className="text-campaign-text-sec dark:text-slate-500">Polling Source</span>
+                  <p className="font-semibold text-campaign-text dark:text-white mt-0.5">{latest.polling_anchor.source || "N/A"}</p>
+                </div>
+                <div>
+                  <span className="text-campaign-text-sec dark:text-slate-500">Blend Ratio</span>
+                  <p className="font-semibold text-campaign-text dark:text-white mt-0.5">{(latest.polling_anchor.blend_ratio * 100).toFixed(0)}%</p>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

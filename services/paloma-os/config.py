@@ -70,7 +70,7 @@ SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS: list[str] = os.getenv(
     "gobierno Petro,seguridad Colombia 2026,reforma tributaria Colombia,"
     "EPS crisis Colombia,paz total Colombia,corrupcion gobierno Colombia"
 ).split(",")
-SOCIAL_MEDIA_POLL_INTERVAL: int = int(os.getenv("SOCIAL_MEDIA_POLL_INTERVAL", "1800"))
+SOCIAL_MEDIA_POLL_INTERVAL: int = int(os.getenv("SOCIAL_MEDIA_POLL_INTERVAL", "180"))
 SOCIAL_MEDIA_HUMAN_APPROVAL: bool = os.getenv("SOCIAL_MEDIA_HUMAN_APPROVAL", "true").lower() == "true"
 
 # Twitter/X - twscrape (lectura) + tweepy (escritura)
@@ -90,6 +90,29 @@ YOUTUBE_MONITOR_CHANNELS: list[str] = [
 GOOGLE_CLIENT_ID: str = os.getenv("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET: str = os.getenv("GOOGLE_CLIENT_SECRET", "")
 YOUTUBE_REFRESH_TOKEN: str = os.getenv("YOUTUBE_REFRESH_TOKEN", "")
+
+# YouTube Multi-Channel OAuth Pool
+# Formato env: YOUTUBE_CHANNEL_TOKENS="channel_id1:refresh_token1,channel_id2:refresh_token2,..."
+# Cada canal con su propio refresh token permite responder comentarios en multiples canales.
+# El token principal (YOUTUBE_REFRESH_TOKEN) se usa como fallback para YOUTUBE_CHANNEL_ID.
+def _parse_channel_tokens() -> dict[str, str]:
+    raw = os.getenv("YOUTUBE_CHANNEL_TOKENS", "")
+    tokens: dict[str, str] = {}
+    if raw:
+        for pair in raw.split(","):
+            pair = pair.strip()
+            if ":" in pair:
+                ch_id, token = pair.split(":", 1)
+                ch_id = ch_id.strip()
+                token = token.strip()
+                if ch_id and token:
+                    tokens[ch_id] = token
+    # Agregar el token principal como fallback del canal principal
+    if YOUTUBE_CHANNEL_ID and YOUTUBE_REFRESH_TOKEN and YOUTUBE_CHANNEL_ID not in tokens:
+        tokens[YOUTUBE_CHANNEL_ID] = YOUTUBE_REFRESH_TOKEN
+    return tokens
+
+YOUTUBE_CHANNEL_TOKENS: dict[str, str] = _parse_channel_tokens()
 
 # Meta (Facebook + Instagram)
 META_APP_ID: str = os.getenv("META_APP_ID", "")
@@ -143,11 +166,11 @@ LINKEDIN_MONITOR_COMPANIES: list[str] = [
 # ---- Candidate Official Accounts (for own-content engagement tracking) ----
 CANDIDATE_OFFICIAL_ACCOUNTS: dict[str, dict[str, str]] = {
     "clara_lopez": {
-        "twitter": "ClaraLopezObre", "youtube_channel": "",
+        "twitter": "ClaraLopezObre", "youtube_channel": "UC6fLD8awFrVE30zaYT6gaZw",
         "facebook_page": "ClaraLopezObregon", "instagram": "claralopezobregon",
     },
     "oscar_lizcano": {
-        "twitter": "OscarLizcworking", "youtube_channel": "",
+        "twitter": "OscarLizcworking", "youtube_channel": "UCgvosGgMlI5xpYEG2MD3k7w",
         "facebook_page": "OscarLizcanoArango", "instagram": "oscarlizcano",
     },
     "raul_botero": {
@@ -155,7 +178,7 @@ CANDIDATE_OFFICIAL_ACCOUNTS: dict[str, dict[str, str]] = {
         "facebook_page": "", "instagram": "",
     },
     "miguel_uribe": {
-        "twitter": "MiguelUribeCol", "youtube_channel": "",
+        "twitter": "MiguelUribeCol", "youtube_channel": "UCyYlx78WTOeujPOTnkTzPTg",
         "facebook_page": "MiguelUribeLondono", "instagram": "migueluribelondono",
     },
     "sondra_macollins": {
@@ -163,31 +186,31 @@ CANDIDATE_OFFICIAL_ACCOUNTS: dict[str, dict[str, str]] = {
         "facebook_page": "SondraMacollins", "instagram": "sondramacollins",
     },
     "ivan_cepeda": {
-        "twitter": "IvanCepedaCast", "youtube_channel": "",
+        "twitter": "IvanCepedaCast", "youtube_channel": "UC9QwHvkEn4ooZbjiLp0k11w",
         "facebook_page": "IvanCepedaCastro", "instagram": "ivancepedacastro",
     },
     "abelardo_espriella": {
-        "twitter": "ABORESPRIELLA", "youtube_channel": "",
+        "twitter": "ABORESPRIELLA", "youtube_channel": "UCWp0rGvNF4c9so-IqJL9-Ng",
         "facebook_page": "AbelardoDeLaEspriella", "instagram": "aborespriella",
     },
     "claudia_lopez": {
-        "twitter": "ClaudiaLopez", "youtube_channel": "",
+        "twitter": "ClaudiaLopez", "youtube_channel": "UCdkN4yBvGeOGDLuaaA3wiCg",
         "facebook_page": "ClaudiaLopez", "instagram": "claudialopez",
     },
     "paloma_valencia": {
-        "twitter": "PalomaValworking", "youtube_channel": "",
+        "twitter": "PalomaValworking", "youtube_channel": "UC2d3cQi9QTF-in6AEtP2GFg",
         "facebook_page": "PalomaValenciaL", "instagram": "palomavalencial",
     },
     "sergio_fajardo": {
-        "twitter": "sergio_fajardo", "youtube_channel": "",
+        "twitter": "sergio_fajardo", "youtube_channel": "UCq_bB1yFEZRyOiQiiI1hqwQ",
         "facebook_page": "SergioFajardoV", "instagram": "sergiofajardo",
     },
     "roy_barreras": {
-        "twitter": "RoyBarreras", "youtube_channel": "",
+        "twitter": "RoyBarreras", "youtube_channel": "UCpsW8qHV9GTTEbcJS8ZGJtA",
         "facebook_page": "RoyBarrerasM", "instagram": "roybarreras",
     },
     "pipe_cordoba": {
-        "twitter": "PipeCordobaOfi", "youtube_channel": "",
+        "twitter": "PipeCordobaOfi", "youtube_channel": "UCxHhh4zuUX5smKEfvidfjVg",
         "facebook_page": "PipeCordobaOficial", "instagram": "pipecordoba",
     },
 }

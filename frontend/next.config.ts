@@ -90,6 +90,10 @@ const nextConfig: NextConfig = {
       { source: "/api/scheduler/:path*", destination: `${palomaOsUrl}/api/scheduler/:path*` },
       // Social Media API
       { source: "/api/social/:path*", destination: `${palomaOsUrl}/api/social/:path*` },
+      // Intelligence API (SOV, Emotions, Narratives, Manipulation, Influence)
+      { source: "/api/intelligence/:path*", destination: `${palomaOsUrl}/api/intelligence/:path*` },
+      // Prediction API (Electoral Nowcasting)
+      { source: "/api/prediction/:path*", destination: `${palomaOsUrl}/api/prediction/:path*` },
       // Fiscal Control API (SECOP II)
       { source: "/api/fiscal/:path*", destination: `${palomaOsUrl}/api/fiscal/:path*` },
       // Legal / Juridico API

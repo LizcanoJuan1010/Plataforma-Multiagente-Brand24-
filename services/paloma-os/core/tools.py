@@ -79,6 +79,7 @@ try:
     from config import (
         YOUTUBE_API_KEY, YOUTUBE_CHANNEL_ID,
         GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN,
+        YOUTUBE_CHANNEL_TOKENS,
         META_APP_ID, FACEBOOK_PAGE_ID, FACEBOOK_PAGE_ACCESS_TOKEN,
         INSTAGRAM_BUSINESS_ACCOUNT_ID,
     )
@@ -88,6 +89,7 @@ except ImportError:
     GOOGLE_CLIENT_ID = ""
     GOOGLE_CLIENT_SECRET = ""
     YOUTUBE_REFRESH_TOKEN = ""
+    YOUTUBE_CHANNEL_TOKENS = {}
     META_APP_ID = ""
     FACEBOOK_PAGE_ID = ""
     FACEBOOK_PAGE_ACCESS_TOKEN = ""
@@ -744,7 +746,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "type": "function",
         "function": {
             "name": "youtube_post_reply",
-            "description": "Publica una respuesta a un comentario de YouTube. Requiere OAuth.",
+            "description": "Publica una respuesta a un comentario de YouTube. Soporta multiples canales con OAuth independiente. Si no se pasa channel_id, lo resuelve automaticamente del video.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -755,6 +757,10 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     "text": {
                         "type": "string",
                         "description": "Texto de la respuesta",
+                    },
+                    "channel_id": {
+                        "type": "string",
+                        "description": "ID del canal de YouTube (opcional, se resuelve automaticamente del video)",
                     },
                 },
                 "required": ["comment_id", "text"],
@@ -3099,31 +3105,64 @@ def _get_youtube_service():
 
 
 _youtube_auth_service = None
+# Pool de servicios OAuth por canal: {channel_id: youtube_service}
+_youtube_auth_pool: dict[str, object] = {}
 
 
-def _get_youtube_auth_service():
-    """Lazy-init del servicio YouTube con OAuth (para escritura)."""
+def _get_youtube_auth_service(channel_id: str = ""):
+    """Lazy-init del servicio YouTube con OAuth (para escritura).
+    Si channel_id se especifica y tiene token en YOUTUBE_CHANNEL_TOKENS,
+    usa ese token. Si no, usa el token principal (YOUTUBE_REFRESH_TOKEN).
+    """
     global _youtube_auth_service
+
+    # Si piden un canal especifico del pool
+    if channel_id and channel_id in YOUTUBE_CHANNEL_TOKENS:
+        if channel_id in _youtube_auth_pool:
+            return _youtube_auth_pool[channel_id]
+        refresh_token = YOUTUBE_CHANNEL_TOKENS[channel_id]
+        svc = _build_youtube_auth(refresh_token, channel_id)
+        if svc:
+            _youtube_auth_pool[channel_id] = svc
+        return svc
+
+    # Fallback: servicio principal (singleton)
     if _youtube_auth_service is not None:
         return _youtube_auth_service
     if not YOUTUBE_REFRESH_TOKEN or not GOOGLE_CLIENT_ID:
+        return None
+    _youtube_auth_service = _build_youtube_auth(YOUTUBE_REFRESH_TOKEN, "principal")
+    return _youtube_auth_service
+
+
+def _build_youtube_auth(refresh_token: str, label: str = ""):
+    """Construye un servicio YouTube autenticado con OAuth."""
+    if not refresh_token or not GOOGLE_CLIENT_ID:
         return None
     try:
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
         creds = Credentials(
             token=None,
-            refresh_token=YOUTUBE_REFRESH_TOKEN,
+            refresh_token=refresh_token,
             token_uri="https://oauth2.googleapis.com/token",
             client_id=GOOGLE_CLIENT_ID,
             client_secret=GOOGLE_CLIENT_SECRET,
         )
-        _youtube_auth_service = build("youtube", "v3", credentials=creds)
-        print("[YouTube] Servicio OAuth inicializado (escritura)")
-        return _youtube_auth_service
+        svc = build("youtube", "v3", credentials=creds)
+        print(f"[YouTube] Servicio OAuth inicializado: {label}")
+        return svc
     except Exception as e:
-        print(f"[YouTube] Error OAuth: {e}")
+        print(f"[YouTube] Error OAuth ({label}): {e}")
         return None
+
+
+def get_youtube_auth_channels() -> list[str]:
+    """Retorna los channel IDs que tienen OAuth configurado para escritura."""
+    channels = list(YOUTUBE_CHANNEL_TOKENS.keys())
+    if YOUTUBE_CHANNEL_ID and YOUTUBE_REFRESH_TOKEN and YOUTUBE_CHANNEL_ID not in channels:
+        channels.append(YOUTUBE_CHANNEL_ID)
+    return channels
 
 
 async def _youtube_search_comments(arguments: dict) -> str:
@@ -3234,13 +3273,29 @@ async def _youtube_video_comments(arguments: dict) -> str:
 
 
 async def _youtube_post_reply(arguments: dict) -> str:
-    """Publica una respuesta a un comentario de YouTube."""
+    """Publica una respuesta a un comentario de YouTube.
+    Si se pasa channel_id, usa el OAuth de ese canal especifico.
+    Si no, intenta resolver el canal del video, o usa el principal.
+    """
     comment_id = arguments.get("comment_id", "")
     text = arguments.get("text", "")
+    channel_id = arguments.get("channel_id", "")
     if not comment_id or not text:
         return "Error: se requiere comment_id y text."
-    yt = _get_youtube_auth_service()
+
+    # Intentar resolver el canal si no se especifica
+    if not channel_id:
+        channel_id = await _resolve_channel_from_comment(comment_id)
+
+    yt = _get_youtube_auth_service(channel_id)
     if yt is None:
+        configured = get_youtube_auth_channels()
+        if configured:
+            return (
+                f"Error: no hay OAuth para canal '{channel_id}'. "
+                f"Canales con OAuth: {', '.join(configured)}. "
+                f"Agrega el refresh token en YOUTUBE_CHANNEL_TOKENS."
+            )
         return "Error: YouTube OAuth no configurado. Se requiere GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET y YOUTUBE_REFRESH_TOKEN."
 
     loop = asyncio.get_running_loop()
@@ -3256,9 +3311,39 @@ async def _youtube_post_reply(arguments: dict) -> str:
         )
         response = await loop.run_in_executor(None, request.execute)
         new_id = response.get("id", "?")
-        return f"Reply publicado en YouTube.\nComment ID: {new_id}\nTexto: {text}"
+        return f"Reply publicado en YouTube (canal: {channel_id or 'principal'}).\nComment ID: {new_id}\nTexto: {text}"
     except Exception as e:
         return f"Error publicando reply en YouTube: {e}"
+
+
+async def _resolve_channel_from_comment(comment_id: str) -> str:
+    """Dado un comment_id, resuelve el channel_id del video al que pertenece.
+    Esto permite usar el OAuth del canal correcto automaticamente.
+    """
+    yt = _get_youtube_service()  # Solo lectura (API key)
+    if yt is None:
+        return ""
+    try:
+        loop = asyncio.get_running_loop()
+        # Obtener el comentario para sacar el videoId
+        request = yt.comments().list(part="snippet", id=comment_id)
+        response = await loop.run_in_executor(None, request.execute)
+        items = response.get("items", [])
+        if not items:
+            return ""
+        video_id = items[0].get("snippet", {}).get("videoId", "")
+        if not video_id:
+            return ""
+        # Obtener el video para sacar el channelId
+        request = yt.videos().list(part="snippet", id=video_id)
+        response = await loop.run_in_executor(None, request.execute)
+        items = response.get("items", [])
+        if not items:
+            return ""
+        channel_id = items[0].get("snippet", {}).get("channelId", "")
+        return channel_id
+    except Exception:
+        return ""
 
 
 async def _youtube_video_stats(arguments: dict) -> str:

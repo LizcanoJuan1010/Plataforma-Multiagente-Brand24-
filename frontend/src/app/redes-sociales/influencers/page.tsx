@@ -1,19 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RedesSocialesTabNav } from "@/components/redes-sociales/RedesSocialesTabNav";
-import { CandidateSelector } from "@/components/redes-sociales/CandidateSelector";
+import { CandidateSelector, CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
 import type { InfluencerScore, InfluencerScoresResponse } from "@/types/social-media";
 import { ChevronLeft, ChevronRight, Users } from "lucide-react";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
-
-const CANDIDATE_COLORS: Record<string, string> = {
-  clara_lopez: "#E53E3E", oscar_lizcano: "#DD6B20", raul_botero: "#D69E2E",
-  miguel_uribe: "#38A169", sondra_macollins: "#319795", ivan_cepeda: "#3182CE",
-  abelardo_espriella: "#5A67D8", claudia_lopez: "#805AD5", paloma_valencia: "#D53F8C",
-  sergio_fajardo: "#718096", roy_barreras: "#E53E3E", pipe_cordoba: "#2D3748",
-};
 
 const PLATFORM_ICONS: Record<string, string> = {
   twitter: "X", instagram: "IG", facebook: "FB", tiktok: "TT",
@@ -80,9 +72,7 @@ export default function InfluencersPage() {
     s > 0.1 ? "bg-green-500" : s < -0.1 ? "bg-red-500" : "bg-gray-400";
 
   return (
-    <div className="space-y-0">
-      <RedesSocialesTabNav />
-      <div className="px-4 pb-6 space-y-6 animate-[fade-in-up_0.4s_ease-out]">
+    <div className="space-y-6">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -245,6 +235,5 @@ export default function InfluencersPage() {
           </div>
         )}
       </div>
-    </div>
   );
 }

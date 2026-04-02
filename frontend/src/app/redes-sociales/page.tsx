@@ -8,30 +8,32 @@ import {
 } from "@/components/redes-sociales/SentimentChart";
 import { PlatformFilterBar } from "@/components/redes-sociales/PlatformFilterBar";
 import { SourceTypeFilter } from "@/components/redes-sociales/SourceTypeFilter";
-import { CandidateSelector } from "@/components/redes-sociales/CandidateSelector";
+import { CandidateSelector, ALL_CANDIDATE_IDS, CANDIDATE_LABELS } from "@/components/redes-sociales/CandidateSelector";
 import { CandidateTrendChart } from "@/components/redes-sociales/CandidateTrendChart";
 import { CandidateRankingGrid } from "@/components/redes-sociales/CandidateRankingGrid";
 import { GoogleTrendsRanking } from "@/components/redes-sociales/GoogleTrendsRanking";
 import { PartySentimentSection } from "@/components/redes-sociales/PartySentimentSection";
 import { CommentCard } from "@/components/redes-sociales/CommentCard";
 import { MentionsReachChart } from "@/components/redes-sociales/MentionsReachChart";
+import { GoogleTrendsTimeline } from "@/components/redes-sociales/GoogleTrendsTimeline";
 import { WordCloud } from "@/components/redes-sociales/WordCloud";
 import { TrendingHashtags } from "@/components/redes-sociales/TrendingHashtags";
 import { IntelligenceSection } from "@/components/redes-sociales/IntelligenceSection";
+import { CandidateEngagementPanel } from "@/components/redes-sociales/CandidateEngagementPanel";
+import { OverviewMetricsPanel } from "@/components/redes-sociales/OverviewMetricsPanel";
+import { PresenceScoreGauge } from "@/components/redes-sociales/PresenceScoreGauge";
+import { SentimentGauge } from "@/components/redes-sociales/SentimentGauge";
+import { PopularMentions } from "@/components/redes-sociales/PopularMentions";
 import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
 import type {
   SocialComment, SocialSettings, CandidateSentimentPoint,
   MentionsReachPoint, WordCloudItem, HashtagTrend,
+  OverviewMetrics, PresenceScorePoint,
 } from "@/types/social-media";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
-// IDs that are actual candidates (not themes/parties)
-const ALL_CANDIDATE_IDS = [
-  "paloma_valencia", "clara_lopez", "oscar_lizcano", "raul_botero",
-  "miguel_uribe", "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
-  "claudia_lopez", "sergio_fajardo", "roy_barreras", "pipe_cordoba",
-];
+// ALL_CANDIDATE_IDS imported from CandidateSelector
 
 export default function RedesSocialesDashboard() {
   const { comments: streamComments, connected } = useSocialMediaStream();
@@ -60,11 +62,26 @@ export default function RedesSocialesDashboard() {
   const [wordCloudData, setWordCloudData] = useState<WordCloudItem[]>([]);
   const [hashtagsData, setHashtagsData] = useState<HashtagTrend[]>([]);
 
+  // Overview metrics (from vision-general)
+  const [overview, setOverview] = useState<OverviewMetrics | null>(null);
+  const [presenceHistory, setPresenceHistory] = useState<PresenceScorePoint[]>([]);
+  const [topMentions, setTopMentions] = useState<SocialComment[]>([]);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+
 
   // Derived effective source type
   const effectiveSourceType = selectedPlatform === "news" ? "news"
     : selectedPlatform !== "all" ? "social"
     : sourceType;
+
+  // ---- Auto-refresh: refresca datos cada 60 segundos ----
+  const [autoRefreshTick, setAutoRefreshTick] = useState(0);
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setAutoRefreshTick((t) => t + 1);
+    }, 60_000); // Cada 60 segundos
+    return () => clearInterval(interval);
+  }, []);
 
   // ---- Data fetching (with auto-retry on empty) ----
 
@@ -99,7 +116,7 @@ export default function RedesSocialesDashboard() {
       })
       .catch(() => {});
     return () => { if (retryTimerRef.current) clearTimeout(retryTimerRef.current); };
-  }, [selectedPlatform, days, effectiveSourceType, selectedNewspaper, retryTick]);
+  }, [selectedPlatform, days, effectiveSourceType, selectedNewspaper, retryTick, autoRefreshTick]);
 
   // Candidate timelines
   useEffect(() => {
@@ -110,21 +127,29 @@ export default function RedesSocialesDashboard() {
         setCandidateTimeline(Array.isArray(data.timeline) ? data.timeline : []);
       })
       .catch(() => {});
-  }, [days, retryTick]);
+  }, [days, retryTick, autoRefreshTick]);
 
-  // Brand24-style widgets (mentions-reach, word cloud, hashtags)
+  // Brand24-style widgets (mentions-reach, word cloud, hashtags) + overview metrics
   useEffect(() => {
     const candidateParam = candidateFilter.length === 1 ? candidateFilter[0] : "all";
+    setOverviewLoading(true);
     Promise.allSettled([
       fetch(`${PALOMA_OS_URL}/api/social/mentions-reach?days=${days}&candidate=${candidateParam}`).then(r => r.json()),
       fetch(`${PALOMA_OS_URL}/api/social/wordcloud?days=${days}&candidate=${candidateParam}&limit=30`).then(r => r.json()),
       fetch(`${PALOMA_OS_URL}/api/social/hashtags?days=${days}&candidate=${candidateParam}&limit=10`).then(r => r.json()),
-    ]).then(([mr, wc, ht]) => {
+      fetch(`${PALOMA_OS_URL}/api/social/overview?days=${days}&candidate=${candidateParam}`).then(r => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/presence-score?candidate=${candidateParam}&days=30`).then(r => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/top-mentions?days=${days}&candidate=${candidateParam}&limit=10`).then(r => r.json()),
+    ]).then(([mr, wc, ht, ov, ps, tm]) => {
       if (mr.status === "fulfilled") setMentionsReach(Array.isArray(mr.value) ? mr.value : []);
       if (wc.status === "fulfilled") setWordCloudData(Array.isArray(wc.value) ? wc.value : []);
       if (ht.status === "fulfilled") setHashtagsData(Array.isArray(ht.value) ? ht.value : []);
+      if (ov.status === "fulfilled") setOverview(ov.value);
+      if (ps.status === "fulfilled") setPresenceHistory(Array.isArray(ps.value) ? ps.value : []);
+      if (tm.status === "fulfilled") setTopMentions(Array.isArray(tm.value) ? tm.value : []);
+      setOverviewLoading(false);
     });
-  }, [days, candidateFilter, retryTick]);
+  }, [days, candidateFilter, retryTick, autoRefreshTick]);
 
   // News sources
   useEffect(() => {
@@ -133,7 +158,7 @@ export default function RedesSocialesDashboard() {
       .then((r) => r.json())
       .then((data) => setNewspapers(typeof data === "object" && data ? data : {}))
       .catch(() => {});
-  }, [days, effectiveSourceType]);
+  }, [days, effectiveSourceType, autoRefreshTick]);
 
   // Pending + settings
   useEffect(() => {
@@ -145,7 +170,7 @@ export default function RedesSocialesDashboard() {
       .then((r) => r.json())
       .then(setSettings)
       .catch(() => {});
-  }, []);
+  }, [autoRefreshTick]);
 
   // ---- Derived data ----
 
@@ -283,23 +308,8 @@ export default function RedesSocialesDashboard() {
     for (const id of ALL_CANDIDATE_IDS) {
       if (candidates[id]) opts[id] = candidates[id];
     }
-    // Fallback labels if backend hasn't returned candidate names yet
-    const fallbackLabels: Record<string, string> = {
-      paloma_valencia: "Paloma Valencia",
-      clara_lopez: "Clara Lopez",
-      oscar_lizcano: "Oscar Lizcano",
-      raul_botero: "Raul Botero",
-      miguel_uribe: "Miguel Uribe",
-      sondra_macollins: "Sondra Macollins",
-      ivan_cepeda: "Ivan Cepeda",
-      abelardo_espriella: "Abelardo Espriella",
-      claudia_lopez: "Claudia Lopez",
-      sergio_fajardo: "Sergio Fajardo",
-      roy_barreras: "Roy Barreras",
-      pipe_cordoba: "Pipe Cordoba",
-    };
     for (const id of ALL_CANDIDATE_IDS) {
-      if (!opts[id]) opts[id] = fallbackLabels[id] || id;
+      if (!opts[id]) opts[id] = CANDIDATE_LABELS[id] || id;
     }
     return opts;
   }, [candidates]);
@@ -431,6 +441,19 @@ export default function RedesSocialesDashboard() {
         ))}
       </div>
 
+      {/* Overview Metrics Panel (Brand24-style) */}
+      <OverviewMetricsPanel data={overview} loading={overviewLoading} />
+
+      {/* Presence Score + Sentiment Gauge */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <SentimentGauge positive={pos} negative={neg} neutral={neu} />
+        <PresenceScoreGauge
+          score={presenceHistory.length > 0 ? presenceHistory[0].score : (overview?.presence_score ?? 0)}
+          history={presenceHistory}
+          loading={overviewLoading}
+        />
+      </div>
+
       {/* Sentiment Donut + Platform Bar */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] p-6">
@@ -510,6 +533,15 @@ export default function RedesSocialesDashboard() {
         />
       </div>
 
+      {/* Google Trends — Timeline Diaria */}
+      <GoogleTrendsTimeline />
+
+      {/* Engagement de Cuentas Oficiales */}
+      <CandidateEngagementPanel
+        days={days === 1 ? 7 : days}
+        selectedCandidate={candidateFilter.length === 1 ? candidateFilter[0] : undefined}
+      />
+
       {/* ========== INTELIGENCIA AVANZADA ========== */}
       <IntelligenceSection palomaUrl={PALOMA_OS_URL} hours={days * 24} />
 
@@ -575,6 +607,9 @@ export default function RedesSocialesDashboard() {
           )}
         </div>
       </div>
+
+      {/* Popular Mentions (top engagement) */}
+      <PopularMentions mentions={topMentions} loading={overviewLoading} />
 
       {/* Recent comments feed */}
       <div>

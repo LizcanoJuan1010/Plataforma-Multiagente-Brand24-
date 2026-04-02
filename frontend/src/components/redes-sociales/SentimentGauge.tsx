@@ -22,34 +22,9 @@ export function SentimentGauge({ positive, negative, neutral }: SentimentGaugePr
     );
   }
 
-  const posPct = positive / total;
-  const neuPct = excludeNeutral ? 0 : neutral / total;
-  const negPct = negative / total;
-
-  // Semicircle SVG gauge
-  const cx = 150;
-  const cy = 130;
-  const r = 100;
-  const startAngle = Math.PI; // left (180 degrees)
-  // Draw arcs for positive, neutral, negative from left to right
-
-  function arcPath(startPct: number, endPct: number): string {
-    const a1 = Math.PI + startPct * Math.PI; // map 0-1 to PI-2PI
-    const a2 = Math.PI + endPct * Math.PI;
-    const x1 = cx + r * Math.cos(a1);
-    const y1 = cy + r * Math.sin(a1);
-    const x2 = cx + r * Math.cos(a2);
-    const y2 = cy + r * Math.sin(a2);
-    const large = endPct - startPct > 0.5 ? 1 : 0;
-    return `M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`;
-  }
-
-  function labelPos(startPct: number, endPct: number) {
-    const mid = (startPct + endPct) / 2;
-    const angle = Math.PI + mid * Math.PI;
-    const lr = r * 0.65;
-    return { x: cx + lr * Math.cos(angle), y: cy + lr * Math.sin(angle) };
-  }
+  const posPct = Math.round((positive / total) * 100);
+  const neuPct = excludeNeutral ? 0 : Math.round((neutral / total) * 100);
+  const negPct = 100 - posPct - neuPct;
 
   const segments = excludeNeutral
     ? [
@@ -62,7 +37,19 @@ export function SentimentGauge({ positive, negative, neutral }: SentimentGaugePr
         { pct: negPct, color: "#EF4444", label: "Negativo" },
       ];
 
-  let cumulative = 0;
+  // Build conic-gradient stops
+  let acc = 0;
+  const stops = segments.flatMap((seg) => {
+    const start = acc;
+    acc += seg.pct;
+    return [`${seg.color} ${start}%`, `${seg.color} ${acc}%`];
+  });
+  const gradient = `conic-gradient(from 0deg, ${stops.join(", ")})`;
+
+  // Determine dominant sentiment for center label
+  const dominant = posPct >= negPct ? (posPct >= neuPct ? "Positivo" : "Neutro") : (negPct >= neuPct ? "Negativo" : "Neutro");
+  const dominantPct = posPct >= negPct ? (posPct >= neuPct ? posPct : neuPct) : (negPct >= neuPct ? negPct : neuPct);
+  const dominantColor = dominant === "Positivo" ? "#10B981" : dominant === "Negativo" ? "#EF4444" : "#9CA3AF";
 
   return (
     <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-6">
@@ -87,40 +74,35 @@ export function SentimentGauge({ positive, negative, neutral }: SentimentGaugePr
         </label>
       </div>
 
+      {/* Donut chart */}
       <div className="flex justify-center">
-        <svg width={300} height={170} viewBox="0 0 300 170">
-          {segments.map((seg, i) => {
-            const start = cumulative;
-            cumulative += seg.pct;
-            const end = cumulative;
-            if (seg.pct < 0.01) return null;
-            const lp = labelPos(start, end);
-            return (
-              <g key={i}>
-                <path
-                  d={arcPath(start, end)}
-                  fill="none"
-                  stroke={seg.color}
-                  strokeWidth={28}
-                  strokeLinecap="butt"
-                />
-                {seg.pct > 0.08 && (
-                  <text
-                    x={lp.x}
-                    y={lp.y}
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    className="fill-campaign-text dark:fill-slate-300"
-                    fontSize={11}
-                    fontWeight="bold"
-                  >
-                    {seg.label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-        </svg>
+        <div className="relative w-44 h-44">
+          <div
+            className="w-full h-full rounded-full"
+            style={{ background: gradient }}
+          />
+          {/* Inner hole */}
+          <div className="absolute inset-4 rounded-full bg-white dark:bg-[#162036] flex flex-col items-center justify-center">
+            <span className="text-2xl font-black" style={{ color: dominantColor }}>
+              {dominantPct}%
+            </span>
+            <span className="text-[11px] font-medium text-campaign-text-sec dark:text-slate-400">
+              {dominant}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Legend */}
+      <div className="flex items-center justify-center gap-6 mt-4">
+        {segments.filter((s) => s.pct > 0).map((seg) => (
+          <div key={seg.label} className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: seg.color }} />
+            <span className="text-xs text-campaign-text-sec dark:text-slate-400">
+              {seg.label}: {seg.pct}%
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );

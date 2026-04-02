@@ -328,7 +328,7 @@ async def _collect_rss() -> list[dict]:
     for feed_url in RSS_FEEDS:
         try:
             feed = await loop.run_in_executor(None, feedparser.parse, feed_url)
-            for entry in feed.entries[:10]:  # Ampliado de 5 a 10 entradas por feed
+            for entry in feed.entries[:25]:  # Extraccion exhaustiva
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
                 link = entry.get("link", "")

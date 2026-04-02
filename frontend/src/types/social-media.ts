@@ -260,8 +260,12 @@ export interface InterviewAnalysis {
   channel: string;
   published_at: string;
   duration: string;
+  duration_seconds?: number;
   views: number;
+  likes?: number;
   video_url: string;
+  transcript_length?: number;
+  chunks_analyzed?: number;
   positions: { topic: string; stance: string; quote: string }[];
   promises: { promise: string; context: string; quote: string }[];
   opponent_attacks: { opponent: string; criticism: string; quote: string }[];

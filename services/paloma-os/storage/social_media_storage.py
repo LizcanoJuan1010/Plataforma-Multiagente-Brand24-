@@ -244,7 +244,7 @@ async def get_comments_async(
                 query["source_type"] = source_type
             if news_source != "all":
                 query["news_source"] = news_source
-            if candidate != "all":
+            if candidate and candidate != "all":
                 query["entities"] = candidate
 
             sort_field = "relevance_score" if sort_by == "relevance" else "timestamp"
@@ -272,7 +272,7 @@ def _get_comments_json(days, platform, sentiment, source_type,
     check_sentiment = sentiment != "all"
     check_source = source_type != "all"
     check_news = news_source != "all"
-    check_candidate = candidate != "all"
+    check_candidate = candidate != "all" and bool(candidate)
 
     for i in range(days):
         date = today - timedelta(days=i)
@@ -329,6 +329,88 @@ async def save_sentiment_aggregate_async(stats: dict):
     filepath = directory / f"{_today_str()}.json"
     _save_json(filepath, stats)
 
+    # Guardar snapshot inmutable en historial (nunca se sobreescribe)
+    await _save_daily_snapshot(stats)
+
+
+async def _save_daily_snapshot(stats: dict):
+    """Guarda un snapshot diario inmutable con metricas clave para historial a largo plazo.
+    Se almacena en coleccion separada (social_metrics_history) y nunca se sobreescribe.
+    Permite reconstruir la evolucion del sentimiento, engagement y alcance en el tiempo.
+    """
+    date_str = stats.get("date", _today_str())
+    snapshot = {
+        "date": date_str,
+        "saved_at": _now_iso(),
+        # Metricas generales
+        "total": stats.get("total", 0),
+        "total_accumulated": stats.get("total_accumulated", 0),
+        "positive": stats.get("positive", 0),
+        "negative": stats.get("negative", 0),
+        "neutral": stats.get("neutral", 0),
+        "positive_pct": stats.get("positive_pct", 0),
+        "negative_pct": stats.get("negative_pct", 0),
+        "neutral_pct": stats.get("neutral_pct", 0),
+        # Engagement y alcance
+        "total_reach": stats.get("total_reach", 0),
+        "total_engagement": stats.get("total_engagement", 0),
+        "total_reactions": stats.get("total_reactions", 0),
+        # Por candidato
+        "by_entity": stats.get("by_entity", {}),
+        # Por plataforma
+        "by_platform": stats.get("by_platform", {}),
+        # Por tipo de fuente
+        "by_source_type": stats.get("by_source_type", {}),
+        # Por medio de noticias
+        "by_news_source": stats.get("by_news_source", {}),
+    }
+
+    db = get_db()
+    if db is not None:
+        try:
+            # Upsert por fecha — actualiza el snapshot del dia pero nunca borra dias anteriores
+            await db["social_metrics_history"].update_one(
+                {"date": date_str},
+                {"$set": snapshot},
+                upsert=True,
+            )
+            return
+        except Exception:
+            pass
+
+    # JSON fallback — archivo inmutable por dia
+    directory = _ensure_dir("metrics_history")
+    filepath = directory / f"{date_str}.json"
+    _save_json(filepath, snapshot)
+
+
+async def get_metrics_history_async(days: int = 365) -> list[dict]:
+    """Obtiene historial de metricas a largo plazo. Hasta 365 dias."""
+    db = get_db()
+    if db is not None:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+            cursor = db["social_metrics_history"].find(
+                {"date": {"$gte": cutoff}}, {"_id": 0}
+            ).sort("date", 1)
+            return await cursor.to_list(length=days)
+        except Exception:
+            pass
+
+    # JSON fallback
+    directory = _ensure_dir("metrics_history")
+    history = []
+    today = datetime.now(timezone.utc).date()
+    for i in range(days):
+        date = today - timedelta(days=i)
+        filepath = directory / f"{date.isoformat()}.json"
+        if filepath.exists():
+            data = _load_json_dict(filepath)
+            if data:
+                history.append(data)
+    history.sort(key=lambda d: d.get("date", ""))
+    return history
+
 
 def get_sentiment_history(days: int = 30) -> list[dict]:
     """Obtiene historial de sentimiento (sync). Lee JSON local.
@@ -336,7 +418,7 @@ def get_sentiment_history(days: int = 30) -> list[dict]:
     return _get_sentiment_json(days)
 
 
-async def get_sentiment_history_async(days: int = 30) -> list[dict]:
+async def get_sentiment_history_async(days: int = 365) -> list[dict]:
     """Obtiene historial de sentimiento. MongoDB primary, JSON fallback."""
     db = get_db()
     if db is not None:

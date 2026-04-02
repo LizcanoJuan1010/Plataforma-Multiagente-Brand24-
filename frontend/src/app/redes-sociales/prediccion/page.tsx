@@ -1,19 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RedesSocialesTabNav } from "@/components/redes-sociales/RedesSocialesTabNav";
 import type { NowcastResult, NowcastPrediction } from "@/types/social-media";
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from "recharts";
 import { Target, TrendingUp, TrendingDown, Minus, Info } from "lucide-react";
 
-const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
+import { CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
 
-const CANDIDATE_COLORS: Record<string, string> = {
-  clara_lopez: "#E53E3E", oscar_lizcano: "#DD6B20", raul_botero: "#D69E2E",
-  miguel_uribe: "#38A169", sondra_macollins: "#319795", ivan_cepeda: "#3182CE",
-  abelardo_espriella: "#5A67D8", claudia_lopez: "#805AD5", paloma_valencia: "#D53F8C",
-  sergio_fajardo: "#718096", roy_barreras: "#E53E3E", pipe_cordoba: "#2D3748",
-};
+const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
 const fmt = (n: number) =>
   n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
@@ -84,9 +78,7 @@ export default function PrediccionPage() {
   const candidateIds = Array.from(allCandidateIds);
 
   return (
-    <div className="space-y-0">
-      <RedesSocialesTabNav />
-      <div className="px-4 pb-6 space-y-6 animate-[fade-in-up_0.4s_ease-out]">
+    <div className="space-y-6">
         {/* Header */}
         <div>
           <h1 className="text-xl font-black text-campaign-text dark:text-white">Prediccion Electoral</h1>
@@ -278,7 +270,6 @@ export default function PrediccionPage() {
             )}
           </>
         )}
-      </div>
     </div>
   );
 }

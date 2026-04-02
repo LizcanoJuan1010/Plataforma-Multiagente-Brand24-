@@ -278,7 +278,7 @@ async def _collect_facebook_official(candidate_id: str, page_slug: str) -> list[
 
 async def _store_engagement_posts(db, posts: list[dict]):
     """Store engagement posts with upsert (update metrics on re-collection)."""
-    if not db or not posts:
+    if db is None or not posts:
         return
     for post in posts:
         try:
@@ -297,7 +297,7 @@ async def _store_engagement_posts(db, posts: list[dict]):
 
 async def _compute_daily_engagement_aggregates(db):
     """Compute daily engagement aggregates per candidate x platform."""
-    if not db:
+    if db is None:
         return
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 

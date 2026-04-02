@@ -211,33 +211,78 @@ def _format_alert_telegram(alert: dict) -> str:
 
 
 def _format_brief_telegram(brief_data: dict) -> str:
-    """Formatea resumen del brief para Telegram."""
+    """Formatea el informe de inteligencia estrategica para Telegram."""
     semaforo = brief_data.get("semaforo", "?")
     semaforo_emoji = {"verde": "🟢", "amarillo": "🟡", "rojo": "🔴"}.get(semaforo, "⚪")
     fecha = brief_data.get("fecha_generacion", "?")
+    dias = brief_data.get("dias_para_eleccion", "?")
 
-    resumen = brief_data.get("resumen_ejecutivo", "Sin resumen.")[:600]
+    # Frase del dia
+    frase = brief_data.get("frase_del_dia", "")
+    frase_text = f"\n💡 <i>\"{frase}\"</i>\n" if frase else ""
 
-    top_noticias = brief_data.get("top_noticias", [])[:3]
-    noticias_text = ""
-    if top_noticias:
-        noticias_text = "\n<b>Top Noticias:</b>\n"
-        for i, n in enumerate(top_noticias, 1):
-            titulo = n.get("titulo", "?") if isinstance(n, dict) else str(n)
-            noticias_text += f"  {i}. {titulo[:100]}\n"
+    # Pulso del dia (strategic analysis, not just summary)
+    pulso = brief_data.get("pulso_del_dia", brief_data.get("resumen_ejecutivo", "Sin analisis."))
+    # Truncate for Telegram but keep enough to be useful
+    pulso_truncated = pulso[:800] if pulso else ""
 
-    acciones = brief_data.get("acciones_recomendadas", [])[:3]
+    # Paloma analysis highlights
+    analisis = brief_data.get("analisis_paloma", {})
+    paloma_text = ""
+    if analisis:
+        fortalezas = analisis.get("fortalezas_detectadas", [])[:2]
+        debilidades = analisis.get("debilidades_detectadas", [])[:2]
+        oportunidades = analisis.get("oportunidades_inmediatas", [])[:2]
+
+        if fortalezas or debilidades or oportunidades:
+            paloma_text = "\n🕊️ <b>PALOMA HOY:</b>\n"
+            for f in fortalezas:
+                paloma_text += f"  ✅ {f[:100]}\n"
+            for d in debilidades:
+                paloma_text += f"  ⚠️ {d[:100]}\n"
+            for o in oportunidades:
+                paloma_text += f"  💡 {o[:100]}\n"
+
+    # Battle of narratives
+    narrativa = brief_data.get("batalla_de_narrativas", {})
+    narrativa_text = ""
+    if narrativa and narrativa.get("narrativa_dominante_hoy"):
+        narrativa_text = (
+            f"\n📢 <b>NARRATIVA:</b> {narrativa['narrativa_dominante_hoy'][:120]}\n"
+            f"   Controla: {narrativa.get('quien_la_controla', 'N/A')[:60]}\n"
+        )
+        if narrativa.get("recomendacion_narrativa"):
+            narrativa_text += f"   → {narrativa['recomendacion_narrativa'][:120]}\n"
+
+    # Top strategic actions (urgent ones first)
+    acciones = brief_data.get("acciones_estrategicas", brief_data.get("acciones_recomendadas", []))[:4]
     acciones_text = ""
     if acciones:
-        acciones_text = "\n<b>Acciones:</b>\n"
+        acciones_text = "\n⚡ <b>ACCIONES ESTRATEGICAS:</b>\n"
         for i, a in enumerate(acciones, 1):
-            accion_str = a if isinstance(a, str) else str(a)
-            acciones_text += f"  {i}. {accion_str[:100]}\n"
+            if isinstance(a, dict):
+                urg = a.get("urgencia", "")
+                urg_emoji = {"inmediata": "🔴", "hoy": "🟠", "esta_semana": "🔵"}.get(urg, "")
+                acciones_text += f"  {i}. {urg_emoji} [{a.get('responsable', 'equipo').upper()}] {a.get('accion', '')[:120]}\n"
+            else:
+                acciones_text += f"  {i}. {str(a)[:120]}\n"
+
+    # Crisis level
+    crisis = brief_data.get("prediccion_crisis", {})
+    crisis_text = ""
+    if crisis:
+        nivel = crisis.get("nivel_alerta", "verde")
+        nivel_emoji = {"verde": "🟢", "amarillo": "🟡", "naranja": "🟠", "rojo": "🔴"}.get(nivel, "⚪")
+        crisis_text = f"\n🔮 <b>CRISIS:</b> {nivel_emoji} {nivel.upper()} — {crisis.get('resumen_nivel', '')[:150]}\n"
 
     return (
-        f"{semaforo_emoji} <b>BRIEFING DIARIO — {fecha}</b>\n\n"
-        f"{resumen}\n"
-        f"{noticias_text}"
-        f"{acciones_text}\n"
-        f"<i>PDF adjunto a continuacion</i>"
+        f"{semaforo_emoji} <b>INTELIGENCIA ESTRATEGICA — {fecha}</b>\n"
+        f"📅 {dias} dias para la eleccion\n"
+        f"{frase_text}\n"
+        f"<b>PULSO DEL DIA:</b>\n{pulso_truncated}\n"
+        f"{paloma_text}"
+        f"{narrativa_text}"
+        f"{acciones_text}"
+        f"{crisis_text}\n"
+        f"📄 <i>Informe completo en PDF adjunto</i>"
     )

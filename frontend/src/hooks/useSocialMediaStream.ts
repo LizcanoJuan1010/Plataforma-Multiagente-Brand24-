@@ -14,7 +14,7 @@ export function useSocialMediaStream(enabled = true) {
       const comment: SocialComment = JSON.parse(data);
       setComments((prev) => {
         const updated = [comment, ...prev];
-        return updated.slice(0, 200); // Mantener max 200 en memoria
+        return updated.slice(0, 1000); // Buffer amplio para volumen alto
       });
     } catch {
       // Ignorar mensajes malformados

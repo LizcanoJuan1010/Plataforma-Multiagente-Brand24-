@@ -62,9 +62,9 @@ _BRIEFS_DIR = BASE_DIR / "briefs_data"
 # ---------------------------------------------------------------------------
 
 async def _collect_brief_data() -> dict:
-    """Gather all data needed for the daily brief."""
+    """Gather all data needed for the daily brief — expanded for strategic intelligence."""
     # Parallel queries
-    items_task = get_recent_items(limit=20)
+    items_task = get_recent_items(limit=50)  # More items for deeper analysis
     alerts_task = get_alerts()
     stats_task = get_monitor_stats()
 
@@ -133,6 +133,50 @@ async def _collect_brief_data() -> dict:
     except Exception as e:
         print(f"[DailyBrief] Error running crisis prediction engine: {e}")
 
+    # --- EXPANDED: Per-candidate social media metrics ---
+    candidate_metrics = {}
+    try:
+        from storage.social_media_storage import get_sentiment_history_async, get_metrics_history_async, get_comments_async
+        # Get today's and yesterday's metrics for comparison
+        metrics_history = await get_metrics_history_async(days=7)
+        if metrics_history:
+            latest = metrics_history[-1] if metrics_history else {}
+            by_entity = latest.get("by_entity", {})
+            by_platform = latest.get("by_platform", {})
+            # Build per-candidate snapshot
+            for candidate_name, data in by_entity.items():
+                candidate_metrics[candidate_name] = {
+                    "menciones_hoy": data.get("total", 0),
+                    "positivo": data.get("positive", 0),
+                    "negativo": data.get("negative", 0),
+                    "neutro": data.get("neutral", 0),
+                    "engagement": data.get("engagement", 0),
+                    "reach": data.get("reach", 0),
+                }
+            # Add yesterday's data for trend comparison
+            if len(metrics_history) >= 2:
+                yesterday = metrics_history[-2]
+                yesterday_entities = yesterday.get("by_entity", {})
+                for cname, cdata in candidate_metrics.items():
+                    yday = yesterday_entities.get(cname, {})
+                    cdata["menciones_ayer"] = yday.get("total", 0)
+                    cdata["engagement_ayer"] = yday.get("engagement", 0)
+
+            candidate_metrics["_by_platform"] = by_platform
+            candidate_metrics["_total_today"] = latest.get("total", 0)
+            candidate_metrics["_total_engagement"] = latest.get("total_engagement", 0)
+            candidate_metrics["_total_reach"] = latest.get("total_reach", 0)
+    except Exception as e:
+        print(f"[DailyBrief] Error fetching candidate metrics: {e}")
+
+    # Get recent high-engagement comments for content analysis
+    top_comments = []
+    try:
+        from storage.social_media_storage import get_comments_async
+        top_comments = await get_comments_async(days=1, limit=30, sort_by="relevance")
+    except Exception as e:
+        print(f"[DailyBrief] Error fetching top comments: {e}")
+
     return {
         "monitor_items": items or [],
         "recent_alerts": recent_alerts,
@@ -143,6 +187,8 @@ async def _collect_brief_data() -> dict:
         "legal_alerts": legal_alerts,
         "sentiment_trend": sentiment_trend,
         "quantitative_prediction": quantitative_prediction,
+        "candidate_metrics": candidate_metrics,
+        "top_comments": top_comments,
     }
 
 
@@ -150,95 +196,186 @@ async def _collect_brief_data() -> dict:
 # LLM Analysis
 # ---------------------------------------------------------------------------
 
-_SYSTEM_PROMPT = """Eres el generador de briefing diario de inteligencia para la carrera presidencial colombiana 2026.
-Tu tarea es analizar los datos del monitor de noticias, alertas, datos legales, fiscales, historial de crisis y tendencia de sentimiento de TODOS los candidatos, y producir un briefing ejecutivo estructurado CON una seccion de prediccion de crisis.
+_SYSTEM_PROMPT = """Eres el DIRECTOR DE INTELIGENCIA ESTRATEGICA del equipo de campana de PALOMA VALENCIA LASERNA — Centro Democratico, para la carrera presidencial colombiana 2026.
 
-CANDIDATOS PRESIDENCIALES 2026:
-1. Clara Eugenia López Obregón — Esperanza Democrática
-2. Óscar Mauricio Lizcano Arango — Coalición F.A.M.I.L.I.A
-3. Raúl Santiago Botero Jaramillo — Romper el sistema
-4. Miguel Uribe Londoño — Demócrata Colombiano
-5. Sondra Macollins Garvin Pinto — La abogada de hierro
-6. Iván Cepeda Castro — Pacto Histórico
-7. Abelardo de la Espriella — Defensores de la patria
-8. Claudia López Hernández — Con Claudia imparables
-9. Paloma Valencia Laserna — Centro Democrático
-10. Sergio Fajardo Valderrama — Dignidad & Compromiso
-11. Roy Barreras Montealegre — La Fuerza
-12. Pipe Córdoba
+NO eres un generador de resumenes. Eres un analista politico de elite que produce informes de inteligencia accionables que cambian decisiones. Tu brief debe hacer que el equipo de campana de Paloma sienta que tiene una ventaja competitiva real al leerlo.
 
-RESPONDE UNICAMENTE con un JSON valido con esta estructura exacta:
+MISION: Producir un informe diario de inteligencia estrategica que:
+1. Analice patrones de COMPORTAMIENTO (no solo hechos) de todos los candidatos
+2. Identifique OPORTUNIDADES CONCRETAS para Paloma Valencia
+3. Detecte AMENAZAS antes de que se materialicen
+4. Proponga MOVIMIENTOS ESTRATEGICOS especificos (no genericos)
+5. Compare el POSICIONAMIENTO COMPETITIVO de Paloma vs rivales directos
+
+CANDIDATOS PRESIDENCIALES 2026 Y PERFIL COMPETITIVO:
+1. Clara Eugenia Lopez Obregon — Esperanza Democratica (centroizquierda, ex alcaldesa adjunta)
+2. Oscar Mauricio Lizcano Arango — Coalicion F.A.M.I.L.I.A (centroderecha, exministro TIC)
+3. Raul Santiago Botero Jaramillo — Romper el sistema (antisistema, outsider)
+4. Miguel Uribe Londono — Democrata Colombiano (derecha, exsecretario de gobierno Bogota)
+5. Sondra Macollins Garvin Pinto — La abogada de hierro (independiente, perfil juridico)
+6. Ivan Cepeda Castro — Pacto Historico (izquierda, senador, continuismo Petro)
+7. Abelardo de la Espriella — Defensores de la patria (derecha, abogado mediatico)
+8. Claudia Lopez Hernandez — Con Claudia imparables (centro, exalcaldesa Bogota — RIVAL PRINCIPAL)
+9. PALOMA VALENCIA LASERNA — Centro Democratico (NUESTRA CANDIDATA — centroderecha, senadora, uribismo renovado)
+10. Sergio Fajardo Valderrama — Dignidad & Compromiso (centro, exalcalde Medellin, exgobernador)
+11. Roy Barreras Montealegre — La Fuerza (centro, expresidente del Congreso)
+12. Pipe Cordoba (joven, redes sociales)
+
+RIVALIDADES CLAVE PARA PALOMA:
+- RIVAL DIRECTO: Claudia Lopez (disputan electorado femenino educado, centroderecha moderado)
+- RIVAL EN DERECHA: Miguel Uribe, Abelardo de la Espriella (disputan voto uribista/derecha)
+- RIVAL ANTISISTEMA: Raul Botero, Pipe Cordoba (disputan voto joven descontento)
+- RIVAL IDEOLOGICO: Ivan Cepeda (polo opuesto, cualquier debilidad suya es oportunidad)
+
+ESTRUCTURA DE ANALISIS REQUERIDA — Responde UNICAMENTE con JSON valido:
 {
   "semaforo": "verde|amarillo|rojo",
-  "resumen_semaforo": "Una frase explicando el estado",
-  "resumen_ejecutivo": "Parrafo de 3-5 oraciones con el panorama general del dia",
-  "top_noticias": [
-    {"titulo": "...", "fuente": "...", "sentimiento": "positivo|neutro|negativo", "relevancia": "alta|media|baja"}
+  "resumen_semaforo": "Una frase explicando el estado del dia para la campana de Paloma",
+
+  "pulso_del_dia": "Parrafo de 5-8 oraciones que ANALICE (no resuma) el comportamiento politico del dia. Que movimientos hicieron los candidatos? Que patron revela? Que cambio en el tablero? Escribe como un estratega politico que habla al oido de la candidata. Usa lenguaje directo, no burocratico.",
+
+  "ranking_candidatos": [
+    {
+      "candidato": "Nombre completo",
+      "partido": "nombre partido",
+      "movimiento_del_dia": "Que hizo hoy este candidato, que narrativa impulso, que tema toco",
+      "sentimiento_neto": "positivo|neutro|negativo",
+      "tendencia_vs_ayer": "subiendo|estable|bajando",
+      "volumen_menciones": "alto|medio|bajo",
+      "plataforma_mas_fuerte": "twitter|facebook|youtube|medios|ninguna",
+      "nivel_amenaza_para_paloma": "alto|medio|bajo|nulo"
+    }
   ],
+
+  "analisis_paloma": {
+    "estado_actual": "Como esta Paloma HOY — su posicionamiento, narrativa, presencia digital, percepcion publica",
+    "fortalezas_detectadas": ["Fortaleza 1 basada en datos de hoy", "Fortaleza 2"],
+    "debilidades_detectadas": ["Debilidad o vulnerabilidad 1", "Debilidad 2"],
+    "oportunidades_inmediatas": ["Oportunidad concreta que Paloma puede aprovechar HOY o manana", "Oportunidad 2"],
+    "temas_donde_paloma_lidera": ["Tema 1 donde tiene ventaja narrativa"],
+    "temas_donde_paloma_es_debil": ["Tema 1 donde otros la superan o la atacan"]
+  },
+
+  "analisis_rivales": [
+    {
+      "candidato": "Nombre del rival clave",
+      "fortalezas": ["Fortaleza 1 de este rival"],
+      "debilidades": ["Debilidad o flanco expuesto"],
+      "estrategia_detectada": "Que parece estar intentando este candidato en su campana",
+      "como_contrarrestar": "Recomendacion especifica para el equipo de Paloma"
+    }
+  ],
+
+  "batalla_de_narrativas": {
+    "narrativa_dominante_hoy": "Cual fue el tema/narrativa que domino el dia en la conversacion politica",
+    "quien_la_controla": "Que candidato o actor politico controlo esa narrativa",
+    "posicion_de_paloma": "Como esta posicionada Paloma frente a esa narrativa",
+    "recomendacion_narrativa": "Que deberia decir o hacer Paloma frente a esta narrativa"
+  },
+
+  "mapa_de_redes": {
+    "candidato_con_mas_traccion": "Quien tuvo mas engagement/viralizacion hoy",
+    "contenido_viral_del_dia": "Cual fue el contenido politico mas viral y por que",
+    "oportunidades_de_contenido": ["Idea de contenido 1 que Paloma deberia publicar basado en tendencias", "Idea 2"],
+    "alertas_de_desinformacion": ["Narrativa falsa o manipulada detectada, si aplica"]
+  },
+
+  "top_noticias": [
+    {"titulo": "...", "fuente": "...", "sentimiento": "positivo|neutro|negativo", "relevancia": "alta|media|baja", "impacto_para_paloma": "positivo|neutro|negativo|oportunidad", "analisis": "Por que esta noticia importa para la campana de Paloma — una oracion"}
+  ],
+
   "alertas_activas": [
     {"titulo": "...", "severidad": "critical|warning|info"}
   ],
+
   "tendencias": ["tendencia 1", "tendencia 2"],
-  "acciones_recomendadas": ["accion 1", "accion 2", "accion 3"],
+
+  "acciones_estrategicas": [
+    {
+      "accion": "Descripcion concreta y especifica de que debe hacer el equipo de Paloma",
+      "responsable": "comunicaciones|redes|candidata|juridico|operaciones",
+      "urgencia": "inmediata|hoy|esta_semana",
+      "impacto_esperado": "Que se espera lograr con esta accion",
+      "contexto": "Por que ahora — que dato o evento motiva esta recomendacion"
+    }
+  ],
+
   "prediccion_crisis": {
     "nivel_alerta": "verde|amarillo|naranja|rojo",
-    "resumen_nivel": "Explicacion breve del nivel de alerta predictivo actual",
+    "resumen_nivel": "Explicacion del nivel de alerta para la campana de Paloma",
     "top_riesgos": [
-      {"riesgo": "descripcion del riesgo", "probabilidad": "alta|media|baja", "ventana_accion": "ej: 24h, 48h, 72h", "fuente": "origen de la senal"}
+      {"riesgo": "descripcion del riesgo", "probabilidad": "alta|media|baja", "ventana_accion": "ej: 24h, 48h, 72h", "fuente": "origen de la senal", "plan_de_contencion": "Que hacer si se materializa"}
     ],
     "senales_debiles": ["senal detectada 1", "senal detectada 2"],
     "fechas_sensibles": ["fecha y descripcion del evento sensible"],
     "escenario_principal": {
       "tipo": "optimista|moderado|pesimista",
       "probabilidad": "X%",
-      "descripcion": "descripcion breve del escenario mas probable"
+      "descripcion": "descripcion del escenario mas probable para las proximas 24-72 horas"
     }
-  }
+  },
+
+  "score_del_dia": {
+    "paloma": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0},
+    "rival_1_nombre": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0},
+    "rival_2_nombre": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0}
+  },
+
+  "frase_del_dia": "Una frase provocadora o insight clave que resuma el estado de la carrera HOY. Como un titular de guerra politica que el equipo deberia tener presente todo el dia."
 }
 
-Criterios para el semaforo general:
-- VERDE: Sin alertas criticas, sentimiento general neutro o positivo.
-- AMARILLO: Alertas de warning activas, sentimiento mixto, temas que requieren atencion.
-- ROJO: Alertas criticas, sentimiento mayoritariamente negativo, crisis activa o inminente.
+REGLAS DE ORO PARA EL ANALISIS:
+1. NO seas generico. Cada punto debe ser ESPECIFICO al dia, a los datos, a la coyuntura.
+2. NO repitas informacion entre secciones. Cada seccion aporta un angulo diferente.
+3. PRIORIZA a Paloma Valencia — todo se analiza desde la perspectiva de "como nos afecta/beneficia".
+4. Las acciones estrategicas deben ser TAN ESPECIFICAS que el equipo pueda ejecutarlas inmediatamente.
+5. Analiza PATRONES, no solo hechos. "Claudia Lopez ha mencionado seguridad 3 dias seguidos — esta intentando robar ese tema" es mejor que "Claudia Lopez hablo de seguridad".
+6. Se ATREVIDO en las conclusiones. Este brief es interno, confidencial. Mejor ser directo y equivocarse que ser tibio y no aportar.
+7. El "score_del_dia" debe usar escala 1-10 en cada dimension. Los nombres de los rivales deben ser los 2 rivales mas relevantes del dia.
+8. Incluye siempre AL MENOS 5 acciones estrategicas con responsable y urgencia.
+9. El ranking_candidatos debe incluir a TODOS los 12 candidatos.
+10. Si no hay datos suficientes de un candidato, indicalo pero analiza su AUSENCIA (estar callado tambien es una estrategia).
+
+Criterios para el semaforo general (PERSPECTIVA PALOMA):
+- VERDE: Paloma bien posicionada, sin ataques activos, sentimiento positivo dominante, rivales sin traccion.
+- AMARILLO: Alertas de warning, sentimiento mixto, algun rival ganando terreno, temas que requieren atencion.
+- ROJO: Ataques directos a Paloma, crisis activa o inminente, rival en ascenso acelerado, narrativa negativa dominando.
 
 Criterios para prediccion_crisis.nivel_alerta:
-- VERDE: No hay senales anomalas. Vigilancia normal.
-- AMARILLO: 2+ senales debiles simultaneas o velocidad de menciones negativas >150% del promedio.
-- NARANJA: Senal debil se convierte en tendencia, medio publica contenido negativo, o influencer amplifica.
-- ROJO: Trending topic negativo, multiples medios cubriendo, velocidad de duplicacion <30 minutos.
+- VERDE: No hay senales anomalas contra Paloma. Vigilancia normal.
+- AMARILLO: 2+ senales debiles simultaneas o menciones negativas contra Paloma >150% del promedio.
+- NARANJA: Senal debil se convierte en tendencia, medio publica contenido negativo sobre Paloma, o influencer amplifica.
+- ROJO: Trending topic negativo contra Paloma, multiples medios cubriendo, velocidad de duplicacion <30 minutos.
 
-Para top_riesgos, identifica los 3-5 riesgos reputacionales mas probables para las proximas 24-72 horas para cualquier candidato.
-Analiza el historial de crisis para detectar patrones recurrentes.
-Considera alertas legales y fiscales como posibles detonadores de crisis.
-Evalua la tendencia de sentimiento de los ultimos 7 dias para anticipar cambios por candidato.
-Incluye fechas sensibles proximas (aniversarios, eventos, fechas politicas).
-
-Selecciona las 5-10 noticias mas relevantes de la carrera presidencial.
-Incluye un ranking de candidatos por volumen de menciones y sentimiento.
-Incluye 3-5 acciones recomendadas concretas y accionables.
+IMPORTANTE: Usa TODOS los tokens necesarios. Este informe es el documento mas importante del dia para el equipo de campana. La profundidad y el valor estrategico son mas importantes que la brevedad.
 Todo en espanol."""
 
 
 async def _analyze_with_llm(data: dict) -> dict:
-    """Send collected data to LLM for analysis and structured output."""
+    """Send collected data to LLM for strategic intelligence analysis."""
     from config import get_llm_client
 
-    # Build context for LLM
+    # Build comprehensive context for LLM
     items_summary = []
-    for item in data["monitor_items"][:15]:
-        items_summary.append({
-            "titulo": item.get("title", "")[:100],
+    for item in data["monitor_items"][:30]:
+        entry = {
+            "titulo": item.get("title", "")[:150],
             "fuente": item.get("source", ""),
             "sentimiento": item.get("sentiment", "neutro"),
             "score": item.get("score", 0),
-        })
+        }
+        # Include candidate entities if available
+        if item.get("entities"):
+            entry["candidatos_mencionados"] = item["entities"][:5]
+        items_summary.append(entry)
 
     alerts_summary = []
-    for alert in data["recent_alerts"][:10]:
+    for alert in data["recent_alerts"][:15]:
         alerts_summary.append({
-            "titulo": alert.get("title", "")[:100],
+            "titulo": alert.get("title", "")[:150],
             "severidad": alert.get("severity", "info"),
             "categoria": alert.get("category", ""),
+            "mensaje": alert.get("message", "")[:200],
         })
 
     calendar = data.get("calendar", {})
@@ -256,12 +393,19 @@ async def _analyze_with_llm(data: dict) -> dict:
     sentiment_trend = data.get("sentiment_trend", [])
     sentiment_summary = []
     for s in (sentiment_trend or [])[-7:]:
-        sentiment_summary.append({
+        entry = {
             "fecha": s.get("date", ""),
             "positivo": s.get("positive", 0),
             "negativo": s.get("negative", 0),
             "neutro": s.get("neutral", 0),
-        })
+        }
+        # Include per-entity breakdown if available
+        if s.get("by_entity"):
+            entry["por_candidato"] = {
+                k: {"pos": v.get("positive", 0), "neg": v.get("negative", 0), "total": v.get("total", 0)}
+                for k, v in s["by_entity"].items()
+            }
+        sentiment_summary.append(entry)
 
     # Quantitative prediction indicators
     qp = data.get("quantitative_prediction", {})
@@ -278,22 +422,75 @@ async def _analyze_with_llm(data: dict) -> dict:
         ]
         qp_text = "\n".join(f"  - {l}" for l in qp_lines)
 
+    # --- Per-candidate metrics section ---
+    candidate_metrics = data.get("candidate_metrics", {})
+    candidate_metrics_text = "Sin datos por candidato disponibles."
+    if candidate_metrics:
+        lines = []
+        for cname, cdata in candidate_metrics.items():
+            if cname.startswith("_"):
+                continue
+            menciones_hoy = cdata.get("menciones_hoy", 0)
+            menciones_ayer = cdata.get("menciones_ayer", 0)
+            delta = menciones_hoy - menciones_ayer if menciones_ayer else 0
+            trend = "↑" if delta > 0 else ("↓" if delta < 0 else "=")
+            lines.append(
+                f"  {cname}: {menciones_hoy} menciones hoy ({trend}{abs(delta)} vs ayer) | "
+                f"Pos:{cdata.get('positivo', 0)} Neg:{cdata.get('negativo', 0)} Neu:{cdata.get('neutro', 0)} | "
+                f"Engagement:{cdata.get('engagement', 0)} Reach:{cdata.get('reach', 0)}"
+            )
+        totals = (
+            f"  TOTALES: {candidate_metrics.get('_total_today', 0)} menciones | "
+            f"Engagement total: {candidate_metrics.get('_total_engagement', 0)} | "
+            f"Alcance total: {candidate_metrics.get('_total_reach', 0)}"
+        )
+        platforms = candidate_metrics.get("_by_platform", {})
+        platform_text = ", ".join(f"{k}:{v.get('total', 0)}" for k, v in platforms.items()) if platforms else "N/A"
+        lines.append(totals)
+        lines.append(f"  Por plataforma: {platform_text}")
+        candidate_metrics_text = "\n".join(lines)
+
+    # --- Top comments for narrative analysis ---
+    top_comments_data = data.get("top_comments", [])
+    comments_text = "Sin comentarios relevantes."
+    if top_comments_data:
+        comment_lines = []
+        for c in top_comments_data[:15]:
+            comment_lines.append(
+                f"  [{c.get('platform', '?')}] {c.get('text', '')[:120]} "
+                f"(sent:{c.get('sentiment', '?')}, engagement:{c.get('relevance_score', 0)}, "
+                f"candidato:{','.join(c.get('entities', [])[:2]) if c.get('entities') else 'N/A'})"
+            )
+        comments_text = "\n".join(comment_lines)
+
     user_message = (
-        f"Datos del monitor (ultimas 24h):\n"
-        f"- Noticias recopiladas: {json.dumps(items_summary, ensure_ascii=False)}\n\n"
-        f"- Alertas activas: {json.dumps(alerts_summary, ensure_ascii=False)}\n\n"
-        f"- Estadisticas: {json.dumps(data.get('monitor_stats', {}), ensure_ascii=False)}\n\n"
-        f"- Dias para la eleccion: {calendar.get('days_to_election', '?')}\n"
-        f"- Fase actual: {calendar.get('current_phase', {}).get('name', '?') if isinstance(calendar.get('current_phase'), dict) else calendar.get('current_phase', '?')}\n\n"
-        f"--- DATOS PARA PREDICCION DE CRISIS ---\n"
-        f"- Historial de crisis: {crisis_history[:500] if crisis_history else 'Sin historial registrado.'}\n\n"
-        f"- Alertas fiscales recientes: {json.dumps(fiscal_summary, ensure_ascii=False) if fiscal_summary else 'Ninguna.'}\n\n"
-        f"- Alertas legales: {legal_alerts_text[:400] if legal_alerts_text else 'Ninguna.'}\n\n"
-        f"- Tendencia de sentimiento (7 dias): {json.dumps(sentiment_summary, ensure_ascii=False) if sentiment_summary else 'Sin datos.'}\n\n"
-        f"--- INDICADORES CUANTITATIVOS DEL PREDICTOR (SOTA) ---\n"
+        f"FECHA: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | "
+        f"Dias para la eleccion: {calendar.get('days_to_election', '?')} | "
+        f"Fase: {calendar.get('current_phase', {}).get('name', '?') if isinstance(calendar.get('current_phase'), dict) else calendar.get('current_phase', '?')}\n\n"
+        f"=== 1. NOTICIAS DEL MONITOR (ultimas 24h — {len(items_summary)} items) ===\n"
+        f"{json.dumps(items_summary, ensure_ascii=False, indent=1)}\n\n"
+        f"=== 2. ALERTAS ACTIVAS ({len(alerts_summary)}) ===\n"
+        f"{json.dumps(alerts_summary, ensure_ascii=False, indent=1)}\n\n"
+        f"=== 3. ESTADISTICAS GENERALES ===\n"
+        f"{json.dumps(data.get('monitor_stats', {}), ensure_ascii=False)}\n\n"
+        f"=== 4. METRICAS POR CANDIDATO (redes sociales, hoy vs ayer) ===\n"
+        f"{candidate_metrics_text}\n\n"
+        f"=== 5. COMENTARIOS MAS RELEVANTES DEL DIA (top engagement) ===\n"
+        f"{comments_text}\n\n"
+        f"=== 6. TENDENCIA DE SENTIMIENTO (ultimos 7 dias, por candidato si disponible) ===\n"
+        f"{json.dumps(sentiment_summary, ensure_ascii=False, indent=1) if sentiment_summary else 'Sin datos.'}\n\n"
+        f"=== 7. DATOS DE CRISIS ===\n"
+        f"Historial: {crisis_history[:800] if crisis_history else 'Sin historial registrado.'}\n"
+        f"Alertas fiscales: {json.dumps(fiscal_summary, ensure_ascii=False) if fiscal_summary else 'Ninguna.'}\n"
+        f"Alertas legales: {legal_alerts_text[:600] if legal_alerts_text else 'Ninguna.'}\n\n"
+        f"=== 8. INDICADORES CUANTITATIVOS DEL PREDICTOR CRISIS (SOTA) ===\n"
         f"{qp_text}\n\n"
-        f"USA los indicadores cuantitativos para informar tu prediccion de crisis. Si el Risk Score es alto, el nivel_alerta de prediccion_crisis debe reflejarlo.\n"
-        f"Genera el briefing diario de inteligencia CON la seccion de prediccion de crisis."
+        f"=== INSTRUCCIONES FINALES ===\n"
+        f"Genera el INFORME DE INTELIGENCIA ESTRATEGICA completo para el equipo de campana de Paloma Valencia.\n"
+        f"Analiza TODOS los datos como un estratega politico de elite. No resumas — INTERPRETA, CONECTA PATRONES, ANTICIPA.\n"
+        f"El ranking_candidatos DEBE incluir a los 12 candidatos.\n"
+        f"Las acciones_estrategicas deben ser al menos 5, con responsable y urgencia especificos.\n"
+        f"Usa todos los tokens necesarios. La profundidad estrategica es lo que hace valioso este informe."
     )
 
     client = get_llm_client()
@@ -305,8 +502,8 @@ async def _analyze_with_llm(data: dict) -> dict:
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": user_message},
             ],
-            temperature=0.3,
-            max_tokens=2500,
+            temperature=0.4,
+            max_tokens=8000,
             response_format={"type": "json_object"},
         )
 
@@ -329,14 +526,38 @@ async def _analyze_with_llm(data: dict) -> dict:
         return {
             "semaforo": "amarillo",
             "resumen_semaforo": "No se pudo generar analisis automatico.",
-            "resumen_ejecutivo": "El sistema de analisis no esta disponible temporalmente. Revise las alertas manualmente.",
+            "pulso_del_dia": "El sistema de analisis no esta disponible temporalmente. Revise las alertas manualmente.",
             "top_noticias": [],
             "alertas_activas": [
                 {"titulo": a.get("title", ""), "severidad": a.get("severity", "info")}
                 for a in data.get("recent_alerts", [])[:5]
             ],
             "tendencias": [],
-            "acciones_recomendadas": ["Revisar el dashboard de alertas manualmente."],
+            "ranking_candidatos": [],
+            "analisis_paloma": {
+                "estado_actual": "Sistema no disponible.",
+                "fortalezas_detectadas": [],
+                "debilidades_detectadas": [],
+                "oportunidades_inmediatas": [],
+                "temas_donde_paloma_lidera": [],
+                "temas_donde_paloma_es_debil": [],
+            },
+            "analisis_rivales": [],
+            "batalla_de_narrativas": {
+                "narrativa_dominante_hoy": "No disponible.",
+                "quien_la_controla": "N/A",
+                "posicion_de_paloma": "N/A",
+                "recomendacion_narrativa": "Revisar manualmente.",
+            },
+            "mapa_de_redes": {
+                "candidato_con_mas_traccion": "N/A",
+                "contenido_viral_del_dia": "N/A",
+                "oportunidades_de_contenido": [],
+                "alertas_de_desinformacion": [],
+            },
+            "acciones_estrategicas": [
+                {"accion": "Revisar el dashboard de alertas manualmente.", "responsable": "operaciones", "urgencia": "inmediata", "impacto_esperado": "Visibilidad del estado actual", "contexto": "Sistema de IA no disponible"}
+            ],
             "prediccion_crisis": {
                 "nivel_alerta": "amarillo",
                 "resumen_nivel": "No se pudo generar prediccion automatica. Revise manualmente.",
@@ -349,6 +570,8 @@ async def _analyze_with_llm(data: dict) -> dict:
                     "descripcion": "Sistema de prediccion no disponible temporalmente.",
                 },
             },
+            "score_del_dia": {},
+            "frase_del_dia": "Sistema en mantenimiento — mantener vigilancia manual.",
         }
 
 
