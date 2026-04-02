@@ -180,8 +180,8 @@ export default function EngagementPage() {
                   tick={{ fontSize: 11, fill: "#718096" }}
                 />
                 <Tooltip
-                  formatter={(value: number) =>
-                    metric === "avg_engagement_rate" ? value.toFixed(2) + "%" : fmt(value)
+                  formatter={(value) =>
+                    metric === "avg_engagement_rate" ? Number(value).toFixed(2) + "%" : fmt(Number(value))
                   }
                   contentStyle={{
                     backgroundColor: "#162036",
@@ -263,7 +263,7 @@ export default function EngagementPage() {
                       fontSize: "12px",
                       color: "#fff",
                     }}
-                    formatter={(value: number) => fmt(value)}
+                    formatter={((value: any) => fmt(Number(value))) as any}
                   />
                   <Legend wrapperStyle={{ fontSize: "11px" }} />
                   <Line type="monotone" dataKey="likes" stroke="#E53E3E" strokeWidth={2} dot={false} name="Likes" />

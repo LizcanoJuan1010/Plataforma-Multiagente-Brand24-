@@ -209,9 +209,9 @@ export default function PrediccionPage() {
                         fontSize: "12px",
                         color: "#fff",
                       }}
-                      formatter={(value: number, name: string) => [
-                        value.toFixed(1) + "%",
-                        name.replace(/_/g, " "),
+                      formatter={(value, name) => [
+                        Number(value).toFixed(1) + "%",
+                        String(name).replace(/_/g, " "),
                       ]}
                     />
                     <Legend

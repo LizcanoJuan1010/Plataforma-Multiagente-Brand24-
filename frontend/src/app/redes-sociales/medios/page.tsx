@@ -159,7 +159,7 @@ export default function MediosPage() {
                       tick={{ fontSize: 11, fill: "#718096" }}
                     />
                     <Tooltip
-                      formatter={(value: number) => value.toFixed(1) + "%"}
+                      formatter={(value) => Number(value).toFixed(1) + "%"}
                       contentStyle={{
                         backgroundColor: "#162036",
                         border: "1px solid #1e3054",
