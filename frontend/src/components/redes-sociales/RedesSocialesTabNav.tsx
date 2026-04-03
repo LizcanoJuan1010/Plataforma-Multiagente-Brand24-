@@ -2,11 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { AtSign, Search, MessageSquare, Settings } from "lucide-react";
+import { AtSign, Search, Users, MessageSquare, Settings, TrendingUp, Mic } from "lucide-react";
 
 const tabs = [
   { href: "/redes-sociales", icon: AtSign, label: "Dashboard", exact: true },
   { href: "/redes-sociales/menciones", icon: Search, label: "Menciones" },
+  { href: "/redes-sociales/influencers", icon: Users, label: "Influencers" },
+  { href: "/redes-sociales/engagement", icon: TrendingUp, label: "Engagement" },
+  { href: "/redes-sociales/entrevistas", icon: Mic, label: "Entrevistas" },
   { href: "/redes-sociales/respuestas", icon: MessageSquare, label: "Respuestas" },
   { href: "/redes-sociales/configuracion", icon: Settings, label: "Config" },
 ];

@@ -2,7 +2,7 @@
 
 import {
   Globe, Twitter, Instagram, Facebook, Music, Youtube, Linkedin,
-  Newspaper, Calendar,
+  Newspaper, Calendar, PenTool, MessageCircle,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -21,6 +21,8 @@ const platforms: PlatformConfig[] = [
   { key: "tiktok", label: "TikTok", icon: Music, color: "#00F2EA" },
   { key: "youtube", label: "YouTube", icon: Youtube, color: "#FF0000" },
   { key: "linkedin", label: "LinkedIn", icon: Linkedin, color: "#0A66C2" },
+  { key: "blog", label: "Blogs", icon: PenTool, color: "#F97316" },
+  { key: "forum", label: "Foros", icon: MessageCircle, color: "#06B6D4" },
   { key: "news", label: "Noticias", icon: Newspaper, color: "#8B5CF6" },
 ];
 

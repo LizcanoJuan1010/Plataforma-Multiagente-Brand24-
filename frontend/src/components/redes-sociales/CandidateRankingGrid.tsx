@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { Crown, TrendingUp, TrendingDown, Medal, Star, Trophy } from "lucide-react";
-import { CANDIDATE_COLORS } from "./CandidateSelector";
+import { CANDIDATE_COLORS, ALL_CANDIDATE_IDS } from "./CandidateSelector";
 import type { SocialComment } from "@/types/social-media";
 
 interface CandidateStats {
@@ -38,12 +38,7 @@ const CANDIDATE_PARTIES: Record<string, string> = {
   pipe_cordoba: "Independiente",
 };
 
-const CANDIDATE_IDS = [
-  "clara_lopez", "oscar_lizcano", "raul_botero", "miguel_uribe",
-  "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
-  "claudia_lopez", "paloma_valencia", "sergio_fajardo",
-  "roy_barreras", "pipe_cordoba",
-];
+const CANDIDATE_IDS = ALL_CANDIDATE_IDS;
 
 const RANK_ICONS = [Crown, Trophy, Medal];
 const RANK_MEDAL_COLORS = ["#F59E0B", "#94A3B8", "#CD7F32"];

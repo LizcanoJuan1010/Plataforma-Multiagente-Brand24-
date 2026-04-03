@@ -434,3 +434,76 @@ class PoliticalProfiler:
             else:
                 result[rid] = None
         return result
+
+    async def enrich_with_social_data(
+        self, profile: dict, candidate_id: str
+    ) -> dict:
+        """Enrich a profile with social media metrics from collected comments."""
+        try:
+            from storage.social_media_storage import get_comments_async
+            from handlers.social_media_handler import extract_word_frequencies
+
+            # Get 7-day and 30-day comments
+            comments_7d = await get_comments_async(days=7, candidate=candidate_id, limit=10000)
+            comments_30d = await get_comments_async(days=30, candidate=candidate_id, limit=10000)
+
+            def _social_stats(comments):
+                total = len(comments)
+                pos = sum(1 for c in comments if c.get("sentiment") == "positive")
+                neg = sum(1 for c in comments if c.get("sentiment") == "negative")
+                reach = sum(c.get("reach_estimate", 0) for c in comments)
+                engagement = sum(c.get("engagement_score", 0) for c in comments)
+                return {
+                    "mention_count": total,
+                    "positive_count": pos,
+                    "negative_count": neg,
+                    "avg_sentiment": round(pos / total, 3) if total else 0,
+                    "total_reach": reach,
+                    "total_engagement": engagement,
+                }
+
+            # Top supporters (most positive mentions)
+            pos_by_author: dict[str, int] = {}
+            neg_by_author: dict[str, int] = {}
+            for c in comments_30d:
+                author = c.get("author", "?")
+                if author in ("?", "desconocido"):
+                    continue
+                if c.get("sentiment") == "positive":
+                    pos_by_author[author] = pos_by_author.get(author, 0) + 1
+                elif c.get("sentiment") == "negative":
+                    neg_by_author[author] = neg_by_author.get(author, 0) + 1
+
+            top_supporters = sorted(pos_by_author.items(), key=lambda x: x[1], reverse=True)[:5]
+            top_detractors = sorted(neg_by_author.items(), key=lambda x: x[1], reverse=True)[:5]
+
+            # Key themes
+            themes = extract_word_frequencies(comments_30d, limit=15)
+
+            # Presence score
+            presence_score = 0
+            try:
+                db = get_db()
+                if db is not None:
+                    doc = await db["presence_scores"].find_one(
+                        {"candidate_id": candidate_id},
+                        sort=[("date", -1)],
+                    )
+                    if doc:
+                        presence_score = doc.get("score", 0)
+            except Exception:
+                pass
+
+            profile["social_metrics"] = {
+                "stats_7d": _social_stats(comments_7d),
+                "stats_30d": _social_stats(comments_30d),
+                "top_supporters": [{"author": a, "count": c} for a, c in top_supporters],
+                "top_detractors": [{"author": a, "count": c} for a, c in top_detractors],
+                "key_themes": themes,
+                "presence_score": presence_score,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        except Exception as e:
+            profile["social_metrics"] = {"error": str(e)}
+
+        return profile

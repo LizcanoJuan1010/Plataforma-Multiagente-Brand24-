@@ -1,7 +1,7 @@
 "use client";
 
 import type { SocialComment } from "@/types/social-media";
-import { ExternalLink, AlertTriangle } from "lucide-react";
+import { ExternalLink, AlertTriangle, Heart, Eye, Share2 } from "lucide-react";
 import { CANDIDATE_COLORS } from "./CandidateSelector";
 
 const platformColors: Record<string, string> = {
@@ -11,6 +11,9 @@ const platformColors: Record<string, string> = {
   tiktok: "#000000",
   youtube: "#FF0000",
   linkedin: "#0A66C2",
+  blog: "#F97316",
+  forum: "#06B6D4",
+  news: "#8B5CF6",
   unknown: "#6B7280",
 };
 
@@ -21,6 +24,9 @@ const platformLabels: Record<string, string> = {
   tiktok: "TikTok",
   youtube: "YouTube",
   linkedin: "LinkedIn",
+  blog: "Blog",
+  forum: "Foro",
+  news: "Noticias",
   unknown: "Web",
 };
 
@@ -98,9 +104,27 @@ export function CommentCard({ comment, onGenerateResponse }: CommentCardProps) {
 
       {/* Footer */}
       <div className="flex items-center justify-between mt-3 pt-2 border-t border-gray-100 dark:border-[#1e3054]">
-        <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
-          {new Date(comment.timestamp).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" })}
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
+            {new Date(comment.timestamp).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" })}
+          </span>
+          {/* Engagement metrics */}
+          {(comment.likes ?? 0) > 0 && (
+            <span className="flex items-center gap-0.5 text-[10px] text-campaign-text-sec dark:text-slate-500">
+              <Heart size={10} /> {comment.likes}
+            </span>
+          )}
+          {(comment.views ?? 0) > 0 && (
+            <span className="flex items-center gap-0.5 text-[10px] text-campaign-text-sec dark:text-slate-500">
+              <Eye size={10} /> {(comment.views ?? 0) > 1000 ? `${((comment.views ?? 0) / 1000).toFixed(1)}K` : comment.views}
+            </span>
+          )}
+          {(comment.shares ?? 0) > 0 && (
+            <span className="flex items-center gap-0.5 text-[10px] text-campaign-text-sec dark:text-slate-500">
+              <Share2 size={10} /> {comment.shares}
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2">
           {comment.url && (
             <a

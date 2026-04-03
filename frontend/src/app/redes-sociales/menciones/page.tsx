@@ -4,25 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Users } from "lucide-react";
 import { PlatformFilterBar } from "@/components/redes-sociales/PlatformFilterBar";
 import { SourceTypeFilter } from "@/components/redes-sociales/SourceTypeFilter";
-import { CandidateSelector } from "@/components/redes-sociales/CandidateSelector";
+import { CandidateSelector, ALL_CANDIDATE_IDS, CANDIDATE_LABELS } from "@/components/redes-sociales/CandidateSelector";
 import { CommentCard } from "@/components/redes-sociales/CommentCard";
 import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
 import type { SocialComment } from "@/types/social-media";
-
-const ALL_CANDIDATE_IDS = [
-  "paloma_valencia", "clara_lopez", "oscar_lizcano", "raul_botero",
-  "miguel_uribe", "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
-  "claudia_lopez", "sergio_fajardo", "roy_barreras", "pipe_cordoba",
-];
-
-const FALLBACK_LABELS: Record<string, string> = {
-  paloma_valencia: "Paloma Valencia", clara_lopez: "Clara Lopez",
-  oscar_lizcano: "Oscar Lizcano", raul_botero: "Raul Botero",
-  miguel_uribe: "Miguel Uribe", sondra_macollins: "Sondra Macollins",
-  ivan_cepeda: "Ivan Cepeda", abelardo_espriella: "Abelardo Espriella",
-  claudia_lopez: "Claudia Lopez", sergio_fajardo: "Sergio Fajardo",
-  roy_barreras: "Roy Barreras", pipe_cordoba: "Pipe Cordoba",
-};
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
@@ -39,6 +24,7 @@ export default function MencionesPage() {
   const [selectedPlatform, setSelectedPlatform] = useState("all");
   const [sentiment, setSentiment] = useState("all");
   const [days, setDays] = useState(7);
+  const [sortBy, setSortBy] = useState<"relevance" | "recent">("relevance");
 
   // Source type / news filtering
   const [sourceType, setSourceType] = useState<"all" | "social" | "news">("all");
@@ -61,6 +47,7 @@ export default function MencionesPage() {
       platform: selectedPlatform,
       sentiment,
       limit: "500",
+      sort_by: sortBy,
     });
     if (effectiveSourceType !== "all") params.set("source_type", effectiveSourceType);
     if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
@@ -70,7 +57,7 @@ export default function MencionesPage() {
       .then((r) => r.json())
       .then((data) => setStoredComments(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper]);
+  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper, sortBy]);
 
   // Fetch candidates list (once)
   useEffect(() => {
@@ -142,7 +129,7 @@ export default function MencionesPage() {
   const candidateFilterOptions = useMemo(() => {
     const opts: Record<string, string> = {};
     for (const id of ALL_CANDIDATE_IDS) {
-      opts[id] = candidates[id] || FALLBACK_LABELS[id] || id;
+      opts[id] = candidates[id] || CANDIDATE_LABELS[id] || id;
     }
     return opts;
   }, [candidates]);
@@ -244,8 +231,30 @@ export default function MencionesPage() {
         })}
       </div>
 
-      {/* Results count */}
-      <div className="flex items-center gap-2">
+      {/* Sort toggle + Results count */}
+      <div className="flex items-center gap-4">
+        <div className="flex items-center gap-1 bg-gray-100 dark:bg-[#0f1729] rounded-lg p-0.5">
+          <button
+            onClick={() => setSortBy("relevance")}
+            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+              sortBy === "relevance"
+                ? "bg-white dark:bg-[#1e3054] text-campaign-text dark:text-white shadow-sm"
+                : "text-campaign-text-sec dark:text-slate-500 hover:text-campaign-text dark:hover:text-slate-300"
+            }`}
+          >
+            Mas relevantes
+          </button>
+          <button
+            onClick={() => setSortBy("recent")}
+            className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
+              sortBy === "recent"
+                ? "bg-white dark:bg-[#1e3054] text-campaign-text dark:text-white shadow-sm"
+                : "text-campaign-text-sec dark:text-slate-500 hover:text-campaign-text dark:hover:text-slate-300"
+            }`}
+          >
+            Mas recientes
+          </button>
+        </div>
         <span className="text-xs font-bold text-campaign-text-sec dark:text-slate-500">
           {allComments.length} menciones
         </span>

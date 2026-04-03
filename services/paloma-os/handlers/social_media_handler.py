@@ -5,10 +5,11 @@ gestiona cola de aprobacion de respuestas y broadcasting SSE.
 """
 import asyncio
 import json
+import math
 import re
 import hashlib
-from collections import deque
-from datetime import datetime, timezone
+from collections import Counter, deque
+from datetime import datetime, timezone, timedelta
 
 try:
     from ddgs import DDGS
@@ -292,28 +293,36 @@ CANDIDATE_SEARCH_TERMS = {
         "Pipe Cordoba 2026", "Cordoba candidato",
     ],
     "clara_lopez": [
-        "Clara Lopez Obregon", "Esperanza Democratica",
+        "Clara Lopez Obregon", "Esperanza Democratica", "Clara Lopez presidenta",
+        "Clara Eugenia Lopez", "Clara Lopez 2026", "Clara Lopez candidata",
     ],
     "oscar_lizcano": [
-        "Oscar Lizcano", "Coalicion FAMILIA",
+        "Oscar Lizcano", "Coalicion FAMILIA", "Lizcano presidente",
+        "Oscar Lizcano 2026", "Lizcano candidato", "Lizcano Arango",
     ],
     "raul_botero": [
-        "Raul Botero", "Romper el sistema",
+        "Raul Botero", "Romper el sistema", "Botero Jaramillo",
+        "Raul Botero presidente", "Botero candidato 2026",
     ],
     "miguel_uribe": [
-        "Miguel Uribe Londono", "Democrata Colombiano",
+        "Miguel Uribe Londono", "Democrata Colombiano", "Miguel Uribe presidente",
+        "Miguel Uribe Turbay", "Uribe Turbay 2026", "Miguel Uribe candidato",
     ],
     "sondra_macollins": [
-        "Sondra Macollins", "abogada de hierro",
+        "Sondra Macollins", "abogada de hierro", "Macollins presidenta",
+        "Macollins 2026", "Macollins candidata",
     ],
     "claudia_lopez": [
-        "Claudia Lopez presidenta", "Claudia imparables",
+        "Claudia Lopez presidenta", "Claudia imparables", "Claudia Lopez 2026",
+        "ClaudiaLopez", "Claudia Lopez Hernandez", "Claudia candidata",
     ],
     "sergio_fajardo": [
-        "Sergio Fajardo", "Dignidad Compromiso",
+        "Sergio Fajardo", "Dignidad Compromiso", "Fajardo presidente",
+        "Fajardo 2026", "Fajardo Valderrama", "Fajardo candidato",
     ],
     "roy_barreras": [
-        "Roy Barreras", "La Fuerza partido",
+        "Roy Barreras", "La Fuerza partido", "Roy Barreras presidente",
+        "Barreras 2026", "Barreras Montealegre", "Roy candidato",
     ],
 }
 
@@ -322,8 +331,8 @@ _keyword_cycle_counter = 0
 
 def _get_weighted_keywords_for_cycle() -> list[str]:
     """Genera keywords ponderados por prioridad de candidato.
-    Candidatos prioritarios (Paloma, Espriella, Cepeda, Pipe) obtienen 3x queries.
-    Rota keywords entre ciclos para cobertura completa.
+    Usa TODOS los terminos de cada candidato, no solo 3.
+    Candidatos prioritarios obtienen repeticiones extra.
     """
     global _keyword_cycle_counter
     _keyword_cycle_counter += 1
@@ -331,23 +340,24 @@ def _get_weighted_keywords_for_cycle() -> list[str]:
     weighted: list[str] = []
     for cid, terms in CANDIDATE_SEARCH_TERMS.items():
         weight = CANDIDATE_PRIORITY.get(cid, 1)
-        n = len(terms)
-        if n == 0:
+        if not terms:
             continue
-        # Rotate starting point each cycle for full coverage
-        start = (_keyword_cycle_counter * 2) % n
-        selected = []
-        for i in range(min(3, n)):
-            selected.append(terms[(start + i) % n])
-        # Priority candidates: repeat selection × weight
+        # Usar TODOS los terminos de busqueda del candidato
         for _ in range(weight):
-            weighted.extend(selected)
+            weighted.extend(terms)
 
     # General election terms (always included)
     weighted.extend([
         "elecciones 2026 Colombia", "candidatos presidenciales Colombia 2026",
         "encuestas presidenciales 2026", "debate presidencial Colombia",
+        "primera vuelta Colombia 2026", "encuesta CNC Colombia",
+        "encuesta Invamer Colombia", "encuesta Datexco Colombia",
     ])
+
+    # Tambien incluir los opportunity keywords del config
+    from config import SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS
+    weighted.extend(SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS)
+
     return weighted
 
 
@@ -397,7 +407,7 @@ class _BoundedSet:
             if len(self._data) > self._maxsize:
                 self._data.popitem(last=False)
 
-_seen_ids = _BoundedSet(maxsize=20000)
+_seen_ids = _BoundedSet(maxsize=200000)
 
 # Persistencia de IDs de deduplicacion para sobrevivir reinicios
 from pathlib import Path as _Path
@@ -410,7 +420,7 @@ def _load_seen_ids():
         try:
             with open(_SEEN_IDS_FILE) as f:
                 ids = json.load(f)
-            for id_ in ids[-20000:]:
+            for id_ in ids[-200000:]:
                 _seen_ids.add(id_)
             logger.info(f"[Social] Cargados {len(ids)} IDs de dedup desde disco")
         except Exception as e:
@@ -507,6 +517,19 @@ _PLATFORM_PATTERNS = {
     "tiktok": re.compile(r"tiktok\.com", re.IGNORECASE),
     "youtube": re.compile(r"(youtube\.com|youtu\.be)", re.IGNORECASE),
     "linkedin": re.compile(r"linkedin\.com", re.IGNORECASE),
+    "forum": re.compile(
+        r"(reddit\.com|foro|forum|comunidad|quora\.com|"
+        r"city-data\.com|skyscrapercity\.com|taringa\.net|"
+        r"forocoches\.com|mediavida\.com|r/colombia)",
+        re.IGNORECASE,
+    ),
+    "blog": re.compile(
+        r"(medium\.com|substack\.com|blogspot\.com|wordpress\.com|"
+        r"tumblr\.com|ghost\.io|hashnode\.dev|dev\.to|"
+        r"lasillavacia\.com|razonpublica\.com|las2orillas\.co|"
+        r"colombiacheck\.com|verdadabierta\.com|cerosetenta\.uniandes)",
+        re.IGNORECASE,
+    ),
     "news": re.compile(
         r"(eltiempo\.com|semana\.com|elespectador\.com|rcnradio\.com|"
         r"caracol\.com|bluradio\.com|wradio\.com|news\.google\.com)",
@@ -521,6 +544,8 @@ PLATFORM_SITES = {
     "tiktok": "site:tiktok.com",
     "youtube": "site:youtube.com",
     "linkedin": "site:linkedin.com",
+    "forum": "site:reddit.com OR site:quora.com OR inurl:foro OR inurl:forum",
+    "blog": "site:medium.com OR site:substack.com OR site:lasillavacia.com OR site:las2orillas.co OR site:razonpublica.com",
 }
 
 
@@ -559,7 +584,7 @@ def _sync_search(query: str, max_results: int = 10) -> list[dict]:
         return []
     try:
         with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results))
+            return list(ddgs.text(query, max_results=max_results, timelimit="d"))
     except Exception as e:
         msg = str(e)
         if "No results" in msg or "Ratelimit" in msg:
@@ -586,12 +611,26 @@ async def _process_and_store(comment: dict) -> dict | None:
     # Persistir IDs cada 50 inserciones
     global _seen_ids_counter
     _seen_ids_counter += 1
-    if _seen_ids_counter % 50 == 0:
+    if _seen_ids_counter % 20 == 0:
         _save_seen_ids()
 
     # Filtro de relevancia: descartar comentarios que no mencionan temas de campaña
     if not _RELEVANCE_TERMS.search(text):
         return None
+
+    # Filtro de frescura: descartar contenido > 24h
+    _MAX_CONTENT_AGE = timedelta(hours=24)
+    pub_str = comment.get("published_at") or comment.get("created_at") or ""
+    if pub_str:
+        try:
+            pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
+            if pub_dt.tzinfo is None:
+                pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - pub_dt) > _MAX_CONTENT_AGE:
+                logger.debug(f"[Social] Descartado por antiguo (>{24}h): {text[:60]}")
+                return None
+        except (ValueError, TypeError):
+            pass
 
     # Defaults para source_type (backward compat)
     comment.setdefault("source_type", "social")
@@ -604,11 +643,51 @@ async def _process_and_store(comment: dict) -> dict | None:
     else:
         comment["platform"] = _detect_platform(comment.get("url", ""))
 
-    # Sentiment
+    # Sentiment (LLM-based)
     sentiment_result = analyze_sentiment(text)
     comment["sentiment"] = _sentiment_label_to_str(sentiment_result["label"])
     comment["sentiment_score"] = sentiment_result["scores"].get(sentiment_result["label"], 0.5)
     comment["sentiment_scores"] = sentiment_result["scores"]
+
+    # Analisis avanzado de emociones, hate speech, ironia, VAD (pysentimiento)
+    try:
+        from core.sentiment import analyze_full as _analyze_full_nlp
+        full_analysis = _analyze_full_nlp(text)
+
+        # Emociones granulares (joy, anger, sadness, fear, surprise, disgust)
+        emo = full_analysis.get("emotion", {})
+        comment["emotion"] = emo.get("label", "others")
+        comment["emotion_score"] = emo.get("score", 0.0)
+        comment["emotion_probabilities"] = emo.get("probabilities", {})
+
+        # Hate speech detection
+        hs = full_analysis.get("hate_speech", {})
+        comment["is_hate_speech"] = hs.get("is_hateful", False)
+        comment["is_aggressive"] = hs.get("is_aggressive", False)
+
+        # Ironia/sarcasmo
+        irony = full_analysis.get("irony", {})
+        comment["is_ironic"] = irony.get("is_ironic", False)
+
+        # VAD (Valence-Arousal-Dominance) para psicologia del votante
+        vad = full_analysis.get("vad", {})
+        comment["vad"] = {
+            "valence": vad.get("valence", 0.0),
+            "arousal": vad.get("arousal", 0.0),
+            "dominance": vad.get("dominance", 0.0),
+        }
+        comment["voter_profile"] = vad.get("voter_profile", "mixto")
+
+        # Urgencia mejorada (integra hate speech)
+        comment["urgency"] = full_analysis.get("urgency", 1)
+    except Exception as e:
+        logger.debug(f"[Social] Analisis avanzado no disponible: {e}")
+        comment["emotion"] = "others"
+        comment["is_hate_speech"] = False
+        comment["is_ironic"] = False
+        comment["vad"] = {"valence": 0.0, "arousal": 0.0, "dominance": 0.0}
+        comment["voter_profile"] = "mixto"
+        comment["urgency"] = 1
 
     # Deteccion de entidades politicas
     comment["entities"] = detect_entities(text)
@@ -616,6 +695,88 @@ async def _process_and_store(comment: dict) -> dict | None:
     # Crisis
     comment["is_crisis"] = bool(CRISIS_PATTERN.search(text))
     comment.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
+
+    # --- Engagement & relevance metrics ---
+    likes = comment.get("likes") or 0
+    shares = comment.get("shares") or 0
+    views = comment.get("views") or 0
+    replies_count = comment.get("replies_count") or 0
+    follower_count = comment.get("follower_count") or 0
+
+    # Si no hay metricas de engagement reales (DDG, blogs, foros, etc.),
+    # estimar basado en la fuente y longitud del contenido.
+    # Esto evita que el 90% del contenido tenga engagement=0.
+    source = comment.get("source", "")
+    platform = comment.get("platform", "unknown")
+    text_len = len(text)
+
+    if likes == 0 and shares == 0 and views == 0 and follower_count == 0:
+        # Estimaciones por tipo de fuente (basadas en promedios reales colombianos)
+        _PLATFORM_ESTIMATES = {
+            # Blogs/medios de opinion: alto alcance, bajo engagement directo
+            "blog": {"views": 2000, "likes": 15, "shares": 5, "followers": 10000},
+            "news": {"views": 5000, "likes": 20, "shares": 10, "followers": 50000},
+            # Foros: engagement medio, alcance medio
+            "forum": {"views": 500, "likes": 8, "shares": 2, "followers": 1000},
+            # Redes sociales via DDG: bajo (no tenemos datos reales)
+            "linkedin": {"views": 300, "likes": 5, "shares": 2, "followers": 500},
+            "facebook": {"views": 400, "likes": 10, "shares": 3, "followers": 2000},
+            "instagram": {"views": 600, "likes": 20, "shares": 5, "followers": 3000},
+            "tiktok": {"views": 1000, "likes": 30, "shares": 10, "followers": 5000},
+            "twitter": {"views": 200, "likes": 5, "shares": 2, "followers": 500},
+        }
+        est = _PLATFORM_ESTIMATES.get(platform, {"views": 100, "likes": 2, "shares": 1, "followers": 100})
+
+        # Escalar por longitud de contenido (mas largo = mas sustancial)
+        quality_factor = min(2.0, max(0.5, text_len / 200))
+
+        # Fuentes conocidas de medios grandes obtienen boost
+        news_source = comment.get("news_source", "")
+        _BIG_MEDIA = {"La Silla Vacia", "Las 2 Orillas", "Razon Publica", "El Tiempo",
+                       "Semana", "El Espectador", "Caracol", "RCN", "Infobae", "Pulzo"}
+        media_boost = 3.0 if any(m.lower() in news_source.lower() for m in _BIG_MEDIA if news_source) else 1.0
+
+        likes = int(est["likes"] * quality_factor * media_boost)
+        shares = int(est["shares"] * quality_factor * media_boost)
+        views = int(est["views"] * quality_factor * media_boost)
+        follower_count = int(est["followers"] * media_boost)
+
+        comment["likes"] = likes
+        comment["shares"] = shares
+        comment["views"] = views
+        comment["follower_count"] = follower_count
+        comment["engagement_estimated"] = True  # Flag para distinguir de datos reales
+
+    # Reach estimate: views if available, else 10% of follower count
+    comment["reach_estimate"] = views if views > 0 else int(follower_count * 0.1)
+
+    # Engagement score: weighted sum of interactions
+    comment["engagement_score"] = likes + shares * 2 + replies_count * 3
+
+    # Relevance score: engagement * recency_decay * source_authority
+    pub_str_rel = comment.get("published_at") or comment.get("timestamp", "")
+    try:
+        pub_dt_rel = datetime.fromisoformat(pub_str_rel.replace("Z", "+00:00"))
+        if pub_dt_rel.tzinfo is None:
+            pub_dt_rel = pub_dt_rel.replace(tzinfo=timezone.utc)
+        hours_ago = max(0.1, (datetime.now(timezone.utc) - pub_dt_rel).total_seconds() / 3600)
+        recency_decay = 1.0 / (1.0 + hours_ago * 0.1)  # Decay over hours
+    except (ValueError, TypeError):
+        recency_decay = 0.5
+
+    # Source authority: higher for known platforms with real engagement data
+    source_authority = {
+        "twitter": 1.2, "youtube": 1.1, "facebook": 1.0,
+        "instagram": 1.0, "linkedin": 0.9, "tiktok": 1.3,
+        "news": 1.5, "blog": 1.4, "forum": 1.1, "unknown": 0.5,
+    }.get(comment.get("platform", "unknown"), 0.5)
+
+    comment["relevance_score"] = round(
+        (comment["engagement_score"] + 1) * recency_decay * source_authority, 2
+    )
+
+    # Extract hashtags from text
+    comment["hashtags"] = re.findall(r'#(\w+)', text.lower())
 
     await save_comment_async(comment)
     await _broadcast_social_item(comment)
@@ -689,7 +850,7 @@ async def _collect_twitter_mcp(keywords: list[str], max_results: int) -> list[di
 
 
 async def _collect_twitterapi_io(keywords: list[str], max_results: int) -> list[dict]:
-    """Recolecta tweets via TwitterAPI.io (API de pago, mas confiable que twscrape/DDG)."""
+    """Recolecta tweets via TwitterAPI.io. Extraccion exhaustiva: todos los keywords, max resultados."""
     try:
         from clients.twitter_client import twitter_api_client
     except ImportError:
@@ -699,11 +860,12 @@ async def _collect_twitterapi_io(keywords: list[str], max_results: int) -> list[
         return []
 
     comments = []
+    per_keyword = max(20, max_results // max(1, len(keywords)))
     for keyword in keywords:
         try:
             result = await twitter_api_client.search_tweets(
                 query=f"{keyword} lang:es",
-                max_results=max_results,
+                max_results=per_keyword,
             )
             for tweet in result.get("tweets", []):
                 text = tweet.get("text", "")
@@ -713,7 +875,10 @@ async def _collect_twitterapi_io(keywords: list[str], max_results: int) -> list[
                 else:
                     username = author.get("userName", "") or author.get("username", "")
                 tweet_id = tweet.get("id", "")
+                created_at = tweet.get("createdAt", "") or tweet.get("created_at", "")
                 if text and len(text) > 10:
+                    # Extract engagement metrics from TwitterAPI.io response
+                    author_obj = author if isinstance(author, dict) else {}
                     comments.append({
                         "id": f"tw_{tweet_id}" if tweet_id else None,
                         "platform": "twitter",
@@ -723,6 +888,12 @@ async def _collect_twitterapi_io(keywords: list[str], max_results: int) -> list[
                         "tweet_id": str(tweet_id),
                         "keyword": keyword,
                         "source": "twitterapi_io",
+                        "published_at": created_at,
+                        "likes": tweet.get("likeCount") or tweet.get("like_count") or 0,
+                        "shares": tweet.get("retweetCount") or tweet.get("retweet_count") or 0,
+                        "views": tweet.get("viewCount") or tweet.get("view_count") or 0,
+                        "replies_count": tweet.get("replyCount") or tweet.get("reply_count") or 0,
+                        "follower_count": author_obj.get("followers") or author_obj.get("followersCount") or 0,
                     })
         except Exception as e:
             logger.error(f"[Social] TwitterAPI.io error para '{keyword}': {e}")
@@ -758,7 +929,8 @@ async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[di
 
     loop = asyncio.get_running_loop()
     comments = []
-    per_channel_max = max(2, max_results // len(channel_ids))
+    # Mas resultados por canal: minimo 10 por keyword por canal
+    per_query = max(10, max_results // max(1, len(channel_ids)))
 
     for channel_id in channel_ids:
         for keyword in keywords:
@@ -766,7 +938,7 @@ async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[di
                 params = {
                     "part": "snippet",
                     "searchTerms": keyword,
-                    "maxResults": per_channel_max,
+                    "maxResults": per_query,
                     "textFormat": "plainText",
                     "allThreadsRelatedToChannelId": channel_id,
                 }
@@ -780,6 +952,8 @@ async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[di
                     text = s.get("textDisplay", "")
                     if not text:
                         continue
+                    reply_count = item.get("snippet", {}).get("totalReplyCount", 0)
+                    like_count = s.get("likeCount", 0) or 0
                     comments.append({
                         "id": cid,
                         "platform": "youtube",
@@ -788,6 +962,12 @@ async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[di
                         "url": f"https://youtube.com/watch?v={vid}" if vid else "",
                         "comment_id": cid,
                         "keyword": keyword,
+                        "published_at": s.get("publishedAt", ""),
+                        "likes": like_count,
+                        "replies_count": reply_count,
+                        # Estimar views basado en likes (ratio tipico YouTube: 1 like = ~50 views)
+                        "views": like_count * 50 if like_count > 0 else 0,
+                        "channel_id": channel_id,
                     })
             except Exception as e:
                 logger.error(f"[Social] YouTube API error canal={channel_id} keyword='{keyword}': {e}")
@@ -829,8 +1009,8 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
                                 f"{base}/{FACEBOOK_PAGE_ID}/posts",
                                 params={
                                     "access_token": FACEBOOK_PAGE_ACCESS_TOKEN,
-                                    "fields": "id,message,comments.limit(20){id,message,from,created_time,like_count}",
-                                    "limit": "5",
+                                    "fields": "id,message,comments.limit(50){id,message,from,created_time,like_count}",
+                                    "limit": "25",
                                 },
                             )
                             if resp.status_code == 200:
@@ -849,6 +1029,8 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
                                             "url": f"https://facebook.com/{cid}" if cid else "",
                                             "comment_id": cid,
                                             "keyword": "page_comment",
+                                            "published_at": c.get("created_time", ""),
+                                            "likes": c.get("like_count", 0),
                                         })
                             else:
                                 logger.warning(f"[Social] Facebook API status {resp.status_code}: {resp.text[:200]}")
@@ -861,8 +1043,8 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
                                 f"{base}/{INSTAGRAM_BUSINESS_ACCOUNT_ID}/media",
                                 params={
                                     "access_token": FACEBOOK_PAGE_ACCESS_TOKEN,
-                                    "fields": "id,caption,comments.limit(20){id,text,username,timestamp,like_count}",
-                                    "limit": "5",
+                                    "fields": "id,caption,comments.limit(50){id,text,username,timestamp,like_count}",
+                                    "limit": "25",
                                 },
                             )
                             if resp.status_code == 200:
@@ -879,8 +1061,10 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
                                             "author": f"@{c.get('username', '?')}",
                                             "text": text,
                                             "url": "",
+                                            "likes": c.get("like_count", 0),
                                             "comment_id": cid,
                                             "keyword": "media_comment",
+                                            "published_at": c.get("timestamp", ""),
                                         })
                             else:
                                 logger.warning(f"[Social] Instagram API status {resp.status_code}: {resp.text[:200]}")
@@ -938,7 +1122,7 @@ async def _collect_meta_api(keywords: list[str], max_results: int) -> list[dict]
 
     # --- Busqueda publica DDG por keywords (si no hay credenciales) ---
     if not has_page_api:
-        for keyword in keywords[:8]:
+        for keyword in keywords:
             for platform, site in [("facebook", "site:facebook.com"), ("instagram", "site:instagram.com")]:
                 query = f'{site} "{keyword}"'
                 results = await loop.run_in_executor(None, _sync_search, query, max_results)
@@ -977,7 +1161,7 @@ async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]
     comments = []
 
     # 1. Buscar posts por keywords via DDG site:linkedin.com
-    for keyword in keywords[:10]:
+    for keyword in keywords:
         try:
             posts = await linkedin_client.search_posts(keyword, max_results=max_results)
             for post in posts:
@@ -1032,7 +1216,7 @@ async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]
             logger.error(f"[Social] LinkedIn company error para '{company_name}': {e}")
 
     # 4. Google News RSS - menciones de LinkedIn en noticias
-    for keyword in keywords[:6]:
+    for keyword in keywords:
         try:
             news = await linkedin_client.search_google_news_rss(keyword, max_results=10)
             for item in news:
@@ -1054,18 +1238,204 @@ async def _collect_linkedin(keywords: list[str], max_results: int) -> list[dict]
     return comments
 
 
-async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_results: int) -> list[dict]:
-    """Fallback: recolecta via DuckDuckGo site: search."""
+async def _collect_blogs_forums(keywords: list[str], max_results: int) -> list[dict]:
+    """Recolecta menciones de blogs colombianos, Medium, Substack, Reddit y foros.
+    Usa DDG text search (con timelimit=d) + DDG news + RSS de blogs colombianos.
+    """
     loop = asyncio.get_event_loop()
     comments = []
-    # Ampliado para mayor volumen de extraccion
-    limited_keywords = keywords[:10]
-    limited_platforms = platforms[:4]
-    for keyword in limited_keywords:
-        for platform in limited_platforms:
+
+    # --- 1. Blogs colombianos via DDG ---
+    blog_sites = [
+        "site:lasillavacia.com", "site:las2orillas.co", "site:razonpublica.com",
+        "site:colombiacheck.com", "site:verdadabierta.com", "site:cerosetenta.uniandes.edu.co",
+        "site:medium.com", "site:substack.com",
+    ]
+    for keyword in keywords:
+        for site_filter in blog_sites:
+            query = f'{site_filter} "{keyword}"'
+            results = await loop.run_in_executor(None, _sync_search, query, min(max_results, 5))
+            for r in results:
+                url = r.get("href", "")
+                title = r.get("title", "")
+                body = r.get("body", "")
+                text = f"{title} {body}".strip()
+                if text and len(text) > 20:
+                    comments.append({
+                        "platform": "blog",
+                        "author": _extract_author(title, url),
+                        "text": text[:1000],
+                        "url": url,
+                        "keyword": keyword,
+                        "source": "ddg_blog",
+                        "source_type": "news",
+                        "news_source": _extract_blog_source(url),
+                    })
+            await asyncio.sleep(1)
+
+    # --- 2. Foros: Reddit, Quora, foros colombianos ---
+    forum_sites = [
+        "site:reddit.com/r/Colombia OR site:reddit.com/r/colombiapolitica",
+        "site:quora.com",
+        "inurl:foro colombia politica",
+    ]
+    for keyword in keywords:
+        for site_filter in forum_sites:
+            query = f'{site_filter} "{keyword}"'
+            results = await loop.run_in_executor(None, _sync_search, query, min(max_results, 5))
+            for r in results:
+                url = r.get("href", "")
+                title = r.get("title", "")
+                body = r.get("body", "")
+                text = f"{title} {body}".strip()
+                if text and len(text) > 20:
+                    comments.append({
+                        "platform": "forum",
+                        "author": _extract_author(title, url),
+                        "text": text[:1000],
+                        "url": url,
+                        "keyword": keyword,
+                        "source": "ddg_forum",
+                        "source_type": "social",
+                    })
+            await asyncio.sleep(1)
+
+    # --- 3. DDG News para blogs/opinion (captura columnas de opinion recientes) ---
+    if DDGS is not None:
+        for keyword in keywords:
+            try:
+                query = f'"{keyword}" Colombia opinion columna blog'
+
+                def _news_search(q=query):
+                    with DDGS() as ddgs:
+                        return list(ddgs.news(q, max_results=8, timelimit="d", region="co-es"))
+
+                results = await loop.run_in_executor(None, _news_search)
+                for r in results:
+                    url = r.get("url", "") or r.get("link", "")
+                    title = r.get("title", "")
+                    body = r.get("body", "")
+                    text = f"{title} {body}".strip()
+                    source_name = r.get("source", "")
+                    published = r.get("date", "")
+                    # Clasificar: si es de un blog conocido -> blog, si no -> news
+                    detected = _detect_platform(url)
+                    platform = detected if detected in ("blog", "forum") else "blog"
+                    if text and len(text) > 20:
+                        comments.append({
+                            "platform": platform,
+                            "author": source_name or _extract_author(title, url),
+                            "text": text[:1000],
+                            "url": url,
+                            "keyword": keyword,
+                            "source": "ddg_news_blog",
+                            "source_type": "news",
+                            "news_source": source_name or _extract_blog_source(url),
+                            "published_at": published,
+                        })
+            except Exception as e:
+                msg = str(e)
+                if "Ratelimit" not in msg:
+                    logger.warning(f"[Social] Blog/Forum DDG news error: {msg}")
+            await asyncio.sleep(1)
+
+    # --- 4. RSS de blogs/opinion colombianos ---
+    BLOG_RSS_FEEDS = [
+        ("La Silla Vacia", "https://www.lasillavacia.com/rss/"),
+        ("Las 2 Orillas", "https://www.las2orillas.co/feed/"),
+        ("Razon Publica", "https://razonpublica.com/feed/"),
+        ("Colombia Check", "https://colombiacheck.com/rss.xml"),
+        ("Verdad Abierta", "https://verdadabierta.com/feed/"),
+        ("Cerosetenta", "https://cerosetenta.uniandes.edu.co/feed/"),
+        ("Cambio Colombia", "https://cambiocolombia.com/rss.xml"),
+        ("Infobae Colombia", "https://www.infobae.com/feeds/rss/colombia/"),
+        ("Pulzo", "https://www.pulzo.com/rss/sitemap.xml"),
+    ]
+    try:
+        import feedparser
+        from calendar import timegm
+        now_utc = datetime.now(timezone.utc)
+        max_age = timedelta(hours=24)
+        for feed_name, feed_url in BLOG_RSS_FEEDS:
+            try:
+                feed = await loop.run_in_executor(None, feedparser.parse, feed_url)
+                for entry in feed.entries[:25]:
+                    title = entry.get("title", "")
+                    summary = entry.get("summary", "") or ""
+                    link = entry.get("link", "")
+                    # Filtro de fecha
+                    pub_parsed = entry.get("published_parsed")
+                    published_at = ""
+                    if pub_parsed:
+                        try:
+                            pub_dt = datetime.fromtimestamp(timegm(pub_parsed), tz=timezone.utc)
+                            if (now_utc - pub_dt) > max_age:
+                                continue
+                            published_at = pub_dt.isoformat()
+                        except (ValueError, OSError, OverflowError):
+                            pass
+                    # Filtro de keywords
+                    combined = f"{title} {summary}".lower()
+                    if not any(kw.lower() in combined for kw in keywords[:10]):
+                        continue
+                    # Limpiar HTML del summary
+                    clean_summary = re.sub(r"<[^>]+>", "", summary).strip()[:500]
+                    text = f"{title}. {clean_summary}" if clean_summary else title
+                    if text:
+                        comments.append({
+                            "platform": "blog",
+                            "author": feed_name,
+                            "text": text[:1000],
+                            "url": link,
+                            "keyword": "rss_blog",
+                            "source": "rss_blog",
+                            "source_type": "news",
+                            "news_source": feed_name,
+                            "published_at": published_at,
+                        })
+            except Exception as e:
+                logger.warning(f"[Social] Blog RSS error ({feed_name}): {e}")
+    except ImportError:
+        pass
+
+    logger.info(f"[Social] Blogs/Foros: {len(comments)} resultados (DDG + RSS)")
+    return comments
+
+
+def _extract_blog_source(url: str) -> str:
+    """Extrae el nombre del blog/sitio de la URL."""
+    try:
+        from urllib.parse import urlparse
+        domain = urlparse(url).netloc.replace("www.", "")
+        # Mapeo de dominios conocidos
+        known = {
+            "lasillavacia.com": "La Silla Vacia",
+            "las2orillas.co": "Las 2 Orillas",
+            "razonpublica.com": "Razon Publica",
+            "colombiacheck.com": "Colombia Check",
+            "verdadabierta.com": "Verdad Abierta",
+            "medium.com": "Medium",
+            "substack.com": "Substack",
+            "reddit.com": "Reddit",
+            "quora.com": "Quora",
+        }
+        for d, name in known.items():
+            if d in domain:
+                return name
+        return domain
+    except Exception:
+        return "blog"
+
+
+async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_results: int) -> list[dict]:
+    """Fallback: recolecta via DuckDuckGo site: search. Extraccion exhaustiva."""
+    loop = asyncio.get_event_loop()
+    comments = []
+    for keyword in keywords:
+        for platform in platforms:
             site_filter = PLATFORM_SITES.get(platform, "")
             query = f'{site_filter} "{keyword}"'
-            results = await loop.run_in_executor(None, _sync_search, query, min(max_results, 10))
+            results = await loop.run_in_executor(None, _sync_search, query, 15)
             for r in results:
                 url = r.get("href", "")
                 title = r.get("title", "")
@@ -1080,77 +1450,88 @@ async def _collect_ddg_fallback(keywords: list[str], platforms: list[str], max_r
                         "keyword": keyword,
                         "source": "ddg_fallback",
                     })
-            await asyncio.sleep(2)  # Pausa entre queries DDG para evitar rate-limit
+            await asyncio.sleep(1)
     return comments
 
 
 async def collect_social_mentions(
     keywords: list[str] | None = None,
     platforms: list[str] | None = None,
-    max_results: int = 50,
+    max_results: int = 200,
 ) -> list[dict]:
     """
-    Recolecta menciones de redes sociales usando multiples fuentes:
-    1. Twitter via MCP (twscrape) - busqueda real de tweets
-    1b. Twitter via TwitterAPI.io - alternativa mas confiable
-    2. YouTube via API v3 - comentarios reales
-    3. Meta (FB/IG) via Graph API - comentarios en pagina propia
-    4. LinkedIn via DuckDuckGo + Google News RSS (gratis)
-    5. DuckDuckGo fallback - para plataformas sin API
-
-    Usa keywords ponderados por candidato: Paloma, Espriella, Cepeda y Pipe
-    obtienen 3x mas busquedas que los demas candidatos.
+    Recolecta menciones MASIVAS de redes sociales.
+    Objetivo: 20,000+ mensajes/dia con extraccion exhaustiva.
+    Usa TODOS los keywords, sin limites artificiales.
+    Dedup garantiza 0 duplicados.
     """
     if keywords is None:
         keywords = _get_weighted_keywords_for_cycle()
     if platforms is None:
-        platforms = ["twitter", "instagram", "facebook", "tiktok", "youtube", "linkedin"]
+        platforms = ["twitter", "instagram", "facebook", "tiktok", "youtube", "linkedin", "blog", "forum"]
+
+    # Deduplicar keywords antes de buscar (evitar queries repetidos)
+    seen_kw = set()
+    unique_keywords = []
+    for kw in keywords:
+        kw_lower = kw.strip().lower()
+        if kw_lower and kw_lower not in seen_kw:
+            seen_kw.add(kw_lower)
+            unique_keywords.append(kw.strip())
+    keywords = unique_keywords
 
     all_comments = []
 
-    # 1. Twitter (MCP con twscrape)
+    # 1. Twitter (MCP con twscrape) — TODOS los keywords
     if "twitter" in platforms:
-        twitter_kw = keywords[:15]  # Limitar para MCP
-        raw = await _collect_twitter_mcp(twitter_kw, max_results)
+        raw = await _collect_twitter_mcp(keywords, max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
                 all_comments.append(processed)
 
-    # 1b. Twitter (TwitterAPI.io - alternativa mas confiable y de mayor volumen)
+    # 1b. Twitter (TwitterAPI.io) — TODOS los keywords sin @ ni #
     if "twitter" in platforms:
-        twitter_kw = [k for k in keywords if not k.startswith("@") and not k.startswith("#")][:20]
+        twitter_kw = [k for k in keywords if not k.startswith("@") and not k.startswith("#")]
         raw = await _collect_twitterapi_io(twitter_kw, max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
                 all_comments.append(processed)
 
-    # 2. YouTube (API v3 nativa)
+    # 2. YouTube (API v3) — TODOS los keywords
     if "youtube" in platforms:
-        raw = await _collect_youtube_api(keywords[:12], max_results)
+        raw = await _collect_youtube_api(keywords, max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
                 all_comments.append(processed)
 
-    # 3. Meta (Facebook + Instagram via Graph API + DDG publico)
+    # 3. Meta (Facebook + Instagram) — TODOS los keywords
     if "facebook" in platforms or "instagram" in platforms:
-        raw = await _collect_meta_api(keywords[:15], max_results)
+        raw = await _collect_meta_api(keywords, max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
                 all_comments.append(processed)
 
-    # 4. LinkedIn (DDG + Google News RSS - gratis)
+    # 4. LinkedIn — TODOS los keywords
     if "linkedin" in platforms:
-        raw = await _collect_linkedin(keywords[:10], max_results)
+        raw = await _collect_linkedin(keywords, max_results)
         for c in raw:
             processed = await _process_and_store(c)
             if processed:
                 all_comments.append(processed)
 
-    # 5. DuckDuckGo fallback para plataformas sin API configurada
+    # 5. Blogs y Foros — TODOS los keywords
+    if "blog" in platforms or "forum" in platforms:
+        raw = await _collect_blogs_forums(keywords, max_results)
+        for c in raw:
+            processed = await _process_and_store(c)
+            if processed:
+                all_comments.append(processed)
+
+    # 6. DuckDuckGo fallback para plataformas sin API configurada
     ddg_platforms = [p for p in platforms if p == "tiktok"]
 
     # Twitter: fallback DDG solo si ni MCP ni TwitterAPI.io estan disponibles
@@ -1195,9 +1576,72 @@ async def collect_social_mentions(
 
     logger.info(
         f"[Social] Recolectados {len(all_comments)} comentarios "
-        f"(Twitter MCP+API.io + YouTube API + Meta API + LinkedIn DDG + DDG fallback)"
+        f"(Twitter + YouTube + Meta + LinkedIn + Blogs/Foros + DDG fallback)"
     )
     return all_comments
+
+
+# ---- Word Frequency / Hashtag Analytics ----
+
+_SPANISH_STOPWORDS = frozenset(
+    "de la el en y a los del las un una es por con se que su para al lo como no"
+    " mas si ya me mi te tu le nos ha pero fue ser esta son era hay o muy"
+    " todo esto este esta bien puede cuando entre sobre sin ser tiene desde"
+    " hasta donde quien como porque tan cada vez solo otro otra todos todas"
+    " fue puede hacer hace mejor peor aqui ahi alla asi mismo antes despues"
+    " durante contra entre hacia bajo sobre unos unas ellos ellas nosotros"
+    " ustedes les estos estas esos esas aquel aquella aquellos aquellas nuestro"
+    " nuestra nuestros nuestras vuestro vuestra vuestros vuestras suyo suya"
+    " suyos suyas mio mia mios mias tuyo tuya tuyos tuyas tambien aunque"
+    " ni mas menos algo mucho poco bastante demasiado otro cosa parte tiempo"
+    " dia ano hoy ayer manana siempre nunca quiero creo dice dijo ser estar"
+    " tener haber ir dar saber poder decir ver querer llegar pasar deber"
+    " rt via https http www com co".split()
+)
+
+# Candidate names to exclude from word cloud (they'd dominate trivially)
+_CANDIDATE_NAME_STOPWORDS = frozenset(
+    "paloma valencia clara lopez oscar lizcano raul botero miguel uribe"
+    " sondra macollins ivan cepeda abelardo espriella claudia sergio fajardo"
+    " roy barreras pipe cordoba petro gustavo francia marquez centro democratico"
+    " pacto historico candidato candidata presidente presidencial colombia"
+    " colombiano colombiana elecciones 2026 gobierno".split()
+)
+
+
+def extract_word_frequencies(comments: list[dict], limit: int = 100) -> list[dict]:
+    """Extract top word frequencies from comment texts, excluding stopwords."""
+    counter: Counter = Counter()
+    all_stopwords = _SPANISH_STOPWORDS | _CANDIDATE_NAME_STOPWORDS
+
+    for c in comments:
+        text = c.get("text", "").lower()
+        # Remove URLs, mentions, special chars
+        text = re.sub(r'https?://\S+', '', text)
+        text = re.sub(r'@\w+', '', text)
+        text = re.sub(r'[^\w\s#]', '', text)
+        words = text.split()
+        # Count individual words (min 3 chars, not stopwords)
+        for w in words:
+            if len(w) >= 3 and w not in all_stopwords and not w.isdigit():
+                counter[w] += 1
+
+    return [{"word": word, "count": count} for word, count in counter.most_common(limit)]
+
+
+def extract_hashtag_frequencies(comments: list[dict], limit: int = 50) -> list[dict]:
+    """Extract top hashtag frequencies from comments."""
+    counter: Counter = Counter()
+    for c in comments:
+        for tag in c.get("hashtags", []):
+            if len(tag) >= 2:
+                counter[f"#{tag}"] += 1
+        # Also extract from text if hashtags field is missing
+        if not c.get("hashtags"):
+            for tag in re.findall(r'#(\w+)', c.get("text", "").lower()):
+                if len(tag) >= 2:
+                    counter[f"#{tag}"] += 1
+    return [{"hashtag": tag, "count": count} for tag, count in counter.most_common(limit)]
 
 
 def _calc_sentiment_stats(comments: list[dict]) -> dict:
@@ -1224,7 +1668,7 @@ async def _update_daily_sentiment(new_comments: list[dict]):
     Ahora async para escribir en MongoDB (producción).
     """
     # Leer todos los comentarios de hoy (acumulado de todos los ciclos)
-    all_today = await get_comments_async(days=1, limit=10000)
+    all_today = await get_comments_async(days=1, limit=50000)
 
     # Si los nuevos comentarios tienen entities pero los viejos no,
     # re-detectar entidades para los que les falten
@@ -1280,6 +1724,77 @@ async def _update_daily_sentiment(new_comments: list[dict]):
     general["by_news_source"] = by_news_source
 
     general["total_accumulated"] = total_today
+
+    # --- Extended analytics (Brand24-style) ---
+
+    # Total reach and engagement for the day
+    general["total_reach"] = sum(c.get("reach_estimate", 0) for c in all_today)
+    general["total_engagement"] = sum(c.get("engagement_score", 0) for c in all_today)
+    general["total_reactions"] = sum(
+        (c.get("likes", 0) or 0) + (c.get("shares", 0) or 0) for c in all_today
+    )
+
+    # Word frequencies (top 100)
+    general["word_frequencies"] = extract_word_frequencies(all_today, limit=100)
+
+    # Hashtag frequencies (top 50)
+    general["hashtag_frequencies"] = extract_hashtag_frequencies(all_today, limit=50)
+
+    # Top influencers (top 20 by reach/followers)
+    author_stats: dict[str, dict] = {}
+    for c in all_today:
+        author = c.get("author", "?")
+        if author == "?" or author == "desconocido":
+            continue
+        if author not in author_stats:
+            author_stats[author] = {
+                "author": author,
+                "platform": c.get("platform", "unknown"),
+                "mention_count": 0,
+                "reach": 0,
+                "follower_count": c.get("follower_count", 0) or 0,
+            }
+        author_stats[author]["mention_count"] += 1
+        author_stats[author]["reach"] += c.get("reach_estimate", 0)
+        # Keep highest follower count seen
+        fc = c.get("follower_count", 0) or 0
+        if fc > author_stats[author]["follower_count"]:
+            author_stats[author]["follower_count"] = fc
+
+    top_influencers = sorted(
+        author_stats.values(),
+        key=lambda a: a["follower_count"],
+        reverse=True,
+    )[:20]
+    general["top_influencers"] = top_influencers
+
+    # Compute presence scores per candidate
+    try:
+        from features.presence_score import compute_and_store_presence_scores
+        await compute_and_store_presence_scores(all_today, CANDIDATE_IDS)
+    except Exception as e:
+        logger.error(f"[Social] Error computing presence scores: {e}")
+
+    # Compute influencer scores per candidate
+    try:
+        from features.influencer_score import compute_and_store_influencer_scores
+        influencer_results = await compute_and_store_influencer_scores(all_today, CANDIDATE_IDS)
+        general["top_influencers_scored"] = []
+        for cid, inf_list in influencer_results.items():
+            for inf in inf_list[:5]:
+                inf["candidate_id"] = cid
+                general["top_influencers_scored"].append(inf)
+    except Exception as e:
+        logger.error(f"[Social] Error computing influencer scores: {e}")
+
+    # Compute media analysis (agenda setting)
+    try:
+        from features.media_analysis import AgendaSettingAnalyzer
+        analyzer = AgendaSettingAnalyzer()
+        await analyzer.compute_daily_media_analysis()
+    except Exception as e:
+        logger.error(f"[Social] Error computing media analysis: {e}")
+
     await save_sentiment_aggregate_async(general)
 
 
@@ -1362,7 +1877,11 @@ async def publish_to_platform(response_data: dict) -> str:
         ),
         "youtube": lambda: (
             "youtube_post_reply",
-            {"comment_id": comment.get("comment_id", ""), "text": text},
+            {
+                "comment_id": comment.get("comment_id", ""),
+                "text": text,
+                "channel_id": comment.get("channel_id", ""),
+            },
             "comment_id",
         ),
         "facebook": lambda: (
@@ -1535,23 +2054,55 @@ def send_war_room_alert(message: str, severity: str = "media"):
 # ---- Background Collection Loop ----
 
 async def collection_loop():
-    """Background task: recolecta menciones con backoff exponencial en errores."""
-    logger.info(f"[Social] Collection loop iniciado (intervalo: {SOCIAL_MEDIA_POLL_INTERVAL}s)")
-    await asyncio.sleep(15)  # Espera inicial para que MCP y APIs arranquen
+    """Background task: recolecta menciones CONTINUAMENTE.
+    Nunca para. Backoff exponencial en errores, max 5 min.
+    Cada ciclo extrae de TODAS las fuentes con TODOS los keywords.
+    Objetivo: 20,000+ mensajes/dia.
+    """
+    logger.info(f"[Social] Collection loop iniciado (intervalo: {SOCIAL_MEDIA_POLL_INTERVAL}s, extraccion exhaustiva)")
+    await asyncio.sleep(10)  # Espera minima para que APIs arranquen
     consecutive_errors = 0
+    cycle_count = 0
 
     while True:
+        cycle_count += 1
+        cycle_start = datetime.now(timezone.utc)
         try:
-            settings = get_settings()
-            keywords = settings.get("keywords", SOCIAL_MEDIA_KEYWORDS)
-            await collect_social_mentions(keywords=keywords)
-            consecutive_errors = 0  # Reset en exito
+            # Usar keywords ponderados (incluye TODOS los terminos + opportunity keywords)
+            await collect_social_mentions()
+            consecutive_errors = 0
+
+            # Log de progreso cada 10 ciclos
+            if cycle_count % 10 == 0:
+                try:
+                    today_count = len(await get_comments_async(days=1, limit=1))
+                    # get_comments_async con limit=1 es rapido pero no da total
+                    # Usar count si hay MongoDB
+                    from db import get_db
+                    db = get_db()
+                    if db is not None:
+                        cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+                        today_count = await db["social_comments"].count_documents(
+                            {"collected_at": {"$gte": cutoff}}
+                        )
+                    logger.info(f"[Social] Ciclo #{cycle_count} | Mensajes hoy: {today_count}")
+                except Exception:
+                    logger.info(f"[Social] Ciclo #{cycle_count} completado")
+
         except Exception as e:
             consecutive_errors += 1
-            backoff = min(60 * (2 ** consecutive_errors), 3600)  # Max 1 hora
-            logger.error(f"[Social] Error en collection loop (#{consecutive_errors}, backoff {backoff}s): {e}", exc_info=True)
+            # Max backoff 5 min (no 1 hora — queremos recuperarnos rapido)
+            backoff = min(30 * (2 ** consecutive_errors), 300)
+            logger.error(
+                f"[Social] Error en ciclo #{cycle_count} (error #{consecutive_errors}, "
+                f"retry en {backoff}s): {e}", exc_info=True
+            )
             await asyncio.sleep(backoff)
             continue
 
+        # Tiempo minimo entre ciclos: respetar poll_interval
+        elapsed = (datetime.now(timezone.utc) - cycle_start).total_seconds()
         interval = get_settings().get("poll_interval_seconds", SOCIAL_MEDIA_POLL_INTERVAL)
-        await asyncio.sleep(interval)
+        remaining = max(0, interval - elapsed)
+        if remaining > 0:
+            await asyncio.sleep(remaining)

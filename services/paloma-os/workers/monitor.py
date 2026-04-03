@@ -266,7 +266,7 @@ async def _collect_rss() -> list[dict]:
     KEYWORDS = SOCIAL_MEDIA_KEYWORDS
 
     now_utc = datetime.now(timezone.utc)
-    max_age = timedelta(hours=48)
+    max_age = timedelta(hours=24)
 
     # Try FreshRSS first (if available)
     try:
@@ -276,6 +276,18 @@ async def _collect_rss() -> list[dict]:
             for item in freshrss_items:
                 title = item.get("title", "")
                 link = item.get("link", "")
+                # Filtro de fecha: solo ultimas 24h
+                pub_str = item.get("published", "")
+                if pub_str:
+                    try:
+                        pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
+                        if pub_dt.tzinfo is None:
+                            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                        if (now_utc - pub_dt) > max_age:
+                            logger.debug(f"[Monitor] FreshRSS item descartado por antiguo ({pub_dt.date()}): {title[:60]}")
+                            continue
+                    except (ValueError, TypeError):
+                        pass
                 # Normalize to monitor item format
                 normalized = {
                     "id": uuid.uuid4().hex[:12],
@@ -316,7 +328,7 @@ async def _collect_rss() -> list[dict]:
     for feed_url in RSS_FEEDS:
         try:
             feed = await loop.run_in_executor(None, feedparser.parse, feed_url)
-            for entry in feed.entries[:10]:  # Ampliado de 5 a 10 entradas por feed
+            for entry in feed.entries[:25]:  # Extraccion exhaustiva
                 title = entry.get("title", "")
                 summary = entry.get("summary", "")
                 link = entry.get("link", "")
@@ -388,7 +400,7 @@ async def _collect_web_search() -> list[dict]:
     ]
 
     now_utc = datetime.now(timezone.utc)
-    max_age = timedelta(hours=48)
+    max_age = timedelta(hours=24)
     loop = asyncio.get_running_loop()
     for keyword in SOCIAL_MEDIA_KEYWORDS[:12]:  # Ampliado para mayor cobertura de candidatos
         try:
