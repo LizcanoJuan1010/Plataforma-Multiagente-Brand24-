@@ -19,18 +19,37 @@ interface UseOrchestratorChatOptions {
   endpoint?: string;
 }
 
+export interface ThinkingState {
+  message: string;
+  type: "classifying" | "tool_calling" | "generating" | "general";
+  round?: number;
+  maxRounds?: number;
+}
+
 export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/orchestrator/stream" }: UseOrchestratorChatOptions = {}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [thinkingText, setThinkingText] = useState("");
+  const [thinkingState, setThinkingState] = useState<ThinkingState | null>(null);
   const [agentSteps, setAgentSteps] = useState<AgentStep[]>([]);
   const [activeStepIndex, setActiveStepIndex] = useState(-1);
+  const [orchestrationStartTime, setOrchestrationStartTime] = useState<number | null>(null);
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const stepsRef = useRef<AgentStep[]>([]);
   const activeIdxRef = useRef(-1);
   const rafRef = useRef<number | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
+  const thinkingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearThinking = useCallback(() => {
+    setThinkingText("");
+    setThinkingState(null);
+    if (thinkingTimeoutRef.current) {
+      clearTimeout(thinkingTimeoutRef.current);
+      thinkingTimeoutRef.current = null;
+    }
+  }, []);
 
   const flushState = useCallback(() => {
     const steps = [...stepsRef.current];
@@ -101,8 +120,10 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
       setMessages(newMessages);
       setIsStreaming(true);
       setThinkingText("");
+      setThinkingState(null);
       setAgentSteps([]);
       setActiveStepIndex(-1);
+      setOrchestrationStartTime(null);
 
       const history = messagesRef.current
         .slice(0, -2)
@@ -135,7 +156,35 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
       eventSourceRef.current = es;
 
       es.addEventListener("thinking", (e) => {
-        setThinkingText((e as MessageEvent).data);
+        const raw = (e as MessageEvent).data;
+
+        // Parse structured thinking data (new format) or plain text (legacy)
+        let message = raw;
+        let type: ThinkingState["type"] = "general";
+        let round: number | undefined;
+        let maxRounds: number | undefined;
+
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.message === "string") {
+            message = parsed.message;
+            type = parsed.type || "general";
+            round = parsed.round;
+            maxRounds = parsed.max_rounds;
+          }
+        } catch {
+          // Legacy plain text format — use as-is
+        }
+
+        setThinkingText(message);
+        setThinkingState({ message, type, round, maxRounds });
+
+        // Auto-cleanup: if no token arrives within 60s, clear thinking
+        if (thinkingTimeoutRef.current) clearTimeout(thinkingTimeoutRef.current);
+        thinkingTimeoutRef.current = setTimeout(() => {
+          setThinkingText("");
+          setThinkingState(null);
+        }, 60000);
       });
 
       es.addEventListener("plan", (e) => {
@@ -152,7 +201,8 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         }));
         stepsRef.current = steps;
         setAgentSteps(steps);
-        setThinkingText("");
+        setOrchestrationStartTime(Date.now());
+        clearThinking();
       });
 
       es.addEventListener("agent_activated", (e) => {
@@ -170,7 +220,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
           setAgentSteps(steps);
           setActiveStepIndex(idx);
         }
-        setThinkingText("");
+        clearThinking();
       });
 
       es.addEventListener("tool_start", (e) => {
@@ -182,12 +232,13 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
           status: "running",
           preview: "",
           chars: 0,
+          call_id: data.call_id,
         };
         updateActiveStep((step) => ({
           ...step,
           tools: [...step.tools, tool],
         }));
-        setThinkingText("");
+        clearThinking();
       });
 
       es.addEventListener("tool_result", (e) => {
@@ -195,7 +246,9 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         updateActiveStep((step) => ({
           ...step,
           tools: step.tools.map((t) =>
-            t.name === data.name && t.status === "running"
+            // Match by call_id if available, fallback to name+status
+            (data.call_id && t.call_id === data.call_id) ||
+            (!data.call_id && t.name === data.name && t.status === "running")
               ? {
                   ...t,
                   status: "done" as const,
@@ -218,7 +271,8 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
           };
           stepsRef.current = steps;
         }
-        setThinkingText("");
+        // Always clear thinking when tokens arrive
+        clearThinking();
         scheduleFlush();
       });
 
@@ -237,6 +291,20 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         }
       });
 
+      es.addEventListener("quality_refined", (e) => {
+        const improved = (e as MessageEvent).data;
+        const idx = activeIdxRef.current;
+        if (idx >= 0 && idx < stepsRef.current.length) {
+          const steps = [...stepsRef.current];
+          steps[idx] = {
+            ...steps[idx],
+            response: improved,
+          };
+          stepsRef.current = steps;
+        }
+        scheduleFlush();
+      });
+
       es.addEventListener("done", () => {
         es.close();
         eventSourceRef.current = null;
@@ -251,7 +319,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         stepsRef.current = steps;
         flushState();
         setIsStreaming(false);
-        setThinkingText("");
+        clearThinking();
       });
 
       es.onerror = () => {
@@ -279,10 +347,10 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         }
         flushState();
         setIsStreaming(false);
-        setThinkingText("");
+        clearThinking();
       };
     },
-    [isStreaming, historyLimit, endpoint, flushState, scheduleFlush, updateActiveStep]
+    [isStreaming, historyLimit, endpoint, flushState, scheduleFlush, updateActiveStep, clearThinking]
   );
 
   const clearMessages = useCallback(() => {
@@ -296,17 +364,37 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
     setMessages([]);
     setIsStreaming(false);
     setThinkingText("");
+    setThinkingState(null);
     setAgentSteps([]);
     setActiveStepIndex(-1);
+    setOrchestrationStartTime(null);
+    if (thinkingTimeoutRef.current) {
+      clearTimeout(thinkingTimeoutRef.current);
+      thinkingTimeoutRef.current = null;
+    }
+  }, []);
+
+  const setMessagesExternal = useCallback((msgs: ChatMessage[]) => {
+    messagesRef.current = msgs;
+    setMessages(msgs);
+    // Also restore agent steps from the last assistant message
+    const lastAssistant = [...msgs].reverse().find((m) => m.role === "assistant");
+    if (lastAssistant?.agentSteps) {
+      stepsRef.current = lastAssistant.agentSteps;
+      setAgentSteps(lastAssistant.agentSteps);
+    }
   }, []);
 
   return {
     messages,
     isStreaming,
     thinkingText,
+    thinkingState,
     agentSteps,
     activeStepIndex,
+    orchestrationStartTime,
     sendMessage,
     clearMessages,
+    setMessages: setMessagesExternal,
   };
 }

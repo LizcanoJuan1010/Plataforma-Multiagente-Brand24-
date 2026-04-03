@@ -410,7 +410,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
                       >
                         {msg.content ? (
                           msg.role === "assistant" ? (
-                            <div className="prose-chat">
+                            <div className="chat-prose chat-message-content">
                               <MarkdownRenderer>{msg.content}</MarkdownRenderer>
                             </div>
                           ) : (

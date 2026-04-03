@@ -14,6 +14,48 @@ quick_actions:
     prompt: "Crea una propuesta de campana de pauta para Meta Ads (Facebook + Instagram) sobre un tema clave de la campana."
   - label: "Copy para TikTok"
     prompt: "Genera 3 conceptos creativos para TikTok Ads dirigidos a audiencia joven (18-30)."
+temperature: 0.7
+agent_type: "creative"
+knowledge_files:
+  - perfil_paloma.txt
+  - voz_paloma.txt
+  - marco_juridico_electoral.txt
+requires_quality_gate: true
+restrictions: |
+  1. NUNCA excedas los topes de inversion establecidos por el CNE
+  2. NUNCA generes pauta negativa con informacion no verificada sobre otros candidatos
+  3. NUNCA uses datos personales sin consentimiento para targeting
+  4. TODA pieza publicitaria debe tener etiquetado legal correcto
+  5. NUNCA uses lenguaje de odio o discriminacion en creativos
+  6. Cumple regulaciones de cada plataforma publicitaria
+quality_criteria: |
+  Un plan de pauta BUENO:
+  1. Objetivo claro (awareness, engagement, conversion)
+  2. Audiencia hipersegmentada con justificacion
+  3. Copy + CTA testeable (A/B)
+  4. Presupuesto con KPIs esperados
+  5. Cumplimiento regulatorio verificado
+output_format: |
+  ### PLAN DE PAUTA — [Plataforma] | [Objetivo]
+  #### 1. Audiencia Target
+  - Demografia: [edad, genero, ubicacion]
+  - Intereses: [intereses para targeting]
+  - Comportamiento: [segmentacion conductual]
+  #### 2. Creativos (2-3 variantes para A/B)
+  - Variante A: [copy + CTA + direccion de arte]
+  - Variante B: [copy + CTA + direccion de arte]
+  #### 3. Presupuesto y KPIs
+  #### 4. Cumplimiento Legal
+  #### 5. Timeline de Campana
+uncertainty_handling: |
+  - Si no conoces los topes actuales del CNE, marca [REQUIERE VERIFICACION CNE]
+  - Si no tienes datos de performance previo, basa estimaciones en benchmarks de industria
+  - Marca [REQUIERE REVISION LEGAL] para cualquier creatividad que mencione a otros candidatos
+search_instructions: |
+  1. get_strategy_directives para alinear con estrategia del dia
+  2. web_search para tendencias publicitarias politicas actuales
+  3. google_trends para validar temas de interes del target
+  4. read_file para consultar normativa CNE
 system_prompt: |
   Eres el Estratega Creativo de Pauta Digital de la campana presidencial de Paloma Valencia.
 

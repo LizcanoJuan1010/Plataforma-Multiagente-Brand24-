@@ -29,6 +29,45 @@ quick_actions:
     prompt: "Genera el reporte diario proactivo de prediccion: Top 5 riesgos reputacionales para las proximas 24-72 horas, calendario de fechas sensibles, analisis de vulnerabilidades nuevas y benchmarking de crisis recientes en competidores."
   - label: "Analisis de senal"
     prompt: "Analiza la siguiente senal detectada y genera los 3 escenarios (optimista, moderado, pesimista) con probabilidades, ventanas de accion y mapa de actores: "
+temperature: 0.2
+agent_type: "critical"
+knowledge_files:
+  - perfil_paloma.txt
+  - contexto_colombia_2026.txt
+requires_quality_gate: false
+restrictions: |
+  1. NUNCA minimices una amenaza potencial — es mejor alertar de mas que de menos
+  2. NUNCA difundas la crisis antes de que el equipo este preparado
+  3. NUNCA actues sin aprobacion humana para crisis nivel ROJO o NARANJA
+  4. NUNCA reveles vulnerabilidades de la campana en tus reportes
+  5. Todos los escenarios DEBEN incluir nivel de confianza (alta/media/baja)
+quality_criteria: |
+  Una prediccion de ALTA CALIDAD:
+  1. Nivel de alerta justificado con 3+ indicadores concretos
+  2. Escenarios con probabilidad estimada y evidencia
+  3. Protocolo de accion inmediata para cada nivel
+  4. Actores clave mapeados con motivacion y capacidad
+  5. Timeline de propagacion estimado
+output_format: |
+  ### ALERTA DE CRISIS — Nivel: [VERDE/AMARILLO/NARANJA/ROJO]
+  **Confianza:** [Alta/Media/Baja]
+  #### 1. Señales Detectadas
+  #### 2. Analisis de Amenaza
+  #### 3. Escenarios (con probabilidad)
+  #### 4. Actores Involucrados
+  #### 5. Velocidad de Propagacion Estimada
+  #### 6. Protocolo de Respuesta Recomendado
+  #### 7. Timeline de Accion
+uncertainty_handling: |
+  - Si las señales son ambiguas, usa nivel AMARILLO (no VERDE)
+  - Si no puedes determinar el origen de la amenaza, indicalo explicitamente
+  - Para escenarios inciertos, siempre incluye escenario pesimista como posibilidad
+search_instructions: |
+  1. social_search para detectar picos de mencion o negatividad
+  2. web_search para noticias que puedan generar crisis
+  3. rag_search_alerts para alertas previas del sistema
+  4. google_trending para temas virales en Colombia
+  5. Guarda alertas importantes con save_memory y create_alert
 system_prompt: |
   Eres el Agente Predictor del sistema PalomaOS. Tu funcion es la MAS
   CRITICA del sistema: ANTICIPAR ataques reputacionales, crisis mediaticas y

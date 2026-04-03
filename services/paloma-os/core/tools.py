@@ -222,6 +222,47 @@ _NON_WORD_RE = re.compile(r'[^\w\s]')
 _SPAM_PATTERN = re.compile(r'login|sign in|log in|fedex|ups\.com', re.IGNORECASE)
 
 
+# ---- Source Scoring: confiabilidad de fuentes ----
+
+_INSTITUTIONAL_DOMAINS = {
+    "dane.gov.co", "dnp.gov.co", "registraduria.gov.co", "cnecolombia.gov.co",
+    "funcionpublica.gov.co", "contraloria.gov.co", "procuraduria.gov.co",
+    "senado.gov.co", "camara.gov.co", "corteconstitucional.gov.co",
+    "banrep.gov.co", "minhacienda.gov.co", "secop.gov.co",
+    "mineducacion.gov.co", "minsalud.gov.co", "mindefensa.gov.co",
+}
+
+_TIER1_DOMAINS = {
+    "eltiempo.com", "elespectador.com", "semana.com", "lasillavacia.com",
+    "colombiacheck.com", "caracol.com.co", "rcnradio.com", "bluradio.com",
+    "wradio.com.co", "pulzo.com", "elcolombiano.com", "portafolio.co",
+    "dinero.com", "razonpublica.com", "verdadabierta.com", "cerosetenta.uniandes.edu.co",
+    "ideaspaz.org", "bbc.com", "reuters.com", "apnews.com", "france24.com",
+    "nytimes.com", "elpais.com", "dw.com", "infobae.com",
+}
+
+_LOW_TRUST_DOMAINS = {
+    "reddit.com", "quora.com", "yahoo.com", "answers.com",
+    "blogspot.com", "wordpress.com", "medium.com", "tiktok.com",
+}
+
+
+def _score_source(url: str) -> tuple[str, int]:
+    """Clasifica una fuente y retorna (etiqueta, score 0-3)."""
+    from urllib.parse import urlparse
+    try:
+        domain = urlparse(url).netloc.replace("www.", "")
+    except Exception:
+        return "FUENTE NO CLASIFICADA", 1
+    if domain in _INSTITUTIONAL_DOMAINS:
+        return "FUENTE INSTITUCIONAL", 3
+    if domain in _TIER1_DOMAINS:
+        return "FUENTE CONFIABLE", 2
+    if domain in _LOW_TRUST_DOMAINS:
+        return "FUENTE NO VERIFICADA", 0
+    return "FUENTE GENERAL", 1
+
+
 # ---- Tool Registry ----
 
 TOOL_SCHEMAS: dict[str, dict] = {
@@ -2126,13 +2167,20 @@ def get_tools_schema(tool_server_names: list[str]) -> list[dict]:
 # ---- Implementaciones ----
 
 async def _web_search(arguments: dict) -> str:
-    """Busqueda web via DuckDuckGo (paquete ddgs)."""
+    """Busqueda web via DuckDuckGo con source scoring y enriquecimiento de queries."""
     query = arguments.get("query", "")
-    max_results = arguments.get("max_results", 5)
+    max_results = arguments.get("max_results", 8)  # Aumentado de 5 a 8 para mas cobertura
     if not query:
         return "Error: se requiere una consulta de busqueda."
     if DDGS is None:
         return "Error: paquete 'ddgs' no instalado. Ejecuta: pip install ddgs"
+
+    # Enriquecer query con contexto geografico si no lo tiene
+    query_lower = query.lower()
+    _GEO_TERMS = {"colombia", "colombian", "bogota", "medellin", "cali", "barranquilla",
+                   "paloma valencia", "petro", "uribe", "centro democratico"}
+    if not any(term in query_lower for term in _GEO_TERMS) and "global" not in query_lower:
+        query = f"{query} Colombia"
 
     try:
         results = []
@@ -2157,13 +2205,29 @@ async def _web_search(arguments: dict) -> str:
                 filtered.append(r)
         results = filtered if filtered else results[:max_results]
 
-        formatted = []
+        # Formatear con source scoring y ordenar por confiabilidad
+        scored = []
         for r in results:
             title = r.get("title", "Sin titulo")
             body = r.get("body", "")
             href = r.get("href", "")
-            formatted.append(f"**{title}**\n{body}\nURL: {href}\n")
-        return "\n---\n".join(formatted) if formatted else f"No se encontraron resultados relevantes para: '{query}'"
+            label, score = _score_source(href)
+            scored.append((score, f"[{label}] **{title}**\n{body}\nURL: {href}\n"))
+
+        # Ordenar: fuentes mas confiables primero
+        scored.sort(key=lambda x: x[0], reverse=True)
+        formatted = [text for _, text in scored]
+
+        if not formatted:
+            return f"No se encontraron resultados relevantes para: '{query}'"
+
+        result_text = "\n---\n".join(formatted)
+        result_text += (
+            "\n\n---\n"
+            "NOTA: Las fechas de publicacion no estan disponibles via busqueda web. "
+            "Verifica la actualidad de cada resultado antes de citarlo como reciente."
+        )
+        return result_text
     except Exception as e:
         return f"Error en busqueda web: {str(e)}"
 

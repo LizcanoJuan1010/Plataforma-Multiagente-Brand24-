@@ -38,7 +38,7 @@ export function ChatMessage({ message, isLast, isStreaming }: ChatMessageProps) 
         )}
         {message.content ? (
           <div className="px-4 py-3 rounded-2xl bg-[#0f1729] border border-[#1e3054] transition-all duration-150">
-            <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
+            <div className="chat-prose chat-message-content">
               <MarkdownRenderer>{message.content}</MarkdownRenderer>
               {showCursor && <TypingCursor />}
             </div>

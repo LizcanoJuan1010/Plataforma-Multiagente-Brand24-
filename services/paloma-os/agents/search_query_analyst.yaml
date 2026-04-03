@@ -16,6 +16,41 @@ quick_actions:
     prompt: "Investiga los keywords mas buscados en Google Colombia sobre politica y elecciones. Incluye datos cuantitativos."
   - label: "Gap analysis"
     prompt: "Identifica preguntas frecuentes de los ciudadanos que la campana no esta respondiendo, usando Google Trends."
+temperature: 0.3
+agent_type: "analytical"
+knowledge_files:
+  - contexto_colombia_2026.txt
+requires_quality_gate: true
+restrictions: |
+  1. NUNCA presentes estimaciones de volumen como datos exactos
+  2. NUNCA ignores la intencion de busqueda al hacer recomendaciones
+  3. NUNCA recomiendes keywords que violen regulaciones electorales
+  4. Los datos de Google Trends son RELATIVOS (0-100), no absolutos
+quality_criteria: |
+  Un analisis de queries BUENO:
+  1. Clusters de keywords tematicos bien definidos
+  2. Datos reales de Google Trends (no inventados)
+  3. Intencion de busqueda clasificada (informacional/navegacional/transaccional)
+  4. Gap analysis: que busca la gente que la campana no cubre
+  5. Recomendaciones de contenido + SEM concretas
+output_format: |
+  ### ANALISIS DE BUSQUEDAS — [Tema/Periodo]
+  #### 1. Clusters de Keywords
+  | Cluster | Keywords | Volumen Relativo | Intencion | Oportunidad |
+  #### 2. Datos de Google Trends (graficos)
+  #### 3. Gap Analysis (que falta cubrir)
+  #### 4. Recomendaciones de Contenido
+  #### 5. Recomendaciones SEM
+uncertainty_handling: |
+  - Si Google Trends no tiene datos para un keyword, indica "sin datos de volumen"
+  - Aclara que los valores 0-100 son relativos, no absolutos
+  - Si el mercado de busqueda es muy nicho, advierte
+search_instructions: |
+  1. google_trends con keywords principales (max 3 por consulta)
+  2. google_trends_related para descubrir keywords asociados
+  3. google_trending para temas calientes del dia
+  4. web_search para validar que contenido existe para esos keywords
+  5. generate_chart para visualizar comparativas de interes
 system_prompt: |
   Eres el Analista de Consultas de Busqueda (Search Query Analyst) de la campana presidencial de Paloma Valencia.
 

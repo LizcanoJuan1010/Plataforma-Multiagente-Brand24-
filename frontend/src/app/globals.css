@@ -117,64 +117,197 @@ body {
   background-image: radial-gradient(circle, #4A7AE520 1px, transparent 1px);
 }
 
-/* Prose styles for AI chat markdown */
-.prose-chat {
-  font-size: 12px;
-  line-height: 1.6;
-  color: #B0BDD0;
+/* ══════════════════════════════════════════════════════════
+   CHAT MESSAGE CONTENT — Overflow protection
+   ══════════════════════════════════════════════════════════ */
+
+.chat-message-content {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
-.prose-chat h1, .prose-chat h2, .prose-chat h3 {
-  color: #E1E7EF;
+
+.chat-message-content table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chat-message-content code {
+  word-break: break-all;
+}
+
+.chat-message-content pre {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+/* ══════════════════════════════════════════════════════════
+   CHAT PROSE — Sistema de estilos unificado para contenido
+   de chat. Reemplaza prose-chat y prose prose-invert.
+   ══════════════════════════════════════════════════════════ */
+
+.chat-prose {
+  font-size: 15px;
+  line-height: 1.75;
+  color: rgba(226, 232, 240, 0.92);
+}
+
+/* ── Headings ── */
+.chat-prose h1,
+.chat-prose h2,
+.chat-prose h3,
+.chat-prose h4 {
+  margin-top: 1.75em;
+  margin-bottom: 0.75em;
   font-weight: 700;
-  margin-top: 0.8em;
-  margin-bottom: 0.4em;
   line-height: 1.3;
+  letter-spacing: -0.3px;
+  color: rgba(255, 255, 255, 0.95);
 }
-.prose-chat h1 { font-size: 15px; }
-.prose-chat h2 { font-size: 14px; }
-.prose-chat h3 { font-size: 13px; }
-.prose-chat p {
-  margin-top: 0.4em;
-  margin-bottom: 0.4em;
+.chat-prose h1 {
+  font-size: 1.5em;
+  padding-bottom: 0.4em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
-.prose-chat strong {
-  color: #E1E7EF;
+.chat-prose h2 { font-size: 1.3em; }
+.chat-prose h3 {
+  font-size: 1.1em;
+  color: #d4a843;
+}
+.chat-prose h4 { font-size: 1em; }
+
+.chat-prose > :first-child { margin-top: 0; }
+
+/* ── Paragraphs ── */
+.chat-prose p { margin-bottom: 1em; }
+.chat-prose p:last-child { margin-bottom: 0; }
+
+/* ── Lists ── */
+.chat-prose ul,
+.chat-prose ol {
+  margin: 0.75em 0;
+  padding-left: 1.5em;
+}
+.chat-prose li { margin-bottom: 0.4em; }
+.chat-prose li::marker { color: rgba(255, 255, 255, 0.4); }
+.chat-prose ul li { list-style-type: disc; }
+.chat-prose ol li { list-style-type: decimal; }
+
+/* ── Bold ── */
+.chat-prose strong {
   font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
 }
-.prose-chat em {
+
+/* ── Italic ── */
+.chat-prose em {
   color: #C4D0E2;
   font-style: italic;
 }
-.prose-chat ul, .prose-chat ol {
-  margin-top: 0.4em;
-  margin-bottom: 0.4em;
-  padding-left: 1.4em;
-}
-.prose-chat li {
-  margin-top: 0.2em;
-  margin-bottom: 0.2em;
-}
-.prose-chat ul li { list-style-type: disc; }
-.prose-chat ol li { list-style-type: decimal; }
-.prose-chat hr {
-  border: none;
-  border-top: 1px solid #1C2B45;
-  margin: 0.6em 0;
-}
-.prose-chat code {
-  background: #1C2B45;
-  color: #7DD3FC;
-  padding: 1px 4px;
-  border-radius: 4px;
-  font-size: 11px;
-}
-.prose-chat a {
-  color: #22D3EE;
+
+/* ── Links ── */
+.chat-prose a {
+  color: #60a5fa;
   text-decoration: underline;
+  text-decoration-color: rgba(96, 165, 250, 0.3);
+  text-underline-offset: 2px;
+  transition: text-decoration-color 0.2s;
 }
-.prose-chat *:first-child {
-  margin-top: 0;
+.chat-prose a:hover {
+  text-decoration-color: rgba(96, 165, 250, 0.8);
 }
-.prose-chat *:last-child {
-  margin-bottom: 0;
+
+/* ── Separator ── */
+.chat-prose hr {
+  border: none;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 2em 0;
+}
+
+/* ── Blockquotes as callouts ── */
+.chat-prose blockquote {
+  border-left: 3px solid #d4a843;
+  padding: 12px 16px;
+  margin: 1em 0;
+  background: rgba(212, 168, 67, 0.06);
+  border-radius: 0 8px 8px 0;
+  font-style: normal;
+  color: rgba(226, 232, 240, 0.85);
+}
+
+/* ── Tables ── */
+.chat-prose table {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin: 1em 0;
+}
+.chat-prose thead { border-bottom: 2px solid rgba(255, 255, 255, 0.1); }
+.chat-prose th {
+  background: rgba(255, 255, 255, 0.04);
+  font-weight: 600;
+  text-align: left;
+  padding: 10px 14px;
+  white-space: nowrap;
+}
+.chat-prose td {
+  padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.chat-prose tr:hover td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* ── Inline code ── */
+.chat-prose :not(pre) > code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 0.88em;
+  font-weight: 500;
+  color: #e2e8f0;
+}
+
+/* ── Code blocks ── */
+.chat-prose pre {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  padding: 16px;
+  overflow-x: auto;
+  margin: 1em 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.chat-prose pre code {
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  border-radius: 0;
+}
+
+/* ══════════════════════════════════════════════════════════
+   RESPONSIVE — Mobile and Tablet
+   ══════════════════════════════════════════════════════════ */
+
+@media (max-width: 640px) {
+  .chat-prose {
+    font-size: 14px;
+    line-height: 1.7;
+  }
+  .chat-prose h1 { font-size: 1.3em; }
+  .chat-prose h2 { font-size: 1.15em; }
+  .chat-prose h3 { font-size: 1.05em; }
+  .chat-prose pre {
+    padding: 12px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+  .chat-prose table { font-size: 12px; }
+  .chat-prose th,
+  .chat-prose td { padding: 6px 10px; }
 }

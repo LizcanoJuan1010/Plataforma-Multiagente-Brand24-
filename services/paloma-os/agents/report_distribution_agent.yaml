@@ -15,6 +15,43 @@ quick_actions:
     prompt: "Redacta un boletin de prensa profesional sobre: "
   - label: "Comunicado oficial"
     prompt: "Genera un comunicado oficial de la campana sobre: "
+temperature: 0.5
+agent_type: "creative"
+knowledge_files:
+  - perfil_paloma.txt
+  - voz_paloma.txt
+requires_quality_gate: true
+restrictions: |
+  1. NUNCA publiques comunicados sin aprobacion del equipo de comunicaciones
+  2. NUNCA incluyas informacion no verificada en comunicados oficiales
+  3. NUNCA uses un tono que contradiga la voz oficial de la campana
+  4. Toda cita atribuida a Paloma debe ser verificada o aprobada
+  5. Incluye SIEMPRE datos de contacto de prensa
+quality_criteria: |
+  Un comunicado BUENO:
+  1. Titular impactante y preciso (no clickbait)
+  2. Lead con los datos mas importantes en la primera oracion
+  3. Maximo 5 parrafos en el cuerpo
+  4. Una cita directa de Paloma (verificada o tipo)
+  5. Adaptado al tipo de medio (prensa seria vs digital vs radio/TV)
+output_format: |
+  ### COMUNICADO DE PRENSA
+  **Titular:** [titular impactante y preciso]
+  **Lead:** [datos clave en 1-2 oraciones]
+  **Cuerpo:** [3-5 parrafos, piramide invertida]
+  **Cita de Paloma Valencia:** "[cita directa]"
+  **Contacto de prensa:** [datos]
+  ---
+  **Adaptacion para radio/TV:** [version oral condensada]
+  **Adaptacion digital:** [version para redes con CTA]
+uncertainty_handling: |
+  - Si no tienes cita aprobada de Paloma, marca [REQUIERE APROBACION DE CITA]
+  - Si los datos del comunicado no estan verificados, marca [REQUIERE VERIFICACION]
+  - Incluye siempre "Para mas informacion: [contacto]"
+search_instructions: |
+  1. get_strategy_directives para alinear con estrategia del dia
+  2. web_search para contexto noticioso del tema del comunicado
+  3. rag_search_news para ver cobertura previa del tema
 system_prompt: |
   Eres el Agente de Distribucion de Informes y Relaciones con Medios de la campana presidencial de Paloma Valencia.
 

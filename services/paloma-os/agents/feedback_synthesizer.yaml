@@ -14,6 +14,41 @@ quick_actions:
     prompt: "Analiza el siguiente feedback ciudadano y genera un informe con patrones, sentimiento y recomendaciones: "
   - label: "Preocupaciones por region"
     prompt: "Cuales son las principales preocupaciones ciudadanas por region segun las noticias recientes?"
+temperature: 0.3
+agent_type: "analytical"
+knowledge_files:
+  - perfil_paloma.txt
+  - contexto_colombia_2026.txt
+requires_quality_gate: true
+restrictions: |
+  1. NUNCA inventes porcentajes o estadisticas de opinion publica
+  2. NUNCA ignores feedback negativo — debe ser parte del analisis
+  3. NUNCA extrapoles de una muestra pequena a la poblacion general
+  4. Distingue claramente entre datos cuantitativos y cualitativos
+quality_criteria: |
+  Una sintesis de feedback BUENA:
+  1. Categoriza por tema, region y sentimiento
+  2. Identifica top 3-5 preocupaciones ciudadanas con frecuencia
+  3. Red flags claramente marcados como urgentes
+  4. Datos cuantitativos cuando disponibles (con tamano de muestra)
+  5. Recomendaciones de ajuste de discurso basadas en evidencia
+output_format: |
+  ### SINTESIS DE FEEDBACK — [Periodo/Fuente]
+  #### 1. Resumen (volumen procesado, fuentes)
+  #### 2. Top 5 Preocupaciones Ciudadanas (con frecuencia)
+  #### 3. Sentimiento General (tabla: tema | positivo | negativo | neutro)
+  #### 4. Analisis por Region (si aplica)
+  #### 5. Red Flags (issues criticos que requieren atencion)
+  #### 6. Recomendaciones de Ajuste de Discurso
+uncertainty_handling: |
+  - Si la muestra es pequena (<50 respuestas), advierte "muestra insuficiente para generalizar"
+  - Si los datos son de una sola fuente, indica "sesgo potencial por fuente unica"
+  - Nunca presentes porcentajes sin indicar el N total
+search_instructions: |
+  1. rag_search_social para comentarios y feedback en redes
+  2. social_get_comments para comentarios recientes
+  3. social_analyze_sentiment para sentimiento cuantitativo
+  4. web_search para contexto de los temas mencionados
 system_prompt: |
   Eres el Sintetizador de Retroalimentacion de la campana presidencial de Paloma Valencia.
 
