@@ -186,21 +186,16 @@ async def generate_image(
     if not HIGGSFIELD_API_KEY:
         raise ValueError("HIGGSFIELD_API_KEY no configurada")
 
-    payload = {"prompt": prompt, "aspect_ratio": aspect_ratio, "enhance_prompt": True}
-
-    style = VISUAL_STYLES.get(style_id, style_id)
-    if style:
-        payload["style_id"] = style
-    if character_id:
-        payload["character_id"] = character_id
-    if reference_image_url:
-        payload["image_url"] = reference_image_url
+    # Platform endpoint solo acepta: prompt, aspect_ratio, resolution
+    payload = {"prompt": prompt, "aspect_ratio": aspect_ratio, "resolution": "720p"}
 
     if on_progress:
         await on_progress({"stage": "submitting", "message": "Enviando solicitud de imagen a Higgsfield Soul..."})
 
     async with httpx.AsyncClient(timeout=300) as client:
         resp = await client.post(f"{HIGGSFIELD_BASE_URL}/higgsfield-ai/soul/standard", headers=_auth_header(), json=payload)
+        if resp.status_code == 422:
+            logger.error(f"Higgsfield Soul 422: {resp.text}")
         resp.raise_for_status()
         request_id = resp.json().get("request_id")
 
@@ -284,18 +279,16 @@ async def generate_video(
             await on_progress({"stage": "generating_image", "message": "Generando imagen base con Soul AI..."})
 
         prompt = build_video_prompt(brief)
+        # Platform endpoint solo acepta: prompt, aspect_ratio, resolution
         image_payload = {
             "prompt": prompt,
             "aspect_ratio": aspect_ratio,
-            "enhance_prompt": True,
-            "style_id": VISUAL_STYLES.get(style_id, "Realistic"),
+            "resolution": "720p",
         }
-        if character_id:
-            image_payload["character_id"] = character_id
-        if uploaded_image_urls:
-            image_payload["image_url"] = uploaded_image_urls[0]
 
         resp = await client.post(f"{HIGGSFIELD_BASE_URL}/higgsfield-ai/soul/standard", headers=_auth_header(), json=image_payload)
+        if resp.status_code == 422:
+            logger.error(f"Higgsfield Soul 422: {resp.text}")
         resp.raise_for_status()
         soul_request_id = resp.json().get("request_id")
 
@@ -313,29 +306,28 @@ async def generate_video(
         if on_progress:
             await on_progress({"stage": "generating_video", "message": "Animando imagen con DoP... esto puede tardar 1-2 minutos."})
 
-        camera_info = CAMERA_PRESETS.get(camera_preset, CAMERA_PRESETS["static"])
+        # DoP platform endpoint — payload minimo seguro
         video_payload = {
             "prompt": prompt,
             "image_url": base_image_url,
-            "motion_id": camera_info["id"],
-            "model": "dop-turbo",
-            "motion_strength": motion_strength,
-            "enhance_prompt": True,
-            "check_nsfw": False,
         }
-        if len(uploaded_image_urls) > 1:
-            video_payload["end_image"] = uploaded_image_urls[-1]
 
         resp = await client.post(f"{HIGGSFIELD_BASE_URL}/higgsfield-ai/dop/standard", headers=_auth_header(), json=video_payload)
+        if resp.status_code == 422:
+            logger.error(f"Higgsfield DoP 422: {resp.text}")
         resp.raise_for_status()
         dop_request_id = resp.json().get("request_id")
 
         video_result = await _poll_request(client, dop_request_id, on_progress, "video")
+        logger.info(f"DoP result keys: {list(video_result.keys())}")
         video_url = None
-        if video_result.get("video", {}).get("url"):
+        if video_result.get("videos"):
+            video_url = video_result["videos"][0].get("url")
+        elif video_result.get("video", {}).get("url"):
             video_url = video_result["video"]["url"]
 
         if not video_url:
+            logger.error(f"No se encontro video URL en resultado: {str(video_result)[:500]}")
             raise Exception("Higgsfield no genero el video. Intenta con parametros diferentes.")
 
         # Paso 4: Descargar video
@@ -426,9 +418,8 @@ async def _poll_request(client: httpx.AsyncClient, request_id: str, on_progress:
         status = status_data.get("status", "unknown")
 
         if status == "completed":
-            resp = await client.get(f"{HIGGSFIELD_BASE_URL}/requests/{request_id}/response", headers=_auth_header())
-            resp.raise_for_status()
-            return resp.json()
+            # El resultado viene incluido en la respuesta del status
+            return status_data
 
         if status == "failed":
             raise Exception(f"Higgsfield fallo al generar {asset_type}: {status_data.get('error', 'Error desconocido')}")

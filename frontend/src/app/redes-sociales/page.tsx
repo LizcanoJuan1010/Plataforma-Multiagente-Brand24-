@@ -477,7 +477,7 @@ export default function RedesSocialesDashboard() {
       </div>
 
       {/* Sentimiento por Partido / Movimiento */}
-      <PartysentimentSection comments={allCommentsRaw} />
+      <PartySentimentSection comments={allCommentsRaw} />
 
       {/* Top Positive / Negative comments */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
