@@ -35,6 +35,11 @@ import {
   Sparkles,
   Database,
   Globe,
+  HeartPulse,
+  Activity,
+  Pill,
+  MessageSquareText,
+  BookOpen,
   type LucideIcon,
 } from "lucide-react";
 import { CondorIcon } from "@/components/icons/CondorIcon";
@@ -145,12 +150,26 @@ const NAV_CONFIG: NavSection[] = [
     ],
   },
   {
+    id: "salud",
+    title: "SALUD 360",
+    items: [
+      { href: "/salud", icon: HeartPulse, label: "Dashboard de Salud" },
+      { href: "/salud/pacientes", icon: Users, label: "Pacientes" },
+      { href: "/salud/examenes", icon: Activity, label: "Exámenes" },
+      { href: "/salud/medicamentos", icon: Pill, label: "Medicamentos" },
+      { href: "/salud/citas", icon: CalendarDays, label: "Citas Médicas" },
+      { href: "/salud/base-conocimiento", icon: BookOpen, label: "Base de Conocimiento" },
+      { href: "/salud/asistente", icon: MessageSquareText, label: "Asistente Médico IA" },
+    ],
+  },
+  {
     id: "admin",
     title: "ADMIN",
     adminOnly: true,
     items: [
       { href: "/seguridad", icon: ShieldAlert, label: "Seguridad y Accesos" },
       { href: "/seguridad/cuentas", icon: Link2, label: "Conexion de Cuentas" },
+      { href: "/seguridad/ajustes", icon: Settings, label: "Ajustes de Plataforma" },
     ],
   },
 ];
@@ -169,7 +188,7 @@ function sectionHrefs(section: NavSection): string[] {
 
 function isRouteActive(href: string, pathname: string): boolean {
   // Exact matches for root-level pages that have sub-routes we don't want to highlight
-  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/politico", "/seguridad"];
+  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad"];
   if (exactMatchRoutes.includes(href)) {
     return pathname === href;
   }

@@ -590,7 +590,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
       </div>
 
       {/* Input */}
-      <div className="shrink-0 px-5 py-3 border-t border-[#1e3054] bg-[#0B1120]">
+      <div className="shrink-0 px-5 py-3 pb-28 lg:pb-3 border-t border-[#1e3054] bg-[#0B1120]">
         <div className="max-w-3xl mx-auto space-y-2">
           {/* File previews */}
           {hasFiles && (

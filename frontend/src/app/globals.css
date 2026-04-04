@@ -27,6 +27,7 @@
   --animate-fade-in: fade-in 0.3s ease-out;
   --animate-scale-in: scale-in 0.3s ease-out;
   --animate-slide-in-right: slide-in-right 0.3s ease-out;
+  --animate-slide-up: slide-up 0.2s ease-out;
 }
 
 @keyframes fade-in-up {
@@ -56,6 +57,17 @@
   }
 }
 
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 @keyframes slide-in-right {
   from {
     opacity: 0;
@@ -82,6 +94,11 @@ body {
 /* Scrollbar hide utility */
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Safe area for bottom nav on iOS */
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
 
 /* Respect reduced motion preference globally */
 @media (prefers-reduced-motion: reduce) {
@@ -124,6 +141,117 @@ body {
 .chat-message-content {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* ================================================================== */
+/*  Light mode fix — override hardcoded dark backgrounds globally      */
+/*  The app was designed dark-first so many components use raw hex      */
+/*  colors. These rules flip them to light equivalents.                 */
+/* ================================================================== */
+
+/* --- Card / container backgrounds --- */
+:root:not(.dark) [class*="bg-\[#162036\]"] {
+  background-color: #ffffff !important;
+}
+:root:not(.dark) [class*="bg-\[#0f1729\]"] {
+  background-color: #f1f5f9 !important;
+}
+:root:not(.dark) [class*="bg-\[#0B1120\]"] {
+  background-color: #ffffff !important;
+}
+:root:not(.dark) [class*="bg-\[#0D1526\]"] {
+  background-color: #ffffff !important;
+}
+:root:not(.dark) [class*="bg-\[#111B2E\]"] {
+  background-color: #f8fafc !important;
+}
+:root:not(.dark) [class*="bg-\[#080E1A\]"] {
+  background-color: var(--color-campaign-bg) !important;
+}
+:root:not(.dark) [class*="bg-\[#0c1527\]"] {
+  background-color: #f8fafc !important;
+}
+:root:not(.dark) [class*="bg-\[#080d1a\]"] {
+  background-color: #f1f5f9 !important;
+}
+
+/* --- Borders --- */
+:root:not(.dark) [class*="border-\[#1e3054\]"] {
+  border-color: #e2e8f0 !important;
+}
+:root:not(.dark) [class*="border-\[#1C2B45\]"] {
+  border-color: #e2e8f0 !important;
+}
+:root:not(.dark) [class*="border-\[#1c2b45\]"] {
+  border-color: #e2e8f0 !important;
+}
+
+/* --- Text on content cards (not nav) --- */
+:root:not(.dark) main [class*="text-white"] {
+  color: var(--color-campaign-text) !important;
+}
+:root:not(.dark) main [class*="text-\[#E1E7EF\]"] {
+  color: var(--color-campaign-text) !important;
+}
+:root:not(.dark) main [class*="text-\[#f1f5f9\]"] {
+  color: var(--color-campaign-text) !important;
+}
+:root:not(.dark) main [class*="text-\[#B0BDD0\]"] {
+  color: var(--color-campaign-text-sec) !important;
+}
+
+/* --- Slate text adjustments for light mode readability --- */
+:root:not(.dark) main [class*="text-slate-1"],
+:root:not(.dark) main [class*="text-slate-2"] {
+  color: var(--color-campaign-text) !important;
+}
+
+/* --- Hover states --- */
+:root:not(.dark) [class*="hover\:bg-\[#1c2a47\]"]:hover {
+  background-color: #f1f5f9 !important;
+}
+:root:not(.dark) [class*="hover\:bg-slate-800"]:hover {
+  background-color: #f1f5f9 !important;
+}
+
+/* --- Ring colors for avatars in light mode --- */
+:root:not(.dark) [class*="ring-\[#0a1228\]"] {
+  --tw-ring-color: #ffffff !important;
+}
+:root:not(.dark) [class*="ring-\[#0f1729\]"] {
+  --tw-ring-color: #ffffff !important;
+}
+
+/* --- Gradient text fix (ensure visibility) --- */
+:root:not(.dark) [class*="bg-gradient"][class*="bg-clip-text"] {
+  --tw-gradient-from: var(--color-campaign-primary);
+  --tw-gradient-to: var(--color-campaign-dark);
+}
+
+/* --- Slate card bg fix --- */
+:root:not(.dark) [class*="bg-slate-900"] {
+  background-color: #ffffff !important;
+}
+:root:not(.dark) [class*="bg-slate-950"] {
+  background-color: #f8fafc !important;
+}
+:root:not(.dark) [class*="border-slate-800"] {
+  border-color: #e2e8f0 !important;
+}
+:root:not(.dark) [class*="border-slate-700"] {
+  border-color: #e2e8f0 !important;
+}
+:root:not(.dark) [class*="divide-slate-800"] > * + * {
+  border-color: #e2e8f0 !important;
+}
+
+/* ================================================================== */
+
+/* Prose styles for AI chat markdown */
+.prose-chat {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #B0BDD0;
 }
 
 .chat-message-content table {

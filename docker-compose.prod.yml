@@ -37,9 +37,12 @@ services:
     restart: unless-stopped
     env_file:
       - .env.production
+    ports:
+      - "8000:8000"
     environment:
       - PORT=8000
-      - MONGODB_URI=mongodb://mongodb:27017/paloma_os
+      # MONGODB_URI viene del .env.production (Atlas)
+      # - MONGODB_URI=mongodb://mongodb:27017/paloma_os
       - EVOLUTION_API_URL=http://baileys-bridge:8080
     volumes:
       # Datos persistentes
@@ -61,9 +64,9 @@ services:
       - paloma_data_compliance:/app/compliance_audit_data
       - paloma_data_calendar_events:/app/features/calendar_events_data
       - paloma_data_alerts:/app/alerts
-    depends_on:
-      mongodb:
-        condition: service_healthy
+    # depends_on:
+    #   mongodb:
+    #     condition: service_healthy
     networks:
       - paloma-net
     healthcheck:

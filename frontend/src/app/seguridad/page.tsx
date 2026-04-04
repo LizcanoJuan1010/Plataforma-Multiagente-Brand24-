@@ -1,6 +1,7 @@
 import { fetchUsersAction } from "@/lib/actions";
 import { Users, ShieldCheck, Mail, UserPlus, Key, Trash2, AlertTriangle } from "lucide-react";
 import { UserManagementClient } from "@/app/seguridad/UserManagementClient";
+import { PlatformSettings } from "@/app/seguridad/PlatformSettings";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
@@ -106,9 +107,10 @@ export default async function SeguridadPage() {
           </div>
         </div>
 
-        {/* Create User Side Action */}
+        {/* Side Panel: Create User + Settings */}
         <div className="space-y-6">
           <UserManagementClient />
+          <PlatformSettings />
         </div>
 
       </div>

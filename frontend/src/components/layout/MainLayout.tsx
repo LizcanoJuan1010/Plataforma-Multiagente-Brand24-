@@ -4,8 +4,8 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { MarkdownRenderer } from "../paloma-os/MarkdownRenderer";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
+import { BottomNav } from "./BottomNav";
 import {
-  Menu,
   HelpCircle,
   X,
   LayoutDashboard,
@@ -220,27 +220,23 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-campaign-bg dark:bg-background flex font-sans relative">
       <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
       <div className="flex flex-col flex-1 min-h-screen relative w-full overflow-hidden transition-all duration-300 lg:ml-64">
-        <header className="lg:hidden p-4 bg-[#0a1228] text-white flex items-center justify-between sticky top-0 z-30 shadow-md">
-          <button onClick={() => setIsSidebarOpen(true)} className="p-2 hover:bg-white/10 rounded-lg">
-            <Menu size={24} />
-          </button>
-          <h2 className="font-black text-sm tracking-tighter uppercase">Admin / Analytics Room <span className="text-campaign-yellow">PV</span></h2>
-          <div className="w-10"></div>
-        </header>
-        <Topbar />
-        <main className="flex-1 p-4 md:p-8 overflow-y-auto">
+        <Topbar onMenuToggle={() => setIsSidebarOpen(true)} />
+        <main className="flex-1 p-4 md:p-8 overflow-y-auto pb-28 lg:pb-8">
           <div className="max-w-7xl mx-auto">
             {children}
           </div>
         </main>
       </div>
 
+      {/* Bottom Navigation - Mobile only */}
+      <BottomNav />
+
       {/* Floating Help Button */}
       <button
         onClick={() => { setShowGuide(true); setCurrentStep(0); }}
         onMouseEnter={() => setShowTooltip(true)}
         onMouseLeave={() => setShowTooltip(false)}
-        className="fixed bottom-6 right-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:scale-110 transition-all duration-200 flex items-center justify-center"
+        className="fixed bottom-28 lg:bottom-6 right-6 z-40 w-14 h-14 rounded-full bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/30 hover:shadow-cyan-500/50 hover:scale-110 transition-all duration-200 flex items-center justify-center"
         title="Necesitas ayuda?"
       >
         <HelpCircle size={28} strokeWidth={2} />
