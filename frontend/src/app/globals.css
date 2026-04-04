@@ -95,6 +95,35 @@ body {
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
+/* Dark-themed scrollbar for the whole app */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #1e3054 transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #1e3054;
+  border-radius: 3px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #2a4070;
+}
+:root:not(.dark) * {
+  scrollbar-color: #cbd5e1 transparent;
+}
+:root:not(.dark) *::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+:root:not(.dark) *::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
 /* Safe area for bottom nav on iOS */
 .safe-area-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);

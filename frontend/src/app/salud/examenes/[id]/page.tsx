@@ -50,6 +50,7 @@ import {
   feedExamToRAG,
   checkMedicationInteractions,
   fetchPatientExamTrends,
+  interpretExamResults,
 } from "@/lib/salud/exam-api";
 import {
   EXAM_ESTADOS,
@@ -59,6 +60,7 @@ import ExamResultsPanel from "@/components/salud/examenes/ExamResultsPanel";
 import ExamAlertsBanner from "@/components/salud/examenes/ExamAlertsBanner";
 import ExamUploadModal from "@/components/salud/examenes/ExamUploadModal";
 import ExamTrendChart from "@/components/salud/examenes/ExamTrendChart";
+import ExamComparisonView from "@/components/salud/examenes/ExamComparisonView";
 import StatusBadge from "@/components/salud/shared/StatusBadge";
 import type { TrendPoint } from "@/lib/salud/exam-types";
 
@@ -75,7 +77,7 @@ const ICON_MAP: Record<string, React.ElementType> = {
   FileText,
 };
 
-type TabKey = "resultados" | "tendencias" | "citas" | "archivos" | "alertas";
+type TabKey = "resultados" | "tendencias" | "comparar" | "citas" | "archivos" | "alertas";
 
 function formatDate(dateStr: string): string {
   if (!dateStr) return "---";
@@ -100,6 +102,7 @@ export default function ExamDetailPage() {
   const [alerts, setAlerts] = useState<ExamAlert[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [pacienteNombre, setPacienteNombre] = useState("");
   const [validating, setValidating] = useState(false);
   const [activeTab, setActiveTab] = useState<TabKey>("resultados");
   const [showUploadModal, setShowUploadModal] = useState(false);
@@ -117,6 +120,11 @@ export default function ExamDetailPage() {
   const [linkNotas, setLinkNotas] = useState("");
   const [linkingAppointment, setLinkingAppointment] = useState(false);
 
+  // Phase 4: AI Interpretation
+  const [interpreting, setInterpreting] = useState(false);
+  const [interpretation, setInterpretation] = useState<string | null>(null);
+  const [showInterpretation, setShowInterpretation] = useState(false);
+
   const loadData = useCallback(async () => {
     if (!examId) return;
     setLoading(true);
@@ -129,8 +137,24 @@ export default function ExamDetailPage() {
       ]);
       if (examData.status === "fulfilled") {
         setExam(examData.value);
+        // Auto-show existing AI interpretation if available
+        if (examData.value.interpretacion_ia) {
+          setInterpretation(examData.value.interpretacion_ia);
+          setShowInterpretation(true);
+        }
         // Load appointments for this exam
         fetchExamAppointments(examData.value.id).then(setAppointments).catch(() => {});
+        // Fetch patient name
+        if (examData.value.paciente_id) {
+          const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+          fetch(`${API_BASE}/pacientes/${examData.value.paciente_id}`)
+            .then(r => r.json())
+            .then(p => {
+              const nombre = [p.primer_nombre, p.primer_apellido].filter(Boolean).join(" ");
+              setPacienteNombre(nombre || p.nombre_completo || "Paciente");
+            })
+            .catch(() => {});
+        }
       } else {
         throw examData.reason;
       }
@@ -223,6 +247,19 @@ export default function ExamDetailPage() {
     }
   };
 
+  const handleInterpret = async () => {
+    setInterpreting(true);
+    try {
+      const res = await interpretExamResults(examId);
+      setInterpretation(res.interpretacion);
+      setShowInterpretation(true);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Error al interpretar resultados");
+    } finally {
+      setInterpreting(false);
+    }
+  };
+
   const handleLinkAppointment = async () => {
     if (!linkCitaId.trim()) return;
     setLinkingAppointment(true);
@@ -289,8 +326,9 @@ export default function ExamDetailPage() {
   const TABS: { key: TabKey; label: string; icon: React.ElementType; count?: number }[] = [
     { key: "resultados", label: "Resultados", icon: Activity, count: results.length },
     { key: "tendencias", label: "Tendencias", icon: TrendingUp },
+    { key: "comparar", label: "Comparar", icon: Activity },
     { key: "citas", label: "Citas", icon: Link2, count: appointments.length },
-    { key: "archivos", label: "Archivos", icon: FileText },
+    { key: "archivos", label: "Archivos", icon: FileText, count: exam.archivos?.length || 0 },
     { key: "alertas", label: "Alertas", icon: AlertTriangle, count: alerts.length },
   ];
 
@@ -306,112 +344,83 @@ export default function ExamDetailPage() {
           Examenes
         </button>
         <ChevronRight size={12} />
+        <span className="text-slate-500">
+          {pacienteNombre && `${pacienteNombre} / `}
+        </span>
         <span className="text-slate-300 font-semibold truncate">
           {exam.nombre_examen}
         </span>
       </nav>
 
       {/* Exam header */}
-      <div className="rounded-2xl border border-slate-800 bg-gradient-to-tr from-slate-900 to-slate-900/80 p-6">
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <div
-              className={`shrink-0 w-14 h-14 rounded-xl flex items-center justify-center ${catCfg.bg}`}
-            >
-              <CatIcon size={28} className={catCfg.color} />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-100">
-                {exam.nombre_examen}
-              </h1>
-              <p className="text-sm text-slate-400 mt-0.5">
-                {exam.categoria_codigo.replace(/_/g, " ")}
-                {exam.tipo_examen_codigo
-                  ? ` / ${exam.tipo_examen_codigo.replace(/_/g, " ")}`
-                  : ""}
-              </p>
-              <div className="flex flex-wrap items-center gap-2 mt-3">
-                <StatusBadge
-                  label={estadoCfg.label}
-                  colorClasses={{
-                    bg: estadoCfg.bg,
-                    text: estadoCfg.text,
-                    dot: estadoCfg.dot,
-                  }}
-                  size="md"
-                />
-                {exam.procesado_por_ia && (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-400 font-semibold">
-                    Procesado por IA
-                  </span>
-                )}
-              </div>
+      <div className="rounded-2xl border border-slate-800 bg-gradient-to-tr from-slate-900 to-slate-900/80 p-4 sm:p-6">
+        {/* Title row */}
+        <div className="flex items-start gap-3 sm:gap-4">
+          <div className={`shrink-0 w-10 h-10 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${catCfg.bg}`}>
+            <CatIcon size={22} className={catCfg.color} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-base sm:text-lg font-bold text-slate-100 leading-tight">
+              {exam.nombre_examen}
+            </h1>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {(exam.categoria_codigo || "").replace(/_/g, " ")}
+              {exam.tipo_examen_codigo ? ` / ${(exam.tipo_examen_codigo || "").replace(/_/g, " ")}` : ""}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              <StatusBadge label={estadoCfg.label} colorClasses={{ bg: estadoCfg.bg, text: estadoCfg.text, dot: estadoCfg.dot }} size="sm" />
+              {exam.procesado_por_ia && (
+                <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-purple-500/15 text-purple-400 font-semibold">IA</span>
+              )}
             </div>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => router.push("/salud/examenes")}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-400 hover:text-slate-200 text-xs font-semibold transition-colors"
-            >
-              <ArrowLeft size={14} />
-              Volver
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowUploadModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-400 hover:text-slate-200 text-xs font-semibold transition-colors"
-            >
-              <Upload size={14} />
-              Subir Archivo
-            </button>
-            <button
-              type="button"
-              onClick={handleValidate}
-              disabled={validating || results.length === 0}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors"
-            >
-              {validating ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <CheckCircle2 size={14} />
-              )}
-              Validar
-            </button>
-            <button
-              type="button"
-              onClick={handleFeedRAG}
-              disabled={feedingRAG}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-purple-500/40 bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 disabled:opacity-50 text-xs font-semibold transition-colors"
-              title="Alimentar base de conocimiento RAG"
-            >
-              {feedingRAG ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Database size={14} />
-              )}
-              RAG
-            </button>
-            <button
-              type="button"
-              onClick={handleCheckInteractions}
-              disabled={checkingInteractions}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 disabled:opacity-50 text-xs font-semibold transition-colors"
-              title="Verificar interacciones medicamentosas"
-            >
-              {checkingInteractions ? (
-                <Loader2 size={14} className="animate-spin" />
-              ) : (
-                <Pill size={14} />
-              )}
-              Interacciones
-            </button>
-          </div>
+        {/* Action buttons — wrap on mobile, centered */}
+        <div className="flex flex-wrap justify-center gap-2 mt-4 pt-4 border-t border-slate-800/50">
+          <button type="button" onClick={() => router.push("/salud/examenes")}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 text-xs font-semibold transition-colors">
+            <ArrowLeft size={14} /> Volver
+          </button>
+          <button type="button" onClick={() => setShowUploadModal(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 text-xs font-semibold transition-colors">
+            <Upload size={14} /> Subir Archivo
+          </button>
+          <button type="button" onClick={handleValidate} disabled={validating || results.length === 0}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors">
+            {validating ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} Validar
+          </button>
+          <button type="button" onClick={handleFeedRAG} disabled={feedingRAG}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-400 hover:bg-purple-500/25 disabled:opacity-50 text-xs font-semibold transition-colors">
+            {feedingRAG ? <Loader2 size={14} className="animate-spin" /> : <Database size={14} />} RAG
+          </button>
+          <button type="button" onClick={handleCheckInteractions} disabled={checkingInteractions}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 hover:bg-amber-500/25 disabled:opacity-50 text-xs font-semibold transition-colors">
+            {checkingInteractions ? <Loader2 size={14} className="animate-spin" /> : <Pill size={14} />} Interacciones
+          </button>
+          <button type="button" onClick={handleInterpret} disabled={interpreting || results.length === 0}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-400 hover:bg-purple-500/25 disabled:opacity-50 text-xs font-semibold transition-colors">
+            {interpreting ? <Loader2 size={14} className="animate-spin" /> : <Bot size={14} />} Interpretar IA
+          </button>
+          <button type="button" onClick={() => setActiveTab("comparar")}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 text-xs font-semibold transition-colors">
+            <Activity size={14} /> Comparar
+          </button>
         </div>
 
         {/* Exam metadata */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6 pt-4 border-t border-slate-800/50">
+          {pacienteNombre && (
+            <div className="flex items-center gap-2">
+              <User size={14} className="text-blue-400" />
+              <div>
+                <p className="text-[10px] text-slate-500">Paciente</p>
+                <p className="text-xs font-semibold text-blue-400">
+                  {pacienteNombre}
+                </p>
+              </div>
+            </div>
+          )}
           {exam.fecha_realizacion && (
             <div className="flex items-center gap-2">
               <Calendar size={14} className="text-slate-500" />
@@ -469,6 +478,80 @@ export default function ExamDetailPage() {
             </p>
           </div>
         )}
+
+        {/* AI Summary */}
+        {/* Collapsible AI Analysis section */}
+        {(exam.resumen_ia || (exam.ai_extractions && exam.ai_extractions.length > 0)) && (
+          <details className="mt-3 pt-3 border-t border-purple-500/20" open>
+            <summary className="flex items-center gap-2 cursor-pointer select-none group">
+              <Bot size={14} className="text-purple-400" />
+              <span className="text-xs font-bold text-purple-400">Analisis de Inteligencia Artificial</span>
+              <span className="text-[9px] text-purple-400/50 group-open:rotate-90 transition-transform">▶</span>
+            </summary>
+
+            <div className="mt-3 space-y-4">
+              {/* Resumen clínico */}
+              {exam.resumen_ia && (
+                <div className="p-3 rounded-lg bg-purple-500/5 border border-purple-500/15">
+                  <p className="text-[10px] text-purple-400/70 font-bold mb-1.5">RESUMEN CLINICO</p>
+                  <p className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">{exam.resumen_ia}</p>
+                </div>
+              )}
+
+              {/* AI Extractions detail */}
+              {exam.ai_extractions && exam.ai_extractions.map((ext: any, idx: number) => (
+                <div key={ext.id || idx} className="space-y-3">
+                  {ext.hallazgos && ext.hallazgos.length > 0 && (
+                    <div>
+                      <p className="text-[10px] text-amber-400/80 font-bold mb-1.5">HALLAZGOS ({ext.hallazgos.length})</p>
+                      <div className="space-y-1">
+                        {ext.hallazgos.map((h: string, i: number) => (
+                          <div key={i} className="flex items-start gap-2 text-xs text-slate-300">
+                            <span className="text-amber-400 mt-0.5 shrink-0">•</span>
+                            <span>{h}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {ext.diagnosticos_sugeridos && ext.diagnosticos_sugeridos.length > 0 && (
+                    <div>
+                      <p className="text-[10px] text-blue-400/80 font-bold mb-1.5">DIAGNOSTICOS SUGERIDOS</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ext.diagnosticos_sugeridos.map((d: any, i: number) => (
+                          <span key={i} className="inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-slate-300">
+                            {d.nombre || d}
+                            {d.cie10 && <span className="text-slate-500">({d.cie10})</span>}
+                            {d.probabilidad && (
+                              <span className={`font-bold ${d.probabilidad === "alta" ? "text-rose-400" : d.probabilidad === "media" ? "text-amber-400" : "text-blue-400"}`}>
+                                {d.probabilidad}
+                              </span>
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {ext.recomendaciones && ext.recomendaciones.length > 0 && (
+                    <div>
+                      <p className="text-[10px] text-emerald-400/80 font-bold mb-1.5">RECOMENDACIONES</p>
+                      <div className="space-y-1">
+                        {ext.recomendaciones.map((r: string, i: number) => (
+                          <div key={i} className="flex items-start gap-2 text-xs text-emerald-300/80">
+                            <span className="text-emerald-400 mt-0.5 shrink-0">✓</span>
+                            <span>{r}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
       </div>
 
       {/* RAG result notification */}
@@ -485,6 +568,34 @@ export default function ExamDetailPage() {
               Documento: {ragResult.rag_document_id} &middot; {ragResult.chunks_created} chunks creados
             </p>
           </div>
+        </motion.div>
+      )}
+
+      {/* AI Interpretation Panel */}
+      {showInterpretation && interpretation && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="rounded-xl border border-purple-500/20 bg-gradient-to-br from-purple-500/5 to-slate-900 p-5"
+        >
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Bot size={16} className="text-purple-400" />
+              <p className="text-xs font-semibold text-purple-300 uppercase tracking-wider">
+                Interpretacion IA
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowInterpretation(false)}
+              className="text-[10px] text-slate-500 hover:text-slate-300 font-semibold transition-colors"
+            >
+              Cerrar
+            </button>
+          </div>
+          <p className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed">
+            {interpretation}
+          </p>
         </motion.div>
       )}
 
@@ -534,13 +645,17 @@ export default function ExamDetailPage() {
 
       {/* Tab content */}
       {activeTab === "resultados" && (
-        <ExamResultsPanel
-          examId={examId}
-          results={results}
-          alerts={alerts}
-          onValidate={handleValidate}
-          validating={validating}
-        />
+        <div className="space-y-6">
+          <ExamResultsPanel
+            examId={examId}
+            results={results}
+            alerts={alerts}
+            onValidate={handleValidate}
+            validating={validating}
+          />
+
+          {/* AI analysis is now in the header card (collapsible) */}
+        </div>
       )}
 
       {activeTab === "tendencias" && (
@@ -586,6 +701,13 @@ export default function ExamDetailPage() {
         </div>
       )}
 
+      {activeTab === "comparar" && exam && (
+        <ExamComparisonView
+          pacienteId={exam.paciente_id}
+          initialExamId={examId}
+        />
+      )}
+
       {activeTab === "citas" && (
         <div className="space-y-4">
           <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
@@ -612,7 +734,7 @@ export default function ExamDetailPage() {
                       {appt.cita?.title ?? `Cita ${appt.cita_id.substring(0, 8)}...`}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      {appt.tipo_relacion.replace(/_/g, " ")}
+                      {(appt.tipo_relacion || "").replace(/_/g, " ")}
                       {appt.cita?.date ? ` \u00b7 ${appt.cita.date}` : ""}
                       {appt.cita?.specialty ? ` \u00b7 ${appt.cita.specialty}` : ""}
                     </p>
@@ -678,7 +800,7 @@ export default function ExamDetailPage() {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-200">
-              Archivos del Examen
+              Archivos del Examen ({exam.archivos?.length || 0})
             </h3>
             <button
               type="button"
@@ -689,23 +811,137 @@ export default function ExamDetailPage() {
               Subir Archivo
             </button>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center">
-            <FileText size={32} className="text-slate-600 mx-auto mb-3" />
-            <p className="text-sm text-slate-400 font-medium">
-              No hay archivos adjuntos
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Suba un PDF o imagen del resultado del examen
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowUploadModal(true)}
-              className="inline-flex items-center gap-1.5 mt-4 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
-            >
-              <Upload size={14} />
-              Subir Archivo
-            </button>
-          </div>
+
+          {exam.archivos && exam.archivos.length > 0 ? (
+            <div className="space-y-3">
+              {exam.archivos.map((archivo: any) => (
+                <div
+                  key={archivo.id}
+                  className="rounded-xl border border-slate-800 bg-slate-900/50 p-4"
+                >
+                  <div className="flex items-start gap-3">
+                    {/* Icon based on type */}
+                    <div className="shrink-0 w-12 h-12 rounded-lg bg-blue-500/10 flex items-center justify-center">
+                      {archivo.mime_type?.includes("pdf") ? (
+                        <FileText size={24} className="text-rose-400" />
+                      ) : archivo.mime_type?.includes("image") ? (
+                        <FileText size={24} className="text-emerald-400" />
+                      ) : (
+                        <FileText size={24} className="text-blue-400" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-slate-200 truncate">
+                        {archivo.nombre_archivo || "Documento"}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-[10px] text-slate-500">
+                          {archivo.tamano_bytes ? `${(archivo.tamano_bytes / 1024).toFixed(0)} KB` : ""}
+                        </span>
+                        {archivo.paginas && (
+                          <span className="text-[10px] text-slate-500">
+                            {archivo.paginas} pagina{archivo.paginas !== 1 ? "s" : ""}
+                          </span>
+                        )}
+                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-semibold ${
+                          archivo.estado === "ia_completado"
+                            ? "bg-purple-500/15 text-purple-400"
+                            : archivo.estado === "ocr_completado"
+                            ? "bg-emerald-500/15 text-emerald-400"
+                            : "bg-slate-700/50 text-slate-400"
+                        }`}>
+                          {archivo.estado === "ia_completado" ? "IA procesado" : archivo.estado === "ocr_completado" ? "Texto extraido" : archivo.estado || "Cargado"}
+                        </span>
+                        {archivo.creado_en && (
+                          <span className="text-[10px] text-slate-600">
+                            {new Date(archivo.creado_en).toLocaleDateString("es-CO")}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="flex flex-wrap gap-2 mt-3">
+                        {archivo.texto_extraido && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const blob = new Blob([archivo.texto_extraido], { type: "text/plain" });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = `${(archivo.nombre_archivo || "documento").replace(/\.[^.]+$/, "")}_texto.txt`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500/20 text-xs font-semibold transition-colors"
+                          >
+                            <FileText size={12} />
+                            Descargar Texto Extraido
+                          </button>
+                        )}
+                        {archivo.tiene_archivo_original ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+                              window.open(`${API}/examenes/archivos/${archivo.id}/descargar`, "_blank");
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-semibold transition-colors"
+                          >
+                            <Eye size={12} />
+                            Ver Documento Original
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-600 italic px-2 py-1">
+                            Archivo original no disponible (subido antes del almacenamiento)
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Extracted text preview (collapsible) */}
+                      {archivo.texto_extraido && (
+                        <details className="mt-3">
+                          <summary className="text-[10px] text-slate-500 cursor-pointer hover:text-slate-300 transition-colors">
+                            Texto extraido ({archivo.texto_extraido.length.toLocaleString()} caracteres)
+                          </summary>
+                          <pre className="mt-2 p-3 rounded-lg bg-slate-950 border border-slate-800 text-[10px] text-slate-400 whitespace-pre-wrap max-h-60 overflow-y-auto font-mono leading-relaxed">
+                            {archivo.texto_extraido}
+                          </pre>
+                        </details>
+                      )}
+
+                      {/* AI classification */}
+                      {archivo.clasificacion_ia && (
+                        <p className="text-[10px] text-purple-400 mt-1">
+                          Clasificado por IA: {archivo.clasificacion_ia}
+                          {archivo.confianza_clasificacion && ` (${Math.round(archivo.confianza_clasificacion * 100)}% confianza)`}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center">
+              <FileText size={32} className="text-slate-600 mx-auto mb-3" />
+              <p className="text-sm text-slate-400 font-medium">
+                No hay archivos adjuntos
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Suba un PDF o imagen del resultado del examen
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowUploadModal(true)}
+                className="inline-flex items-center gap-1.5 mt-4 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
+              >
+                <Upload size={14} />
+                Subir Archivo
+              </button>
+            </div>
+          )}
         </div>
       )}
 

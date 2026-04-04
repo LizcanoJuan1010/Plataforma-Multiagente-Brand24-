@@ -71,9 +71,9 @@ async def search_parameters(
 # Exams CRUD
 # ===========================================================================
 
-@router.get("", summary="Listar examenes de un paciente")
+@router.get("", summary="Listar examenes")
 async def list_exams(
-    paciente_id: str = Query(...),
+    paciente_id: Optional[str] = Query(None),
     categoria: Optional[str] = Query(None),
     estado: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
@@ -223,6 +223,33 @@ async def upload_file(
     out.pop("data_b64", None)
 
     return JSONResponse(content={"ok": True, "archivo": out}, status_code=201)
+
+
+@router.get("/archivos/{archivo_id}/descargar", summary="Descargar archivo original")
+async def download_file(archivo_id: str):
+    """Sirve el archivo original (PDF/imagen) almacenado en base64."""
+    from fastapi.responses import Response
+    import base64 as b64mod
+    db = get_db()
+    if db is None:
+        raise HTTPException(status_code=503, detail="Sin conexion a MongoDB")
+    try:
+        doc = await db["salud_exam_files"].find_one({"_id": ObjectId(archivo_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado")
+    if not doc:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado")
+    data_b64 = doc.get("data_b64")
+    if not data_b64:
+        raise HTTPException(status_code=404, detail="El archivo original no esta almacenado. Solo se guardo el texto extraido.")
+    file_bytes = b64mod.b64decode(data_b64)
+    mime = doc.get("mime_type") or doc.get("content_type") or "application/octet-stream"
+    filename = doc.get("nombre_archivo") or "archivo"
+    return Response(
+        content=file_bytes,
+        media_type=mime,
+        headers={"Content-Disposition": f'inline; filename="{filename}"'},
+    )
 
 
 @router.get("/{exam_id}/archivos", summary="Listar archivos de un examen")
@@ -409,6 +436,7 @@ async def ingest_exam(
 
         # 7. Store the file temporarily (without an exam_id yet)
         now = _now_iso()
+        import base64 as b64mod
         file_doc = {
             "paciente_id": paciente_id,
             "examen_id": None,  # Will be set when exam is confirmed
@@ -418,6 +446,7 @@ async def ingest_exam(
             "texto_extraido": texto_extraido,
             "paginas": metadata.get("pages"),
             "metadata_extraccion": metadata,
+            "data_b64": b64mod.b64encode(file_bytes).decode("utf-8"),
             "estado": "ia_completado",
             "clasificacion_ia": ai_result.get("tipo_examen_detectado"),
             "confianza_clasificacion": ai_result.get("confianza_general"),
@@ -530,19 +559,33 @@ async def confirm_ingested_exam(body: dict):
             }
             await ExamService.add_result(exam_id, result_data)
 
-        # Link file to exam
-        if archivo_id:
-            await db["salud_exam_files"].update_one(
-                {"_id": ObjectId(archivo_id)},
-                {"$set": {"examen_id": exam_id}},
-            )
+        # Link ALL files to exam (supports multiple documents)
+        archivo_ids = body.get("archivo_ids", [])
+        if not archivo_ids and archivo_id:
+            archivo_ids = [archivo_id]
+        for aid in archivo_ids:
+            if aid:
+                try:
+                    await db["salud_exam_files"].update_one(
+                        {"_id": ObjectId(aid)},
+                        {"$set": {"examen_id": exam_id}},
+                    )
+                except Exception:
+                    pass
 
-        # Link extraction to exam
-        if extraccion_id:
-            await db["salud_exam_ai_extractions"].update_one(
-                {"_id": ObjectId(extraccion_id)},
-                {"$set": {"examen_id": exam_id, "revisado_por_humano": True}},
-            )
+        # Link ALL extractions to exam
+        extraccion_ids = body.get("extraccion_ids", [])
+        if not extraccion_ids and extraccion_id:
+            extraccion_ids = [extraccion_id]
+        for eid in extraccion_ids:
+            if eid:
+                try:
+                    await db["salud_exam_ai_extractions"].update_one(
+                        {"_id": ObjectId(eid)},
+                        {"$set": {"examen_id": exam_id, "revisado_por_humano": True}},
+                    )
+                except Exception:
+                    pass
 
         # Update exam with AI data
         resumen = body.get("resumen_clinico", "")
@@ -559,7 +602,7 @@ async def confirm_ingested_exam(body: dict):
         )
 
         # Generate alerts
-        await AlertEngine.check_and_generate_alerts(exam_id, paciente_id)
+        await AlertEngine.check_and_generate_alerts(exam_id)
 
         # Phase 3: Check medication interactions
         med_interactions = []
@@ -657,6 +700,158 @@ async def check_medication_interactions(exam_id: str, paciente_id: str = Query(.
 
 
 # ===========================================================================
+# Phase 4: Advanced AI Endpoints
+# ===========================================================================
+
+@router.post("/ia/resumen-consolidado/{paciente_id}", summary="Resumen clinico consolidado por IA")
+async def generate_consolidated_summary(paciente_id: str):
+    """Genera un resumen clinico consolidado de todos los examenes del paciente."""
+    try:
+        exams_data = await ExamService.get_patient_consolidated_data(paciente_id)
+        paciente_info = await ExamService.get_patient_context_for_ai(paciente_id)
+
+        result = await ExamAIService.generate_consolidated_summary(
+            paciente_id=paciente_id,
+            exams_data=exams_data,
+            paciente_info=paciente_info if paciente_info else None,
+        )
+        return {"ok": True, "resumen": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error generando resumen consolidado: {str(exc)}")
+
+
+@router.get("/ia/sugerencias-examenes/{paciente_id}", summary="Examenes sugeridos por IA")
+async def suggest_exams(paciente_id: str):
+    """Sugiere examenes faltantes basado en perfil del paciente y guias clinicas."""
+    try:
+        paciente_info = await ExamService.get_patient_context_for_ai(paciente_id)
+        if not paciente_info:
+            raise HTTPException(status_code=404, detail="Paciente no encontrado")
+
+        exam_summary = await ExamService.get_existing_exam_summary(paciente_id)
+
+        sugerencias = await ExamAIService.suggest_missing_exams(
+            paciente_info=paciente_info,
+            existing_exam_types=exam_summary["existing_types"],
+            last_exam_dates=exam_summary["last_dates"],
+        )
+        return {"ok": True, "sugerencias": sugerencias, "total": len(sugerencias)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error generando sugerencias: {str(exc)}")
+
+
+@router.post("/ia/patrones-longitudinales/{paciente_id}", summary="Deteccion de patrones por IA")
+async def detect_patterns(paciente_id: str):
+    """Analiza tendencias de todos los parametros para detectar patrones clinicos."""
+    try:
+        trends_data = await ExamService.get_all_parameter_trends(paciente_id)
+        paciente_info = await ExamService.get_patient_context_for_ai(paciente_id)
+
+        result = await ExamAIService.detect_longitudinal_patterns(
+            paciente_id=paciente_id,
+            trends_data=trends_data,
+            paciente_info=paciente_info if paciente_info else None,
+        )
+        return {"ok": True, "analisis": result}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error detectando patrones: {str(exc)}")
+
+
+@router.post("/ia/comparar-examenes", summary="Comparar dos examenes")
+async def compare_two_exams(body: dict):
+    """Compara dos examenes del mismo tipo y genera analisis comparativo."""
+    try:
+        exam_id_current = body.get("exam_id_current")
+        exam_id_previous = body.get("exam_id_previous")
+
+        if not exam_id_current or not exam_id_previous:
+            raise HTTPException(
+                status_code=400,
+                detail="Se requieren exam_id_current y exam_id_previous",
+            )
+
+        exam_current = await ExamService.get_exam(exam_id_current)
+        if not exam_current:
+            raise HTTPException(status_code=404, detail="Examen actual no encontrado")
+
+        exam_previous = await ExamService.get_exam(exam_id_previous)
+        if not exam_previous:
+            raise HTTPException(status_code=404, detail="Examen anterior no encontrado")
+
+        # Get patient context from the current exam
+        paciente_id = exam_current.get("paciente_id")
+        paciente_info = None
+        if paciente_id:
+            paciente_info = await ExamService.get_patient_context_for_ai(paciente_id)
+
+        result = await ExamAIService.compare_exams(
+            exam_current=exam_current,
+            exam_previous=exam_previous,
+            paciente_info=paciente_info,
+        )
+        return {"ok": True, "comparacion": result}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error comparando examenes: {str(exc)}")
+
+
+@router.post("/ia/interpretar-resultados/{exam_id}", summary="Interpretar resultados con IA")
+async def interpret_exam_results(exam_id: str):
+    """Genera interpretacion clinica de los resultados de un examen."""
+    try:
+        exam = await ExamService.get_exam(exam_id)
+        if not exam:
+            raise HTTPException(status_code=404, detail="Examen no encontrado")
+
+        resultados = exam.get("resultados", [])
+        if not resultados:
+            return {"ok": True, "interpretacion": {"interpretacion": "No hay resultados registrados para interpretar.", "modelo": MODEL_NAME}}
+
+        # Get patient context
+        paciente_id = exam.get("paciente_id")
+        paciente_info = None
+        if paciente_id:
+            paciente_info = await ExamService.get_patient_context_for_ai(paciente_id)
+
+        result = await ExamAIService.interpret_results(
+            resultados=resultados,
+            paciente_info=paciente_info,
+        )
+        return {"ok": True, "interpretacion": result}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error interpretando resultados: {str(exc)}")
+
+
+# ===========================================================================
+# Dashboard Analytics
+# ===========================================================================
+
+@router.get("/analytics/dashboard", summary="Dashboard analitico de examenes")
+async def get_analytics_dashboard():
+    """Estadisticas globales de examenes para dashboard."""
+    try:
+        analytics = await ExamService.get_global_analytics()
+        return {"ok": True, "analytics": analytics}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/analytics/paciente/{paciente_id}", summary="Analytics por paciente")
+async def get_patient_analytics(paciente_id: str):
+    """Estadisticas de examenes para un paciente especifico."""
+    try:
+        analytics = await ExamService.get_patient_analytics(paciente_id)
+        return {"ok": True, "analytics": analytics}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+# ===========================================================================
 # Appointment-level exam lookup
 # ===========================================================================
 
@@ -726,3 +921,35 @@ async def patient_exam_timeline(
 ):
     items = await ExamService.get_patient_exam_timeline(paciente_id, limit)
     return {"ok": True, "items": items, "total": len(items)}
+
+
+@patient_router.get("/{paciente_id}/examenes/analytics", summary="Analytics de examenes del paciente")
+async def patient_exam_analytics(paciente_id: str):
+    """Estadisticas detalladas de examenes para un paciente especifico."""
+    try:
+        analytics = await ExamService.get_patient_analytics(paciente_id)
+        return {"ok": True, "analytics": analytics}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@patient_router.get("/{paciente_id}/examenes/sugerencias", summary="Examenes sugeridos por IA para el paciente")
+async def patient_suggested_exams(paciente_id: str):
+    """Sugiere examenes faltantes basado en perfil del paciente y guias clinicas."""
+    try:
+        paciente_info = await ExamService.get_patient_context_for_ai(paciente_id)
+        if not paciente_info:
+            raise HTTPException(status_code=404, detail="Paciente no encontrado")
+
+        exam_summary = await ExamService.get_existing_exam_summary(paciente_id)
+
+        sugerencias = await ExamAIService.suggest_missing_exams(
+            paciente_info=paciente_info,
+            existing_exam_types=exam_summary["existing_types"],
+            last_exam_dates=exam_summary["last_dates"],
+        )
+        return {"ok": True, "sugerencias": sugerencias, "total": len(sugerencias)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))

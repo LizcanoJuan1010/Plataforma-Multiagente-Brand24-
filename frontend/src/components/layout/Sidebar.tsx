@@ -208,9 +208,10 @@ function isSectionActive(section: NavSection, pathname: string): boolean {
 interface SidebarProps {
   isOpen: boolean;
   setIsOpen: (val: boolean) => void;
+  collapsed?: boolean;
 }
 
-export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
+export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
 
@@ -336,8 +337,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
       ></div>
 
       <aside className={`
-        fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#0a1228] to-[#0f1729] text-white flex flex-col h-screen z-50 shadow-2xl overflow-hidden font-sans border-r border-[#1e3054] transition-transform duration-300 ease-in-out
-        lg:translate-x-0 ${isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+        fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#0a1228] to-[#0f1729] text-white flex flex-col h-screen z-50 shadow-2xl overflow-hidden font-sans border-r border-[#1e3054] transition-all duration-300 ease-in-out
+        ${collapsed ? "lg:-translate-x-full" : "lg:translate-x-0"} ${isOpen ? "translate-x-0" : "-translate-x-full"}
       `}>
 
         {/* Decorative Gradients */}

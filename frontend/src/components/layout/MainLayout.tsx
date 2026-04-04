@@ -108,6 +108,7 @@ interface AiMessage {
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showTooltip, setShowTooltip] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
@@ -218,9 +219,9 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-campaign-bg dark:bg-background flex font-sans relative">
-      <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
-      <div className="flex flex-col flex-1 min-h-screen relative w-full overflow-hidden transition-all duration-300 lg:ml-64">
-        <Topbar onMenuToggle={() => setIsSidebarOpen(true)} />
+      <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} collapsed={sidebarCollapsed} />
+      <div className={`flex flex-col flex-1 min-h-screen relative w-full overflow-hidden transition-all duration-300 ${sidebarCollapsed ? "lg:ml-0" : "lg:ml-64"}`}>
+        <Topbar onMenuToggle={() => setIsSidebarOpen(true)} sidebarCollapsed={sidebarCollapsed} onSidebarToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
         <main className="flex-1 p-4 md:p-8 overflow-y-auto pb-28 lg:pb-8">
           <div className="max-w-7xl mx-auto">
             {children}

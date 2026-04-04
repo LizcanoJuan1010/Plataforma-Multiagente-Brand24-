@@ -10,6 +10,7 @@ const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
 export default function RedesSocialesLayout({ children }: { children: React.ReactNode }) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
 
   // Fetch pending count on mount + listen to SSE for real-time updates
@@ -33,9 +34,9 @@ export default function RedesSocialesLayout({ children }: { children: React.Reac
 
   return (
     <div className="min-h-screen bg-campaign-bg dark:bg-[#080E1A] flex font-sans relative">
-      <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} />
-      <div className="flex flex-col flex-1 min-h-screen relative w-full overflow-hidden lg:ml-64">
-        <Topbar onMenuToggle={() => setIsSidebarOpen(true)} />
+      <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} collapsed={sidebarCollapsed} />
+      <div className={`flex flex-col flex-1 min-h-screen relative w-full overflow-hidden ${sidebarCollapsed ? "lg:ml-0" : "lg:ml-64"}`}>
+        <Topbar onMenuToggle={() => setIsSidebarOpen(true)} sidebarCollapsed={sidebarCollapsed} onSidebarToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
         {/* Tab navigation */}
         <RedesSocialesTabNav pendingCount={pendingCount} />
         {/* Content */}

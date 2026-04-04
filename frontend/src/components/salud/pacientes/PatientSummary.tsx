@@ -19,6 +19,7 @@ import type { Paciente } from "@/lib/salud/types";
 import AllergyDashboard from "@/components/salud/alergias/AllergyDashboard";
 import ExamDashboard from "@/components/salud/examenes/ExamDashboard";
 import ExamTrendsPanel from "@/components/salud/examenes/ExamTrendsPanel";
+import ExamAIPanel from "@/components/salud/examenes/ExamAIPanel";
 import PatientEditModal from "./PatientEditModal";
 import type { MedicalExam, ExamAlert as ExamAlertType } from "@/lib/salud/exam-types";
 import { fetchPatientExams, fetchPatientExamAlerts } from "@/lib/salud/exam-api";
@@ -448,6 +449,8 @@ export default function PatientSummary({ paciente, onPatientUpdated }: PatientSu
             </h3>
             <ExamTrendsPanel pacienteId={paciente.id} />
           </div>
+          {/* AI Insights Panel */}
+          <ExamAIPanel pacienteId={paciente.id} />
           {/* Full exam dashboard */}
           <ExamDashboard pacienteId={paciente.id} />
         </div>

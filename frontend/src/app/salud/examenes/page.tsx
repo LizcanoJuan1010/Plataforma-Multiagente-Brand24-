@@ -29,6 +29,7 @@ import {
   fetchExams,
   fetchExamCategories,
   seedExamCatalog,
+  deleteExam,
 } from "@/lib/salud/exam-api";
 import { EXAM_ESTADOS, CATEGORIA_ICONS } from "@/lib/salud/exam-constants";
 import ExamCard from "@/components/salud/examenes/ExamCard";
@@ -61,10 +62,14 @@ export default function ExamenesPage() {
   // Filters
   const [filterCategoria, setFilterCategoria] = useState("");
   const [filterEstado, setFilterEstado] = useState("");
+  const [filterPaciente, setFilterPaciente] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [showFilters, setShowFilters] = useState(false);
+
+  // Patients for filter and card display
+  const [pacientes, setPacientes] = useState<{id:string, nombre:string}[]>([]);
 
   // Pagination
   const [page, setPage] = useState(1);
@@ -102,6 +107,20 @@ export default function ExamenesPage() {
     loadData();
   }, [loadData]);
 
+  useEffect(() => {
+    const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+    fetch(`${API}/pacientes?limit=50`)
+      .then(r => r.json())
+      .then(data => {
+        const items = data.items || [];
+        setPacientes(items.map((p: any) => ({
+          id: p.id,
+          nombre: [p.primer_nombre, p.primer_apellido].filter(Boolean).join(" ") || p.nombre_completo || "Sin nombre"
+        })));
+      })
+      .catch(() => {});
+  }, []);
+
   // Filter + paginate
   const filteredExams = useMemo(() => {
     return exams
@@ -109,6 +128,7 @@ export default function ExamenesPage() {
         (e) => !filterCategoria || e.categoria_codigo === filterCategoria
       )
       .filter((e) => !filterEstado || e.estado === filterEstado)
+      .filter((e) => !filterPaciente || e.paciente_id === filterPaciente)
       .filter(
         (e) =>
           !searchQuery ||
@@ -130,7 +150,7 @@ export default function ExamenesPage() {
         if (!dateTo) return true;
         return (e.fecha_realizacion || e.fecha_solicitud) <= dateTo;
       });
-  }, [exams, filterCategoria, filterEstado, searchQuery, dateFrom, dateTo]);
+  }, [exams, filterCategoria, filterEstado, filterPaciente, searchQuery, dateFrom, dateTo]);
 
   const totalPages = Math.max(1, Math.ceil(filteredExams.length / PAGE_SIZE));
   const paginatedExams = filteredExams.slice(
@@ -140,7 +160,7 @@ export default function ExamenesPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [filterCategoria, filterEstado, searchQuery, dateFrom, dateTo]);
+  }, [filterCategoria, filterEstado, filterPaciente, searchQuery, dateFrom, dateTo]);
 
   const handleExamClick = (exam: MedicalExam) => {
     window.location.href = `/salud/examenes/${exam.id}`;
@@ -173,49 +193,44 @@ export default function ExamenesPage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="px-3 py-4 sm:p-6 max-w-7xl mx-auto space-y-4 sm:space-y-6">
       {/* Page header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-cyan-400">
-            Examenes Medicos
-          </h1>
-          <p className="text-slate-400 mt-2 text-sm">
-            Registro, seguimiento y analisis de examenes de laboratorio e
-            imagenologia
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSeed}
-            disabled={seeding}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500 text-sm font-medium transition-colors disabled:opacity-50"
-          >
-            {seeding ? (
-              <Loader2 size={16} className="animate-spin" />
-            ) : (
-              <Database size={16} />
-            )}
-            Sembrar Catalogo
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowCreateModal(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500 text-sm font-medium transition-colors"
-          >
-            <Plus size={16} />
-            Registro Manual
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowIngestModal(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
-          >
-            <Upload size={16} />
-            Ingestar Examen
-          </button>
-        </div>
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-cyan-400">
+          Examenes Medicos
+        </h1>
+        <p className="text-slate-400 mt-1 text-xs sm:text-sm">
+          Registro, seguimiento y analisis de examenes de laboratorio e imagenologia
+        </p>
+      </div>
+
+      {/* Action buttons — stacked on mobile */}
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={handleSeed}
+          disabled={seeding}
+          className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-400 hover:text-slate-200 text-xs font-medium transition-colors disabled:opacity-50"
+        >
+          {seeding ? <Loader2 size={14} className="animate-spin" /> : <Database size={14} />}
+          <span className="hidden sm:inline">Sembrar</span> Catalogo
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowCreateModal(true)}
+          className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 text-slate-400 hover:text-slate-200 text-xs font-medium transition-colors"
+        >
+          <Plus size={14} />
+          Registro Manual
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowIngestModal(true)}
+          className="col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
+        >
+          <Upload size={16} />
+          Ingestar Examen
+        </button>
       </div>
 
       {/* Seed message */}
@@ -227,6 +242,18 @@ export default function ExamenesPage() {
 
       {/* Filter bar */}
       <div className="flex flex-wrap items-center gap-3">
+        {/* Patient filter */}
+        <select
+          value={filterPaciente}
+          onChange={(e) => setFilterPaciente(e.target.value)}
+          className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-blue-500 transition-colors appearance-none"
+        >
+          <option value="">Todos los pacientes</option>
+          {pacientes.map(p => (
+            <option key={p.id} value={p.id}>{p.nombre}</option>
+          ))}
+        </select>
+
         {/* Category chips */}
         <div className="flex flex-wrap gap-1.5 flex-1">
           <button
@@ -327,6 +354,7 @@ export default function ExamenesPage() {
             onClick={() => {
               setFilterCategoria("");
               setFilterEstado("");
+              setFilterPaciente("");
               setSearchQuery("");
               setDateFrom("");
               setDateTo("");
@@ -408,7 +436,17 @@ export default function ExamenesPage() {
               <ExamCard
                 key={exam.id}
                 exam={exam}
+                pacienteNombre={pacientes.find(p => p.id === exam.paciente_id)?.nombre}
                 onClick={handleExamClick}
+                onDelete={async (ex) => {
+                  if (!confirm(`Eliminar examen "${ex.nombre_examen}"?`)) return;
+                  try {
+                    await deleteExam(ex.id);
+                    loadData();
+                  } catch (err) {
+                    alert(err instanceof Error ? err.message : "Error al eliminar");
+                  }
+                }}
               />
             ))}
           </div>

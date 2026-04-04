@@ -29,6 +29,7 @@ import ExamCard from "./ExamCard";
 import ExamCreateModal from "./ExamCreateModal";
 import ExamIngestModal from "./ExamIngestModal";
 import ExamAlertsBanner from "./ExamAlertsBanner";
+import ExamAnalyticsDashboard from "./ExamAnalyticsDashboard";
 
 interface ExamDashboardProps {
   pacienteId: string;
@@ -166,6 +167,11 @@ export default function ExamDashboard({ pacienteId }: ExamDashboardProps) {
 
   return (
     <div className="space-y-4">
+      {/* Analytics summary (compact mode) */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+        <ExamAnalyticsDashboard pacienteId={pacienteId} compact />
+      </div>
+
       {/* Alerts banner */}
       <ExamAlertsBanner alerts={alerts} />
 

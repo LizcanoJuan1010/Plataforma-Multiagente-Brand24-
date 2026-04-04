@@ -1,7 +1,7 @@
 "use client";
 
-import { useSession } from "next-auth/react";
-import { Bell, Search, Settings, ShieldCheck, X, AlertTriangle, Info, AlertCircle } from "lucide-react";
+import { useSession, signOut } from "next-auth/react";
+import { Bell, Search, Settings, ShieldCheck, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
 
@@ -19,9 +19,11 @@ interface Alert {
 
 interface TopbarProps {
   onMenuToggle?: () => void;
+  sidebarCollapsed?: boolean;
+  onSidebarToggle?: () => void;
 }
 
-export function Topbar({ onMenuToggle }: TopbarProps) {
+export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: TopbarProps) {
   const { data: session } = useSession();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -35,6 +37,21 @@ export function Topbar({ onMenuToggle }: TopbarProps) {
 
   const userName = session?.user?.name || "Cargando...";
   const userRole = session?.user?.role === "Jefe_Campana" ? "Jefe de Campana" : "Administrativo";
+  const userEmail = session?.user?.email || "";
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+
+  // Close profile menu on outside click
+  useEffect(() => {
+    if (!showProfileMenu) return;
+    const handler = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setShowProfileMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showProfileMenu]);
 
   // --- Scroll hide/show logic ---
   useEffect(() => {
@@ -234,13 +251,82 @@ export function Topbar({ onMenuToggle }: TopbarProps) {
 
         <div className="flex items-center gap-1.5">
           {renderBell(18)}
-          {renderAvatar("w-8 h-8")}
+          {/* Profile avatar with dropdown */}
+          <div className="relative" ref={profileMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowProfileMenu(!showProfileMenu)}
+              className="flex items-center gap-1"
+            >
+              {renderAvatar("w-8 h-8")}
+            </button>
+
+            {/* Profile dropdown menu */}
+            {showProfileMenu && (
+              <div className="absolute right-0 top-full mt-2 w-64 bg-[#0f1729] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
+                {/* User info */}
+                <div className="p-4 border-b border-[#1e3054]">
+                  <div className="flex items-center gap-3">
+                    {renderAvatar("w-12 h-12")}
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white truncate">{userName}</p>
+                      <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
+                      <span className="inline-block mt-1 text-[9px] uppercase tracking-widest font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md">
+                        {userRole}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Menu items */}
+                <div className="p-1.5">
+                  <Link
+                    href="/salud/pacientes"
+                    onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-[#162036] hover:text-white transition-colors text-sm"
+                  >
+                    <User size={16} className="text-slate-500" />
+                    Mi Perfil
+                  </Link>
+                  <Link
+                    href="/seguridad"
+                    onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-[#162036] hover:text-white transition-colors text-sm"
+                  >
+                    <Settings size={16} className="text-slate-500" />
+                    Configuracion
+                  </Link>
+                </div>
+
+                {/* Sign out */}
+                <div className="p-1.5 border-t border-[#1e3054]">
+                  <button
+                    type="button"
+                    onClick={() => signOut({ callbackUrl: "/login" })}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-sm font-semibold"
+                  >
+                    <LogOut size={16} />
+                    Cerrar Sesion
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
       {/* ============ DESKTOP HEADER ============ */}
       <div className="hidden lg:flex h-20 bg-white/95 dark:bg-[#0f1729]/95 backdrop-blur-sm border-b border-gray-200/60 dark:border-[#1e3054] px-8 items-center justify-between shadow-[0_4px_30px_rgba(0,0,0,0.03)] font-sans">
-        <div className="flex-1 flex flex-col justify-center">
+        <div className="flex-1 flex items-center gap-4">
+          {onSidebarToggle && (
+            <button
+              onClick={onSidebarToggle}
+              className="p-2 rounded-xl text-gray-400 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-[#4A7AE5] hover:bg-gray-100 dark:hover:bg-[#162036] transition-all"
+              title={sidebarCollapsed ? "Mostrar menu" : "Ocultar menu"}
+            >
+              {sidebarCollapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
+            </button>
+          )}
           <h2 className="text-xl font-black tracking-tighter text-campaign-text dark:text-foreground bg-clip-text text-transparent bg-gradient-to-r from-campaign-primary to-campaign-dark dark:from-[#4A7AE5] dark:to-[#F2C94C]">
             Panel de Control Estrategico
           </h2>
@@ -282,12 +368,50 @@ export function Topbar({ onMenuToggle }: TopbarProps) {
             </Link>
           </div>
 
-          <div className="flex items-center space-x-3 pl-4 border-l border-gray-200/80 dark:border-border cursor-pointer group">
-            <div className="text-right">
-              <p className="text-sm font-black text-campaign-text dark:text-foreground tracking-tight group-hover:text-campaign-primary transition-colors">{userName}</p>
-              <p className="text-[10px] uppercase tracking-widest text-campaign-primary font-bold bg-campaign-primary/5 inline-block px-2 py-0.5 rounded-md mt-0.5">{userRole}</p>
-            </div>
-            {renderAvatar("w-10 h-10")}
+          <div className="relative" ref={profileMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowProfileMenu(!showProfileMenu)}
+              className="flex items-center space-x-3 pl-4 border-l border-gray-200/80 dark:border-border cursor-pointer group"
+            >
+              <div className="text-right">
+                <p className="text-sm font-black text-campaign-text dark:text-foreground tracking-tight group-hover:text-campaign-primary transition-colors">{userName}</p>
+                <p className="text-[10px] uppercase tracking-widest text-campaign-primary font-bold bg-campaign-primary/5 inline-block px-2 py-0.5 rounded-md mt-0.5">{userRole}</p>
+              </div>
+              {renderAvatar("w-10 h-10")}
+            </button>
+
+            {/* Desktop profile dropdown */}
+            {showProfileMenu && (
+              <div className="absolute right-0 top-full mt-2 w-64 bg-[#0f1729] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
+                <div className="p-4 border-b border-[#1e3054]">
+                  <div className="flex items-center gap-3">
+                    {renderAvatar("w-12 h-12")}
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white truncate">{userName}</p>
+                      <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
+                      <span className="inline-block mt-1 text-[9px] uppercase tracking-widest font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md">
+                        {userRole}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="p-1.5">
+                  <Link href="/seguridad" onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-[#162036] hover:text-white transition-colors text-sm">
+                    <Settings size={16} className="text-slate-500" />
+                    Configuracion
+                  </Link>
+                </div>
+                <div className="p-1.5 border-t border-[#1e3054]">
+                  <button type="button" onClick={() => signOut({ callbackUrl: "/login" })}
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-sm font-semibold">
+                    <LogOut size={16} />
+                    Cerrar Sesion
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
