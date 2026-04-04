@@ -17,9 +17,10 @@ import { getSSEBaseUrl } from "@/lib/sseUrl";
 interface UseOrchestratorChatOptions {
   historyLimit?: number;
   endpoint?: string;
+  userId?: string;
 }
 
-export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/orchestrator/stream" }: UseOrchestratorChatOptions = {}) {
+export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/orchestrator/stream", userId }: UseOrchestratorChatOptions = {}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
   const [thinkingText, setThinkingText] = useState("");
@@ -113,6 +114,9 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         message: text,
         history: JSON.stringify(history),
       });
+      if (userId) {
+        params.set("user_id", userId);
+      }
       if (fileIds.length > 0) {
         params.set("file_ids", JSON.stringify(fileIds));
       }
@@ -282,7 +286,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         setThinkingText("");
       };
     },
-    [isStreaming, historyLimit, endpoint, flushState, scheduleFlush, updateActiveStep]
+    [isStreaming, historyLimit, endpoint, userId, flushState, scheduleFlush, updateActiveStep]
   );
 
   const clearMessages = useCallback(() => {

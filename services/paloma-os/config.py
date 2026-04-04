@@ -265,6 +265,13 @@ ELECTION_DATE: str = os.getenv("ELECTION_DATE", "2026-05-31")
 RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
 RESEND_FROM_EMAIL: str = os.getenv("RESEND_FROM_EMAIL", "")
 
+# SMTP (Gmail) — metodo principal de envio de emails
+SMTP_HOST: str = os.getenv("SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT: int = int(os.getenv("SMTP_PORT", "587").strip())
+SMTP_USER: str = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM_EMAIL: str = os.getenv("SMTP_FROM_EMAIL", "") or os.getenv("SMTP_USER", "")
+
 # Telegram Bot (credentials loaded from platform_accounts DB, env vars as fallback)
 TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_ALERT_CHAT_ID: str = os.getenv("TELEGRAM_ALERT_CHAT_ID", "")

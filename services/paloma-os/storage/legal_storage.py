@@ -11,6 +11,7 @@ from pathlib import Path
 
 from config import BASE_DIR
 from db import get_db
+from storage._mongo_helpers import mongo_fire_and_forget
 
 LEGAL_DATA_DIR = BASE_DIR / "legal_data"
 LEGAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -64,21 +65,17 @@ def save_alert(alert: dict) -> dict:
     alert.setdefault("fecha", datetime.now(timezone.utc).isoformat())
     alert.setdefault("leida", False)
 
+    # JSON siempre
+    alerts = _load_json(ALERTS_FILE)
+    alerts.append(alert)
+    if len(alerts) > 500:
+        alerts = alerts[-500:]
+    _save_json(ALERTS_FILE, alerts)
+
+    # MongoDB best-effort
     db = get_db()
     if db is not None:
-        import asyncio
-        try:
-            asyncio.get_event_loop().create_task(
-                db[_COLLECTIONS["alerts"]].insert_one(alert)
-            )
-        except Exception:
-            pass
-    else:
-        alerts = _load_json(ALERTS_FILE)
-        alerts.append(alert)
-        if len(alerts) > 500:
-            alerts = alerts[-500:]
-        _save_json(ALERTS_FILE, alerts)
+        mongo_fire_and_forget(db[_COLLECTIONS["alerts"]].insert_one({**alert}))
 
     # Dispatch to Telegram via centralized queue (sync-safe)
     from features.alert_dispatcher import enqueue_alert
@@ -153,21 +150,17 @@ def save_norm(norm: dict) -> dict:
     norm.setdefault("id", str(uuid.uuid4())[:8])
     norm.setdefault("fecha_registro", datetime.now(timezone.utc).isoformat())
 
+    # JSON siempre
+    norms = _load_json(NORMS_FILE)
+    norms.append(norm)
+    if len(norms) > 200:
+        norms = norms[-200:]
+    _save_json(NORMS_FILE, norms)
+
+    # MongoDB best-effort
     db = get_db()
     if db is not None:
-        import asyncio
-        try:
-            asyncio.get_event_loop().create_task(
-                db[_COLLECTIONS["norms"]].insert_one(norm)
-            )
-        except Exception:
-            pass
-    else:
-        norms = _load_json(NORMS_FILE)
-        norms.append(norm)
-        if len(norms) > 200:
-            norms = norms[-200:]
-        _save_json(NORMS_FILE, norms)
+        mongo_fire_and_forget(db[_COLLECTIONS["norms"]].insert_one({**norm}))
 
     return norm
 
@@ -221,19 +214,15 @@ def save_risk(risk: dict) -> dict:
     risk.setdefault("id", str(uuid.uuid4())[:8])
     risk.setdefault("fecha_identificacion", datetime.now(timezone.utc).isoformat())
 
+    # JSON siempre
+    risks = _load_json(RISKS_FILE)
+    risks.append(risk)
+    _save_json(RISKS_FILE, risks)
+
+    # MongoDB best-effort
     db = get_db()
     if db is not None:
-        import asyncio
-        try:
-            asyncio.get_event_loop().create_task(
-                db[_COLLECTIONS["risks"]].insert_one(risk)
-            )
-        except Exception:
-            pass
-    else:
-        risks = _load_json(RISKS_FILE)
-        risks.append(risk)
-        _save_json(RISKS_FILE, risks)
+        mongo_fire_and_forget(db[_COLLECTIONS["risks"]].insert_one({**risk}))
 
     return risk
 
@@ -282,6 +271,29 @@ async def get_risks_async(limit: int = 50, status: str | None = None) -> list[di
 
 
 def update_risk(risk_id: str, updates: dict) -> dict | None:
+    """Actualiza un riesgo. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+
+                async def _update():
+                    return await db[_COLLECTIONS["risks"]].find_one_and_update(
+                        {"id": risk_id},
+                        {"$set": updates},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                return asyncio.run(_update())
+        except Exception:
+            pass
+
+    # JSON fallback
     risks = _load_json(RISKS_FILE)
     for r in risks:
         if r.get("id") == risk_id:
@@ -298,19 +310,15 @@ def save_communication(comm: dict) -> dict:
     comm.setdefault("fecha_creacion", datetime.now(timezone.utc).isoformat())
     comm.setdefault("estado", "borrador_ia")
 
+    # JSON siempre
+    comms = _load_json(COMMUNICATIONS_FILE)
+    comms.append(comm)
+    _save_json(COMMUNICATIONS_FILE, comms)
+
+    # MongoDB best-effort
     db = get_db()
     if db is not None:
-        import asyncio
-        try:
-            asyncio.get_event_loop().create_task(
-                db[_COLLECTIONS["communications"]].insert_one(comm)
-            )
-        except Exception:
-            pass
-    else:
-        comms = _load_json(COMMUNICATIONS_FILE)
-        comms.append(comm)
-        _save_json(COMMUNICATIONS_FILE, comms)
+        mongo_fire_and_forget(db[_COLLECTIONS["communications"]].insert_one({**comm}))
 
     return comm
 
@@ -348,14 +356,39 @@ async def _get_comms_mongo(db, limit, status) -> list[dict]:
 def update_communication_status(
     comm_id: str, status: str, reviewer: str | None = None
 ) -> dict | None:
+    """Actualiza estado de comunicacion. MongoDB primary, JSON fallback."""
+    updates: dict = {"estado": status}
+    if reviewer:
+        updates["abogado_revisor"] = reviewer
+    if status == "aprobado":
+        updates["fecha_aprobacion"] = datetime.now(timezone.utc).isoformat()
+
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+
+                async def _update():
+                    return await db[_COLLECTIONS["communications"]].find_one_and_update(
+                        {"id": comm_id},
+                        {"$set": updates},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                return asyncio.run(_update())
+        except Exception:
+            pass
+
+    # JSON fallback
     comms = _load_json(COMMUNICATIONS_FILE)
     for c in comms:
         if c.get("id") == comm_id:
-            c["estado"] = status
-            if reviewer:
-                c["abogado_revisor"] = reviewer
-            if status == "aprobado":
-                c["fecha_aprobacion"] = datetime.now(timezone.utc).isoformat()
+            c.update(updates)
             _save_json(COMMUNICATIONS_FILE, comms)
             return c
     return None
@@ -369,24 +402,17 @@ def save_case(case: dict) -> dict:
     case.setdefault("estado", "activo")
     case.setdefault("documentos_count", 0)
 
+    # JSON siempre
+    cases = _load_json(CASES_FILE)
+    count = len(cases) + 1
+    case.setdefault("referencia", f"CAS-2026-{count:03d}")
+    cases.append(case)
+    _save_json(CASES_FILE, cases)
+
+    # MongoDB best-effort
     db = get_db()
     if db is not None:
-        import asyncio
-        try:
-            # Need count for reference
-            count = len(_load_json(CASES_FILE)) + 1
-            case.setdefault("referencia", f"CAS-2026-{count:03d}")
-            asyncio.get_event_loop().create_task(
-                db[_COLLECTIONS["cases"]].insert_one(case)
-            )
-        except Exception:
-            pass
-    else:
-        cases = _load_json(CASES_FILE)
-        count = len(cases) + 1
-        case.setdefault("referencia", f"CAS-2026-{count:03d}")
-        cases.append(case)
-        _save_json(CASES_FILE, cases)
+        mongo_fire_and_forget(db[_COLLECTIONS["cases"]].insert_one({**case}))
 
     return case
 
@@ -428,6 +454,29 @@ async def _get_cases_mongo(db, limit, tipo, status) -> list[dict]:
 
 
 def update_case(case_id: str, updates: dict) -> dict | None:
+    """Actualiza un caso. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+
+                async def _update():
+                    return await db[_COLLECTIONS["cases"]].find_one_and_update(
+                        {"id": case_id},
+                        {"$set": updates},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                return asyncio.run(_update())
+        except Exception:
+            pass
+
+    # JSON fallback
     cases = _load_json(CASES_FILE)
     for c in cases:
         if c.get("id") == case_id:

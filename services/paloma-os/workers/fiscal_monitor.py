@@ -11,6 +11,7 @@ import asyncio
 import json
 import math
 import re
+import threading
 import uuid
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
@@ -91,30 +92,35 @@ def get_fiscal_monitor_status() -> dict:
     return dict(_fiscal_state)
 
 
+_broadcast_lock = threading.Lock()
+
+
 def _broadcast_alert(alert: dict):
-    """Broadcast a fiscal alert via SSE."""
-    dead = []
-    for queue in fiscal_alert_subscribers:
-        try:
-            queue.put_nowait(alert)
-        except asyncio.QueueFull:
-            dead.append(queue)
-    for q in dead:
-        if q in fiscal_alert_subscribers:
-            fiscal_alert_subscribers.remove(q)
+    """Broadcast a fiscal alert via SSE (thread-safe)."""
+    with _broadcast_lock:
+        dead = []
+        for queue in fiscal_alert_subscribers:
+            try:
+                queue.put_nowait(alert)
+            except asyncio.QueueFull:
+                dead.append(queue)
+        for q in dead:
+            if q in fiscal_alert_subscribers:
+                fiscal_alert_subscribers.remove(q)
 
 
 def _broadcast_contracts(contracts: list[dict]):
-    """Broadcast new contracts via SSE."""
-    dead = []
-    for queue in fiscal_contract_subscribers:
-        try:
-            queue.put_nowait(contracts)
-        except asyncio.QueueFull:
-            dead.append(queue)
-    for q in dead:
-        if q in fiscal_contract_subscribers:
-            fiscal_contract_subscribers.remove(q)
+    """Broadcast new contracts via SSE (thread-safe)."""
+    with _broadcast_lock:
+        dead = []
+        for queue in fiscal_contract_subscribers:
+            try:
+                queue.put_nowait(contracts)
+            except asyncio.QueueFull:
+                dead.append(queue)
+        for q in dead:
+            if q in fiscal_contract_subscribers:
+                fiscal_contract_subscribers.remove(q)
 
 
 # ---- Stage 1: Collection ----
@@ -927,12 +933,11 @@ async def fiscal_monitor_loop(orchestrator):
             _fiscal_state["last_collection_run"] = now
             _fiscal_state["total_contracts_collected"] += len(new_contracts)
 
-            # Save to storage
+            # Save to storage (async variant — safe for background thread's own event loop)
             if new_contracts:
                 try:
-                    from storage.fiscal_storage import save_contract
-                    for c in new_contracts:
-                        save_contract(c)
+                    from storage.fiscal_storage import save_contracts_batch
+                    await save_contracts_batch(new_contracts)
                 except ImportError:
                     pass
 
@@ -951,8 +956,8 @@ async def fiscal_monitor_loop(orchestrator):
             # Persist anomaly flags back to storage
             if flagged:
                 try:
-                    from storage.fiscal_storage import update_contract_flags_batch
-                    update_contract_flags_batch(flagged)
+                    from storage.fiscal_storage import update_contract_flags_batch_async
+                    await update_contract_flags_batch_async(flagged)
                 except (ImportError, Exception) as e:
                     logger.warning(f"[FiscalMonitor] No se pudieron persistir flags: {e}")
 

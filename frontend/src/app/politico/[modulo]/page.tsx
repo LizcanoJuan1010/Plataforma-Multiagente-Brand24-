@@ -133,7 +133,7 @@ export default async function ModuloDashboardPage(props: {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
         <div>
-          <h1 className="text-4xl font-black text-campaign-text dark:text-foreground tracking-tight capitalize flex items-center">
+          <h1 className="text-2xl sm:text-4xl font-black text-campaign-text dark:text-foreground tracking-tight capitalize flex items-center">
             Modulo {modulo}
             <span className="ml-3 text-xs bg-campaign-primary/10 dark:bg-[#4A7AE5]/15 text-campaign-primary dark:text-[#4A7AE5] px-3 py-1 rounded-full uppercase tracking-widest font-black border border-campaign-primary/20 dark:border-[#4A7AE5]/20">
               Operacion Tactica
@@ -305,7 +305,7 @@ function StatCard({ title, value, icon, trend, highlight }: { title: string; val
           {icon}
         </div>
       </div>
-      <h3 className="text-4xl font-black tracking-tighter mt-1 relative z-10">{value}</h3>
+      <h3 className="text-2xl sm:text-4xl font-black tracking-tighter mt-1 relative z-10">{value}</h3>
       <p className={`text-xs mt-3 font-bold relative z-10 ${highlight ? 'text-campaign-yellow/90' : 'text-campaign-medium dark:text-[#4A7AE5]'}`}>{trend}</p>
     </div>
   );

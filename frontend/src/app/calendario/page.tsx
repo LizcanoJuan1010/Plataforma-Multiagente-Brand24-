@@ -328,8 +328,8 @@ export default function CalendarioPage() {
                   </span>
                 )}
               </div>
-              <h1 className="text-4xl font-black text-white tracking-tight flex items-center gap-4">
-                <span className={`text-5xl font-black ${daysColor}`}>
+              <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight flex items-center gap-4">
+                <span className={`text-3xl sm:text-5xl font-black ${daysColor}`}>
                   {daysToElection}
                 </span>
                 <span className="text-white/60 text-lg font-bold">dias para la eleccion</span>
@@ -837,7 +837,7 @@ export default function CalendarioPage() {
                     <Vote size={18} />
                     <span className="text-[10px] font-black uppercase tracking-[0.3em] text-white/60">Dia D</span>
                   </div>
-                  <div className="text-5xl font-black tracking-tighter mb-1">{daysToElection}</div>
+                  <div className="text-3xl sm:text-5xl font-black tracking-tighter mb-1">{daysToElection}</div>
                   <div className="text-sm font-bold text-white/70">dias restantes</div>
                   <div className="mt-3 pt-3 border-t border-white/10 text-xs text-white/50 font-medium">
                     Domingo 31 de mayo de 2026

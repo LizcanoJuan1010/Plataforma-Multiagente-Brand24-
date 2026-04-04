@@ -14,6 +14,7 @@ from pathlib import Path
 
 from config import FISCAL_DATA_DIR
 from db import get_db
+from storage._mongo_helpers import mongo_fire_and_forget
 
 
 # ---- Helpers ----
@@ -80,18 +81,26 @@ def _append_json(filepath: Path, entry: dict, max_entries: int = 0):
 # ---- Contracts ----
 
 def save_contract(contract: dict):
-    """Guarda un contrato (sync, JSON)."""
-    directory = _ensure_dir("contracts")
-    filepath = directory / f"{_today_str()}.json"
+    """Guarda un contrato. JSON siempre + MongoDB best-effort."""
     if "id" not in contract:
         contract["id"] = str(uuid.uuid4())[:12]
     if "collected_at" not in contract:
         contract["collected_at"] = _now_iso()
+    contract["_date"] = _today_str()
+
+    # JSON siempre
+    directory = _ensure_dir("contracts")
+    filepath = directory / f"{_today_str()}.json"
     _append_json(filepath, contract, max_entries=1000)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(db["fiscal_contracts"].insert_one({**contract}))
 
 
 async def save_contracts_batch(contracts: list[dict]):
-    """Guarda batch de contratos. MongoDB primary, always writes JSON too."""
+    """Guarda batch de contratos. MongoDB primary, JSON fallback."""
     if not contracts:
         return
     for c in contracts:
@@ -105,10 +114,11 @@ async def save_contracts_batch(contracts: list[dict]):
     if db is not None:
         try:
             await db["fiscal_contracts"].insert_many(contracts, ordered=False)
+            return
         except Exception:
             pass
 
-    # Always write to JSON for consistency
+    # JSON fallback (only if MongoDB unavailable)
     directory = _ensure_dir("contracts")
     filepath = directory / f"{_today_str()}.json"
     existing = _load_json(filepath)
@@ -127,7 +137,7 @@ def update_contract_flags(flagged_contract: dict):
 
 
 def update_contract_flags_batch(flagged_contracts: list[dict]):
-    """Batch update: persiste anomaly_flags/score/severity para multiples contratos."""
+    """Batch update: persiste anomaly_flags/score/severity. MongoDB primary, JSON fallback."""
     if not flagged_contracts:
         return
     flags_by_id: dict[str, dict] = {}
@@ -142,6 +152,7 @@ def update_contract_flags_batch(flagged_contracts: list[dict]):
     if not flags_by_id:
         return
 
+    # JSON siempre
     directory = _ensure_dir("contracts")
     today = datetime.now(timezone.utc).date()
     for i in range(14):
@@ -158,6 +169,16 @@ def update_contract_flags_batch(flagged_contracts: list[dict]):
                 modified = True
         if modified:
             _save_json(filepath, contracts)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        from pymongo import UpdateOne
+        ops = [
+            UpdateOne({"id": cid}, {"$set": flags})
+            for cid, flags in flags_by_id.items()
+        ]
+        mongo_fire_and_forget(db["fiscal_contracts"].bulk_write(ops, ordered=False))
 
 
 async def update_contract_flags_batch_async(flagged_contracts: list[dict]):
@@ -197,7 +218,20 @@ def get_contracts(
     min_value: float | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    """Obtiene contratos filtrados (sync, JSON)."""
+    """Obtiene contratos filtrados. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass  # fall through
+            else:
+                return asyncio.run(
+                    get_contracts_async(days, entity, contractor_nit, min_value, limit)
+                )
+        except Exception:
+            pass
     return _get_contracts_json(days, entity, contractor_nit, min_value, limit)
 
 
@@ -260,9 +294,7 @@ def _get_contracts_json(days, entity, contractor_nit, min_value, limit) -> list[
 # ---- Alerts ----
 
 def save_fiscal_alert(alert: dict):
-    """Guarda una alerta fiscal (sync, JSON + Telegram dispatch)."""
-    directory = _ensure_dir("alerts")
-    filepath = directory / f"{_today_str()}.json"
+    """Guarda una alerta fiscal. JSON siempre + MongoDB best-effort + Telegram dispatch."""
     if "id" not in alert:
         alert["id"] = str(uuid.uuid4())[:12]
     if "created_at" not in alert:
@@ -271,7 +303,14 @@ def save_fiscal_alert(alert: dict):
     alert.setdefault("title", "")
     alert.setdefault("description", "")
     alert.setdefault("contracts", [])
-    _append_json(filepath, alert)
+
+    # JSON siempre
+    _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(db["fiscal_alerts"].insert_one({**alert}))
 
     # Dispatch to Telegram via centralized queue (sync-safe)
     from features.alert_dispatcher import enqueue_alert
@@ -287,7 +326,7 @@ def save_fiscal_alert(alert: dict):
 
 
 async def save_fiscal_alert_async(alert: dict):
-    """MongoDB primary, always writes JSON too."""
+    """MongoDB primary, JSON fallback."""
     if "id" not in alert:
         alert["id"] = str(uuid.uuid4())[:12]
     if "created_at" not in alert:
@@ -302,10 +341,11 @@ async def save_fiscal_alert_async(alert: dict):
         try:
             await db["fiscal_alerts"].insert_one(alert)
         except Exception:
-            pass
-
-    # Always write to JSON for consistency
-    _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+            # JSON fallback on MongoDB error
+            _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
+    else:
+        # JSON fallback when no MongoDB
+        _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
 
     # Dispatch to Telegram via centralized queue
     from features.alert_dispatcher import enqueue_alert
@@ -325,7 +365,18 @@ def get_fiscal_alerts(
     severity: str | None = None,
     limit: int = 50,
 ) -> list[dict]:
-    """Obtiene alertas fiscales (sync, JSON)."""
+    """Obtiene alertas fiscales. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(get_fiscal_alerts_async(days, severity, limit))
+        except Exception:
+            pass
     return _get_fiscal_alerts_json(days, severity, limit)
 
 
@@ -377,18 +428,44 @@ def _get_fiscal_alerts_json(days, severity, limit) -> list[dict]:
 # ---- Contractors ----
 
 def save_contractor_profile(nit: str, data: dict):
-    """Guarda o actualiza el perfil de un contratista por NIT."""
+    """Guarda o actualiza perfil de contratista. JSON siempre + MongoDB best-effort."""
+    data["nit"] = nit
+    data["updated_at"] = _now_iso()
+
+    # JSON siempre
     directory = _ensure_dir("contractors")
     filepath = directory / f"{nit}.json"
     existing = _load_json_dict(filepath)
     existing.update(data)
-    existing["nit"] = nit
-    existing["updated_at"] = _now_iso()
     _save_json(filepath, existing)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["fiscal_contractor_profiles"].update_one(
+                {"nit": nit}, {"$set": data}, upsert=True,
+            )
+        )
 
 
 def get_contractor_profile(nit: str) -> dict | None:
-    """Obtiene el perfil de un contratista por NIT."""
+    """Obtiene el perfil de un contratista. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(
+                    db["fiscal_contractor_profiles"].find_one({"nit": nit}, {"_id": 0})
+                )
+        except Exception:
+            pass
+
+    # JSON fallback
     directory = _ensure_dir("contractors")
     filepath = directory / f"{nit}.json"
     if not filepath.exists():
@@ -400,32 +477,68 @@ def get_contractor_profile(nit: str) -> dict | None:
 # ---- Analysis ----
 
 def save_analysis(analysis: dict):
-    """Guarda un analisis diario de contratacion."""
-    directory = _ensure_dir("analysis")
-    filepath = directory / f"{_today_str()}.json"
+    """Guarda un analisis diario. JSON siempre + MongoDB best-effort."""
     if "id" not in analysis:
         analysis["id"] = str(uuid.uuid4())[:12]
     if "analyzed_at" not in analysis:
         analysis["analyzed_at"] = _now_iso()
+    analysis["_date"] = _today_str()
+
+    # JSON siempre
+    directory = _ensure_dir("analysis")
+    filepath = directory / f"{_today_str()}.json"
     _append_json(filepath, analysis, max_entries=50)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(db["fiscal_analysis"].insert_one({**analysis}))
 
 
 # ---- Reports ----
 
 def save_report(report: dict) -> str:
-    """Guarda un reporte de denuncia."""
-    directory = _ensure_dir("reports")
+    """Guarda un reporte de denuncia. JSON siempre + MongoDB best-effort."""
     report_id = report.get("id", str(uuid.uuid4())[:12])
     report["id"] = report_id
     report["created_at"] = _now_iso()
     report["status"] = "draft"
+
+    # JSON siempre
+    directory = _ensure_dir("reports")
     filepath = directory / f"{report_id}.json"
     _save_json(filepath, report)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["fiscal_reports"].insert_one({**report, "_id": report_id})
+        )
+
     return report_id
 
 
 def get_fiscal_reports(limit: int = 20) -> list[dict]:
-    """Lista reportes de denuncia."""
+    """Lista reportes. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                async def _query():
+                    cursor = db["fiscal_reports"].find(
+                        {}, {"_id": 0}
+                    ).sort("created_at", -1).limit(limit)
+                    return await cursor.to_list(length=limit)
+                return asyncio.run(_query())
+        except Exception:
+            pass
+
+    # JSON fallback
     directory = _ensure_dir("reports")
     reports = []
     for filepath in sorted(directory.glob("*.json")):
@@ -437,7 +550,22 @@ def get_fiscal_reports(limit: int = 20) -> list[dict]:
 
 
 def get_report(report_id: str) -> dict | None:
-    """Obtiene un reporte por ID."""
+    """Obtiene un reporte por ID. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(
+                    db["fiscal_reports"].find_one({"id": report_id}, {"_id": 0})
+                )
+        except Exception:
+            pass
+
+    # JSON fallback
     directory = _ensure_dir("reports")
     filepath = directory / f"{report_id}.json"
     if not filepath.exists():
@@ -447,7 +575,35 @@ def get_report(report_id: str) -> dict | None:
 
 
 def update_report_status(report_id: str, status: str, notes: str = "") -> dict | None:
-    """Actualiza el estado de un reporte."""
+    """Actualiza el estado de un reporte. MongoDB primary, JSON fallback."""
+    now = _now_iso()
+    history_entry = {"status": status, "notes": notes, "changed_at": now}
+
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                updates = {"status": status, "updated_at": now}
+                if notes:
+                    updates["status_notes"] = notes
+
+                async def _update():
+                    return await db["fiscal_reports"].find_one_and_update(
+                        {"id": report_id},
+                        {"$set": updates, "$push": {"status_history": history_entry}},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                return asyncio.run(_update())
+        except Exception:
+            pass
+
+    # JSON fallback
     directory = _ensure_dir("reports")
     filepath = directory / f"{report_id}.json"
     if not filepath.exists():
@@ -455,12 +611,12 @@ def update_report_status(report_id: str, status: str, notes: str = "") -> dict |
 
     data = _load_json_dict(filepath)
     data["status"] = status
-    data["updated_at"] = _now_iso()
+    data["updated_at"] = now
     if notes:
         data["status_notes"] = notes
 
     history = data.get("status_history", [])
-    history.append({"status": status, "notes": notes, "changed_at": _now_iso()})
+    history.append(history_entry)
     data["status_history"] = history
 
     _save_json(filepath, data)
@@ -470,7 +626,18 @@ def update_report_status(report_id: str, status: str, notes: str = "") -> dict |
 # ---- Stats ----
 
 def get_fiscal_stats(hours: int = 24) -> dict:
-    """Estadisticas agregadas (sync, JSON)."""
+    """Estadisticas agregadas. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(get_fiscal_stats_async(hours))
+        except Exception:
+            pass
     return _get_fiscal_stats_json(hours)
 
 

@@ -108,7 +108,7 @@ export default function ChatbotPage() {
               Conversaciones ({conversationList.length})
             </h3>
           </div>
-          <div className="max-h-[600px] overflow-y-auto divide-y divide-gray-50 dark:divide-[#1e3054]">
+          <div className="max-h-[60vh] sm:max-h-[600px] overflow-y-auto divide-y divide-gray-50 dark:divide-[#1e3054]">
             {conversationList.length === 0 ? (
               <div className="p-8 text-center">
                 <MessageSquare size={32} className="mx-auto text-campaign-text-sec/30 mb-3" />
@@ -173,7 +173,7 @@ export default function ChatbotPage() {
               </div>
 
               {/* Messages */}
-              <div className="flex-1 p-4 space-y-3 max-h-[500px] overflow-y-auto">
+              <div className="flex-1 p-4 space-y-3 max-h-[60vh] sm:max-h-[500px] overflow-y-auto">
                 {messages.map((msg, i) => (
                   <div key={`${msg.timestamp}-${msg.direction}-${i}`} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
                     <div className={`max-w-[75%] px-4 py-3 rounded-2xl text-sm ${

@@ -298,12 +298,12 @@ export default function CompliancePage() {
           <table className="w-full">
             <thead>
               <tr className="border-b border-gray-100 dark:border-[#1e3054]">
-                <th className="text-left px-4 py-3 text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Fecha</th>
-                <th className="text-left px-4 py-3 text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Usuario</th>
-                <th className="text-left px-4 py-3 text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Destinatario</th>
-                <th className="text-left px-4 py-3 text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Feature</th>
-                <th className="text-left px-4 py-3 text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Veredicto</th>
-                <th className="text-left px-4 py-3 text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Mensaje</th>
+                <th className="text-left px-4 py-3 text-xs font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Fecha</th>
+                <th className="text-left px-4 py-3 text-xs font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Usuario</th>
+                <th className="text-left px-4 py-3 text-xs font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Destinatario</th>
+                <th className="text-left px-4 py-3 text-xs font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Feature</th>
+                <th className="text-left px-4 py-3 text-xs font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Veredicto</th>
+                <th className="text-left px-4 py-3 text-xs font-black uppercase tracking-wider text-campaign-text-sec/60 dark:text-slate-500">Mensaje</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50 dark:divide-[#1e3054]">

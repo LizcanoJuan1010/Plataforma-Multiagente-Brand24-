@@ -61,6 +61,7 @@ services:
       - paloma_data_compliance:/app/compliance_audit_data
       - paloma_data_calendar_events:/app/features/calendar_events_data
       - paloma_data_alerts:/app/alerts
+      - paloma_data_uploads:/app/uploads
     depends_on:
       mongodb:
         condition: service_healthy
@@ -201,6 +202,7 @@ volumes:
   paloma_data_compliance:
   paloma_data_calendar_events:
   paloma_data_alerts:
+  paloma_data_uploads:
 
 networks:
   paloma-net:

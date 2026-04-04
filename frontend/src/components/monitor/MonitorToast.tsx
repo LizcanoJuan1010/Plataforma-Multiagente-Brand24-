@@ -94,7 +94,7 @@ function showMonitorToast(alert: MonitorAlert) {
   toast.custom(
     (id) => (
       <div
-        className={`w-[380px] rounded-2xl border ${config.border} ${config.bg} p-4 shadow-lg animate-fade-in-up`}
+        className={`w-[calc(100vw-2rem)] sm:w-[380px] rounded-2xl border ${config.border} ${config.bg} p-4 shadow-lg animate-fade-in-up`}
       >
         {/* Header */}
         <div className="flex items-center justify-between mb-2">

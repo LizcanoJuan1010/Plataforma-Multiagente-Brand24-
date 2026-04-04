@@ -1,6 +1,6 @@
 """
 Almacenamiento de archivos subidos al chat.
-Cada archivo se guarda en uploads/{uuid}/ con metadata JSON.
+MongoDB primary para metadata, disco para archivos binarios, JSON fallback.
 """
 import asyncio
 import json
@@ -14,6 +14,7 @@ from fastapi import UploadFile
 
 from config import UPLOADS_DIR, MAX_UPLOAD_SIZE
 from core.file_processing import process_uploaded_file, ALLOWED_CONTENT_TYPES
+from db import get_db
 
 logger = logging.getLogger("paloma.file_storage")
 
@@ -86,7 +87,22 @@ def _save_file_sync(file_id: str, filename: str, content: bytes, content_type: s
         "uploaded_at": datetime.now(timezone.utc).isoformat(),
     }
 
-    # Guardar metadata
+    # Guardar metadata en MongoDB primary, JSON fallback
+    db = get_db()
+    if db is not None:
+        try:
+            import asyncio as _aio
+            _aio.get_event_loop().create_task(
+                db["file_uploads"].update_one(
+                    {"id": file_id},
+                    {"$set": metadata},
+                    upsert=True,
+                )
+            )
+        except Exception:
+            pass
+
+    # Always write JSON too (for fast sync reads and file serving)
     meta_path = file_dir / "metadata.json"
     meta_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2))
 
@@ -117,7 +133,22 @@ async def save_uploaded_file(file: UploadFile) -> dict:
 
 
 def get_file_metadata(file_id: str) -> dict | None:
-    """Lee metadata de un archivo subido."""
+    """Lee metadata de un archivo. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                doc = asyncio.run(
+                    db["file_uploads"].find_one({"id": file_id}, {"_id": 0})
+                )
+                if doc:
+                    return doc
+        except Exception:
+            pass
+
+    # JSON fallback
     meta_path = UPLOADS_DIR / file_id / "metadata.json"
     if not meta_path.exists():
         return None

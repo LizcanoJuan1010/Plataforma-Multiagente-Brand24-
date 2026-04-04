@@ -12,6 +12,7 @@ from pathlib import Path
 
 from config import SOCIAL_MEDIA_DATA_DIR, SOCIAL_MEDIA_HUMAN_APPROVAL
 from db import get_db
+from storage._mongo_helpers import mongo_fire_and_forget
 
 
 # ---- Helpers ----
@@ -75,7 +76,7 @@ def _append_json(filepath: Path, entry: dict, max_entries: int = 0):
     _save_json(filepath, data)
 
 
-# ---- Settings (sync, JSON-only — lightweight config) ----
+# ---- Settings (MongoDB primary, JSON fallback) ----
 
 _DEFAULT_SETTINGS = {
     "human_approval_enabled": SOCIAL_MEDIA_HUMAN_APPROVAL,
@@ -95,22 +96,52 @@ def _settings_path() -> Path:
 
 def get_settings() -> dict:
     global _settings_cache, _settings_mtime
+
+    # Return cache if valid
+    if _settings_cache is not None:
+        # Try checking mtime for JSON freshness
+        filepath = _settings_path()
+        try:
+            current_mtime = filepath.stat().st_mtime
+            if current_mtime == _settings_mtime:
+                return _settings_cache
+        except OSError:
+            return _settings_cache
+
+    # Try MongoDB first
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                async def _get():
+                    doc = await db["social_media_settings"].find_one(
+                        {"_id": "settings"}, {"_id": 0}
+                    )
+                    return doc
+                doc = asyncio.run(_get())
+                if doc:
+                    for k, v in _DEFAULT_SETTINGS.items():
+                        if k not in doc:
+                            doc[k] = v
+                    _settings_cache = doc
+                    return _settings_cache
+        except Exception:
+            pass
+
+    # JSON fallback
     filepath = _settings_path()
     if not filepath.exists():
         _save_json(filepath, _DEFAULT_SETTINGS)
         _settings_cache = dict(_DEFAULT_SETTINGS)
         return _settings_cache
 
-    try:
-        current_mtime = filepath.stat().st_mtime
-    except OSError:
-        return _settings_cache or dict(_DEFAULT_SETTINGS)
-
-    if _settings_cache is not None and current_mtime == _settings_mtime:
-        return _settings_cache
-
     _settings_cache = _load_json_dict(filepath)
-    _settings_mtime = current_mtime
+    try:
+        _settings_mtime = filepath.stat().st_mtime
+    except OSError:
+        pass
     for k, v in _DEFAULT_SETTINGS.items():
         if k not in _settings_cache:
             _settings_cache[k] = v
@@ -121,10 +152,25 @@ def update_settings(updates: dict) -> dict:
     global _settings_cache, _settings_mtime
     settings = get_settings()
     settings.update(updates)
+
+    # JSON siempre
     filepath = _settings_path()
     _save_json(filepath, settings)
     _settings_cache = settings
-    _settings_mtime = filepath.stat().st_mtime
+    try:
+        _settings_mtime = filepath.stat().st_mtime
+    except OSError:
+        pass
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["social_media_settings"].update_one(
+                {"_id": "settings"}, {"$set": settings}, upsert=True,
+            )
+        )
+
     return settings
 
 
@@ -135,15 +181,26 @@ def is_human_approval_enabled() -> bool:
 # ---- Comments (sync interface — callers are mixed sync/async) ----
 
 def save_comment(comment: dict):
-    """Guarda un comentario de redes sociales (sync, JSON only).
-    Para MongoDB, usar save_comment_async desde contextos async."""
+    """Guarda un comentario. JSON siempre + MongoDB best-effort."""
     if "id" not in comment:
         comment["id"] = str(uuid.uuid4())[:12]
     if "collected_at" not in comment:
         comment["collected_at"] = _now_iso()
+    comment["_date"] = _today_str()
+
+    # JSON siempre
     directory = _ensure_dir("comments")
     filepath = directory / f"{_today_str()}.json"
     _append_json(filepath, comment)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["social_comments"].update_one(
+                {"id": comment["id"]}, {"$set": comment}, upsert=True,
+            )
+        )
 
 
 async def save_comment_async(comment: dict):
@@ -208,8 +265,21 @@ def get_comments(
     candidate: str = "all",
     limit: int = 50,
 ) -> list[dict]:
-    """Obtiene comentarios filtrados (sync). Lee JSON local.
-    Para MongoDB usar get_comments_async."""
+    """Obtiene comentarios filtrados. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                return asyncio.run(
+                    get_comments_async(days=days, platform=platform,
+                                       sentiment=sentiment, source_type=source_type,
+                                       news_source=news_source, candidate=candidate,
+                                       limit=limit)
+                )
+        except Exception:
+            pass
     return _get_comments_json(days, platform, sentiment, source_type,
                               news_source, candidate, limit)
 
@@ -299,12 +369,23 @@ def _get_comments_json(days, platform, sentiment, source_type,
 # ---- Sentiment History ----
 
 def save_sentiment_aggregate(stats: dict):
-    """Guarda un agregado de sentimiento diario (sync, JSON)."""
+    """Guarda un agregado de sentimiento diario. JSON siempre + MongoDB best-effort."""
     stats["date"] = _today_str()
     stats["updated_at"] = _now_iso()
+
+    # JSON siempre
     directory = _ensure_dir("sentiment")
     filepath = directory / f"{_today_str()}.json"
     _save_json(filepath, stats)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["social_sentiment"].update_one(
+                {"date": stats["date"]}, {"$set": stats}, upsert=True,
+            )
+        )
 
 
 async def save_sentiment_aggregate_async(stats: dict):
@@ -413,8 +494,16 @@ async def get_metrics_history_async(days: int = 365) -> list[dict]:
 
 
 def get_sentiment_history(days: int = 30) -> list[dict]:
-    """Obtiene historial de sentimiento (sync). Lee JSON local.
-    Para MongoDB usar get_sentiment_history_async."""
+    """Obtiene historial de sentimiento. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                return asyncio.run(get_sentiment_history_async(days))
+        except Exception:
+            pass
     return _get_sentiment_json(days)
 
 
@@ -454,15 +543,22 @@ def _get_sentiment_json(days: int) -> list[dict]:
 # ---- Pending Responses ----
 
 def save_pending_response(response: dict) -> str:
-    """Guarda una respuesta pendiente de aprobacion."""
+    """Guarda una respuesta pendiente. JSON siempre + MongoDB best-effort."""
     response_id = response.get("id", str(uuid.uuid4())[:12])
     response["id"] = response_id
     response["status"] = "pending"
     response["created_at"] = _now_iso()
 
+    # JSON siempre
     directory = _ensure_dir("pending_responses")
     filepath = directory / f"{response_id}.json"
     _save_json(filepath, response)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(db["social_responses"].insert_one({**response}))
+
     return response_id
 
 
@@ -488,7 +584,18 @@ async def save_pending_response_async(response: dict) -> str:
 
 
 def get_pending_responses() -> list[dict]:
-    """Lista respuestas pendientes (sync, JSON)."""
+    """Lista respuestas pendientes. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                return asyncio.run(get_pending_responses_async())
+        except Exception:
+            pass
+
+    # JSON fallback
     directory = _ensure_dir("pending_responses")
     responses = []
     for filepath in sorted(directory.glob("*.json")):
@@ -515,7 +622,18 @@ async def get_pending_responses_async() -> list[dict]:
 
 
 def approve_response(response_id: str) -> dict | None:
-    """Aprueba una respuesta (sync, JSON)."""
+    """Aprueba una respuesta. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                return asyncio.run(approve_response_async(response_id))
+        except Exception:
+            pass
+
+    # JSON fallback
     pending_dir = _ensure_dir("pending_responses")
     filepath = pending_dir / f"{response_id}.json"
     if not filepath.exists():
@@ -553,7 +671,18 @@ async def approve_response_async(response_id: str) -> dict | None:
 
 
 def reject_response(response_id: str, reason: str = "") -> dict | None:
-    """Rechaza una respuesta (sync, JSON)."""
+    """Rechaza una respuesta. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                return asyncio.run(reject_response_async(response_id, reason))
+        except Exception:
+            pass
+
+    # JSON fallback
     pending_dir = _ensure_dir("pending_responses")
     filepath = pending_dir / f"{response_id}.json"
     if not filepath.exists():
@@ -595,7 +724,18 @@ async def reject_response_async(response_id: str, reason: str = "") -> dict | No
 # ---- Response Audit ----
 
 def get_response_audit(days: int = 7) -> list[dict]:
-    """Log de respuestas aprobadas/rechazadas (sync, JSON)."""
+    """Log de respuestas aprobadas/rechazadas. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if not loop.is_running():
+                return asyncio.run(get_response_audit_async(days))
+        except Exception:
+            pass
+
+    # JSON fallback
     audit = []
     today = datetime.now(timezone.utc).date()
 

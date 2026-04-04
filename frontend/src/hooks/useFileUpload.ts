@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useRef } from "react";
 import type { FileAttachment } from "@/types/paloma-os";
+import { getSSEBaseUrl } from "@/lib/sseUrl";
 
 export interface UploadedFile extends FileAttachment {
   status: "uploading" | "ready" | "error";
@@ -95,12 +96,14 @@ export function useFileUpload() {
     }
 
     const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60_000); // 60s timeout
     for (const tid of tempIds) {
       abortControllers.current.set(tid, controller);
     }
 
     try {
-      const resp = await fetch("/api/chat/upload", {
+      const uploadUrl = `${getSSEBaseUrl()}/api/chat/upload`;
+      const resp = await fetch(uploadUrl, {
         method: "POST",
         body: formData,
         signal: controller.signal,
@@ -111,6 +114,7 @@ export function useFileUpload() {
         throw new Error(`HTTP ${resp.status}: ${errorText || "Error del servidor"}`);
       }
 
+      clearTimeout(timeout);
       const data = await resp.json();
       const uploadedFiles: Array<{
         id: string;
@@ -122,14 +126,18 @@ export function useFileUpload() {
       }> = data.files || [];
       const errors: Array<{ name: string; error: string }> = data.errors || [];
 
-      // Match uploaded results to temp IDs by index
+      // Match uploaded results to temp files by name (not index, which breaks when backend rejects some files)
+      const usedUploadIds = new Set<string>();
       setFiles((prev) =>
         prev.map((f) => {
-          const idx = tempIds.indexOf(f.id);
-          if (idx === -1) return f;
+          if (!tempIds.includes(f.id)) return f;
 
-          const uploaded = uploadedFiles[idx];
+          // Find matching upload result by name
+          const uploaded = uploadedFiles.find(
+            (u) => u.name === f.name && !usedUploadIds.has(u.id)
+          );
           if (uploaded) {
+            usedUploadIds.add(uploaded.id);
             abortControllers.current.delete(f.id);
             abortControllers.current.set(uploaded.id, controller);
             return {
@@ -153,7 +161,18 @@ export function useFileUpload() {
         })
       );
     } catch (error) {
-      if ((error as Error).name === "AbortError") return;
+      clearTimeout(timeout);
+      if ((error as Error).name === "AbortError") {
+        // If aborted by timeout, mark as error instead of silently returning
+        setFiles((prev) =>
+          prev.map((f) =>
+            tempIds.includes(f.id)
+              ? { ...f, status: "error" as const, errorMessage: "Tiempo de espera agotado" }
+              : f
+          )
+        );
+        return;
+      }
       const msg = (error as Error).message || "Error al subir";
       console.error("[FileUpload] Upload error:", error);
       setFiles((prev) =>

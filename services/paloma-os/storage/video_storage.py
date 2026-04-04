@@ -1,7 +1,7 @@
 """
 PalomaOS - Video Storage.
-Almacenamiento basado en JSON para libretos de video y plan semanal.
-Patron identico a content_storage.py.
+MongoDB primary, JSON fallback si no hay conexion.
+Libretos de video, planes semanales y tareas de generacion.
 """
 import json
 import os
@@ -11,12 +11,15 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from config import BASE_DIR
+from db import get_db
+from storage._mongo_helpers import mongo_fire_and_forget
 
 VIDEO_DATA_DIR = BASE_DIR / "video_data"
 VIDEO_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 BRIEFS_FILE = VIDEO_DATA_DIR / "briefs.json"
 WEEKLY_PLANS_FILE = VIDEO_DATA_DIR / "weekly_plans.json"
+GENERATIONS_FILE = VIDEO_DATA_DIR / "video_generations.json"
 
 
 def _load_json(path: Path) -> list:
@@ -45,6 +48,10 @@ def _save_json(path: Path, data: list):
         raise
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 # ---- Video Briefs ----
 
 def create_video_brief(
@@ -56,7 +63,6 @@ def create_video_brief(
     script: str = "",
     shot_list: str = "",
     music_suggestions: str = "",
-    # Higgsfield-specific fields
     visual_description: str = "",
     tone: str = "",
     cta: str = "",
@@ -69,8 +75,7 @@ def create_video_brief(
     reference_images: list = None,
     script_feedback: list = None,
 ) -> dict:
-    """Crea un brief de video para produccion con Higgsfield."""
-    briefs = _load_json(BRIEFS_FILE)
+    """Crea un brief de video. MongoDB primary, JSON fallback."""
     brief = {
         "id": str(uuid.uuid4())[:8],
         "platform": platform,
@@ -93,29 +98,88 @@ def create_video_brief(
         "reference_images": reference_images or [],
         "script_feedback": script_feedback or [],
         "status": "draft",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": _now_iso(),
     }
+
+    # JSON siempre
+    briefs = _load_json(BRIEFS_FILE)
     briefs.append(brief)
     if len(briefs) > 500:
         briefs = briefs[-500:]
     _save_json(BRIEFS_FILE, briefs)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["video_briefs"].insert_one({**brief, "_id": brief["id"]})
+        )
+
     return brief
 
 
 def get_video_briefs(platform: str = None, limit: int = 20) -> list[dict]:
-    """Obtiene briefs filtrados opcionalmente por plataforma.
-    Single-pass: filtra durante iteracion, usa heapq para top-N sin sort completo."""
+    """Obtiene briefs. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass  # fall through
+            else:
+                return asyncio.run(_get_video_briefs_mongo(platform, limit))
+        except Exception:
+            pass
+
+    return _get_video_briefs_json(platform, limit)
+
+
+async def get_video_briefs_async(platform: str = None, limit: int = 20) -> list[dict]:
+    """Async version. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        try:
+            return await _get_video_briefs_mongo(platform, limit)
+        except Exception:
+            pass
+    return _get_video_briefs_json(platform, limit)
+
+
+async def _get_video_briefs_mongo(platform, limit) -> list[dict]:
+    db = get_db()
+    query = {}
+    if platform:
+        query["platform"] = platform
+    cursor = db["video_briefs"].find(query, {"_id": 0}).sort("created_at", -1).limit(limit)
+    return await cursor.to_list(length=limit)
+
+
+def _get_video_briefs_json(platform, limit) -> list[dict]:
     import heapq
     briefs = _load_json(BRIEFS_FILE)
     if not briefs:
         return []
-    # Single-pass filter + heapq nlargest para O(n + limit*log(limit)) vs O(n*log(n))
     filtered = (b for b in briefs if not platform or b.get("platform") == platform)
     return heapq.nlargest(limit, filtered, key=lambda x: x.get("created_at", ""))
 
 
 def get_video_brief_by_id(brief_id: str) -> dict | None:
-    """Obtiene un brief por su ID."""
+    """Obtiene un brief por ID. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(
+                    db["video_briefs"].find_one({"id": brief_id}, {"_id": 0})
+                )
+        except Exception:
+            pass
+
     briefs = _load_json(BRIEFS_FILE)
     for b in briefs:
         if b.get("id") == brief_id:
@@ -123,13 +187,45 @@ def get_video_brief_by_id(brief_id: str) -> dict | None:
     return None
 
 
+async def get_video_brief_by_id_async(brief_id: str) -> dict | None:
+    db = get_db()
+    if db is not None:
+        try:
+            return await db["video_briefs"].find_one({"id": brief_id}, {"_id": 0})
+        except Exception:
+            pass
+    briefs = _load_json(BRIEFS_FILE)
+    return next((b for b in briefs if b.get("id") == brief_id), None)
+
+
 def update_video_brief_status(brief_id: str, status: str) -> dict | None:
-    """Actualiza el status de un brief (draft → approved / rejected)."""
+    """Actualiza el status de un brief. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                return asyncio.run(
+                    db["video_briefs"].find_one_and_update(
+                        {"id": brief_id},
+                        {"$set": {"status": status, "status_updated_at": _now_iso()}},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                )
+        except Exception:
+            pass
+
+    # JSON fallback
     briefs = _load_json(BRIEFS_FILE)
     for b in briefs:
         if b.get("id") == brief_id:
             b["status"] = status
-            b["status_updated_at"] = datetime.now(timezone.utc).isoformat()
+            b["status_updated_at"] = _now_iso()
             _save_json(BRIEFS_FILE, briefs)
             return b
     return None
@@ -144,89 +240,211 @@ def reject_video_brief(brief_id: str) -> dict | None:
 
 
 def update_video_brief(brief_id: str, updates: dict) -> dict | None:
-    """Actualiza campos arbitrarios de un brief."""
+    """Actualiza campos de un brief. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                clean_updates = {k: v for k, v in updates.items() if k != "id"}
+                clean_updates["updated_at"] = _now_iso()
+                return asyncio.run(
+                    db["video_briefs"].find_one_and_update(
+                        {"id": brief_id},
+                        {"$set": clean_updates},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                )
+        except Exception:
+            pass
+
+    # JSON fallback
     briefs = _load_json(BRIEFS_FILE)
     for b in briefs:
         if b.get("id") == brief_id:
             for key, value in updates.items():
                 if key != "id":
                     b[key] = value
-            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            b["updated_at"] = _now_iso()
             _save_json(BRIEFS_FILE, briefs)
             return b
     return None
 
 
 def add_script_feedback(brief_id: str, feedback: str, author: str = "usuario") -> dict | None:
-    """Agrega feedback al guion de un brief."""
+    """Agrega feedback al guion. MongoDB primary, JSON fallback."""
+    feedback_entry = {
+        "id": str(uuid.uuid4())[:8],
+        "feedback": feedback,
+        "author": author,
+        "created_at": _now_iso(),
+    }
+
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                return asyncio.run(
+                    db["video_briefs"].find_one_and_update(
+                        {"id": brief_id},
+                        {"$push": {"script_feedback": feedback_entry},
+                         "$set": {"updated_at": _now_iso()}},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                )
+        except Exception:
+            pass
+
+    # JSON fallback
     briefs = _load_json(BRIEFS_FILE)
     for b in briefs:
         if b.get("id") == brief_id:
             if "script_feedback" not in b:
                 b["script_feedback"] = []
-            b["script_feedback"].append({
-                "id": str(uuid.uuid4())[:8],
-                "feedback": feedback,
-                "author": author,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-            })
-            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            b["script_feedback"].append(feedback_entry)
+            b["updated_at"] = _now_iso()
             _save_json(BRIEFS_FILE, briefs)
             return b
     return None
 
 
 def add_reference_image(brief_id: str, image_path: str) -> dict | None:
-    """Agrega una imagen de referencia a un brief."""
+    """Agrega imagen de referencia. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                return asyncio.run(
+                    db["video_briefs"].find_one_and_update(
+                        {"id": brief_id},
+                        {"$push": {"reference_images": image_path},
+                         "$set": {"updated_at": _now_iso()}},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                )
+        except Exception:
+            pass
+
     briefs = _load_json(BRIEFS_FILE)
     for b in briefs:
         if b.get("id") == brief_id:
             if "reference_images" not in b:
                 b["reference_images"] = []
             b["reference_images"].append(image_path)
-            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            b["updated_at"] = _now_iso()
             _save_json(BRIEFS_FILE, briefs)
             return b
     return None
 
 
 def remove_reference_image(brief_id: str, image_path: str) -> dict | None:
-    """Elimina una imagen de referencia de un brief."""
+    """Elimina imagen de referencia. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                return asyncio.run(
+                    db["video_briefs"].find_one_and_update(
+                        {"id": brief_id},
+                        {"$pull": {"reference_images": image_path},
+                         "$set": {"updated_at": _now_iso()}},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                )
+        except Exception:
+            pass
+
     briefs = _load_json(BRIEFS_FILE)
     for b in briefs:
         if b.get("id") == brief_id:
             if "reference_images" in b:
                 b["reference_images"] = [i for i in b["reference_images"] if i != image_path]
-            b["updated_at"] = datetime.now(timezone.utc).isoformat()
+            b["updated_at"] = _now_iso()
             _save_json(BRIEFS_FILE, briefs)
             return b
     return None
 
 
+def delete_video_brief(brief_id: str) -> bool:
+    """Elimina un brief. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                result = asyncio.run(
+                    db["video_briefs"].delete_one({"id": brief_id})
+                )
+                return result.deleted_count > 0
+        except Exception:
+            pass
+
+    briefs = _load_json(BRIEFS_FILE)
+    original_len = len(briefs)
+    briefs = [b for b in briefs if b.get("id") != brief_id]
+    if len(briefs) < original_len:
+        _save_json(BRIEFS_FILE, briefs)
+        return True
+    return False
+
+
 # ---- Video Generation Tasks ----
 
-GENERATIONS_FILE = VIDEO_DATA_DIR / "video_generations.json"
-
-
 def create_video_generation_task(brief_id: str, prompt: str) -> dict:
-    """Crea una tarea de generación de video."""
-    tasks = _load_json(GENERATIONS_FILE)
+    """Crea tarea de generacion. MongoDB primary, JSON fallback."""
     task = {
         "id": str(uuid.uuid4())[:8],
         "brief_id": brief_id,
         "prompt": prompt,
-        "status": "pending",  # pending → processing → completed → error
+        "status": "pending",
         "video_path": None,
         "video_filename": None,
         "aspect_ratio": None,
         "error_message": None,
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": _now_iso(),
         "completed_at": None,
     }
+
+    # JSON siempre
+    tasks = _load_json(GENERATIONS_FILE)
     tasks.append(task)
     if len(tasks) > 200:
         tasks = tasks[-200:]
     _save_json(GENERATIONS_FILE, tasks)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["video_generations"].insert_one({**task, "_id": task["id"]})
+        )
+
     return task
 
 
@@ -238,28 +456,64 @@ def update_video_generation_task(
     aspect_ratio: str = None,
     error_message: str = None,
 ) -> dict | None:
-    """Actualiza una tarea de generación."""
+    """Actualiza tarea de generacion. MongoDB primary, JSON fallback."""
+    updates: dict = {"status": status}
+    if video_path:
+        updates["video_path"] = video_path
+    if video_filename:
+        updates["video_filename"] = video_filename
+    if aspect_ratio:
+        updates["aspect_ratio"] = aspect_ratio
+    if error_message:
+        updates["error_message"] = error_message
+    if status in ("completed", "error"):
+        updates["completed_at"] = _now_iso()
+
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                from pymongo import ReturnDocument
+                return asyncio.run(
+                    db["video_generations"].find_one_and_update(
+                        {"id": task_id},
+                        {"$set": updates},
+                        return_document=ReturnDocument.AFTER,
+                        projection={"_id": 0},
+                    )
+                )
+        except Exception:
+            pass
+
+    # JSON fallback
     tasks = _load_json(GENERATIONS_FILE)
     for t in tasks:
         if t.get("id") == task_id:
-            t["status"] = status
-            if video_path:
-                t["video_path"] = video_path
-            if video_filename:
-                t["video_filename"] = video_filename
-            if aspect_ratio:
-                t["aspect_ratio"] = aspect_ratio
-            if error_message:
-                t["error_message"] = error_message
-            if status in ("completed", "error"):
-                t["completed_at"] = datetime.now(timezone.utc).isoformat()
+            t.update(updates)
             _save_json(GENERATIONS_FILE, tasks)
             return t
     return None
 
 
 def get_video_generation_task(task_id: str) -> dict | None:
-    """Obtiene una tarea por ID."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(
+                    db["video_generations"].find_one({"id": task_id}, {"_id": 0})
+                )
+        except Exception:
+            pass
+
     tasks = _load_json(GENERATIONS_FILE)
     for t in tasks:
         if t.get("id") == task_id:
@@ -268,7 +522,23 @@ def get_video_generation_task(task_id: str) -> dict | None:
 
 
 def get_video_generation_tasks_for_brief(brief_id: str) -> list[dict]:
-    """Obtiene todas las tareas de generación para un brief."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                async def _query():
+                    cursor = db["video_generations"].find(
+                        {"brief_id": brief_id}, {"_id": 0}
+                    ).sort("created_at", -1)
+                    return await cursor.to_list(length=100)
+                return asyncio.run(_query())
+        except Exception:
+            pass
+
     tasks = _load_json(GENERATIONS_FILE)
     return sorted(
         [t for t in tasks if t.get("brief_id") == brief_id],
@@ -278,13 +548,61 @@ def get_video_generation_tasks_for_brief(brief_id: str) -> list[dict]:
 
 
 def get_all_video_generations(limit: int = 50) -> list[dict]:
-    """Obtiene todas las tareas de generación, con datos del brief asociado.
-    Lazy: solo carga briefs si hay tasks, y usa set para saber cuales briefs necesita."""
+    """Obtiene todas las generaciones con datos de brief. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(_get_all_video_generations_mongo(limit))
+        except Exception:
+            pass
+
+    return _get_all_video_generations_json(limit)
+
+
+async def get_all_video_generations_async(limit: int = 50) -> list[dict]:
+    db = get_db()
+    if db is not None:
+        try:
+            return await _get_all_video_generations_mongo(limit)
+        except Exception:
+            pass
+    return _get_all_video_generations_json(limit)
+
+
+async def _get_all_video_generations_mongo(limit: int) -> list[dict]:
+    db = get_db()
+    cursor = db["video_generations"].find({}, {"_id": 0}).sort("created_at", -1).limit(limit)
+    tasks = await cursor.to_list(length=limit)
+    if not tasks:
+        return []
+    # Enrich with brief data
+    needed_brief_ids = {t.get("brief_id", "") for t in tasks} - {""}
+    briefs_map: dict[str, dict] = {}
+    if needed_brief_ids:
+        brief_cursor = db["video_briefs"].find(
+            {"id": {"$in": list(needed_brief_ids)}}, {"_id": 0}
+        )
+        briefs = await brief_cursor.to_list(length=len(needed_brief_ids))
+        briefs_map = {b["id"]: b for b in briefs}
+    for t in tasks:
+        brief = briefs_map.get(t.get("brief_id", ""))
+        if brief:
+            t["brief_topic"] = brief.get("topic", "")
+            t["brief_platform"] = brief.get("platform", "")
+            t["brief_duration"] = brief.get("duration", "")
+    return tasks
+
+
+def _get_all_video_generations_json(limit: int) -> list[dict]:
+    import heapq
     tasks = _load_json(GENERATIONS_FILE)
     if not tasks:
         return []
-
-    # Solo cargar briefs si tenemos tasks y necesitamos enriquecerlos
     needed_brief_ids = {t.get("brief_id", "") for t in tasks} - {""}
     briefs_map: dict[str, dict] = {}
     if needed_brief_ids:
@@ -293,7 +611,6 @@ def get_all_video_generations(limit: int = 50) -> list[dict]:
             if bid in needed_brief_ids:
                 briefs_map[bid] = b
 
-    import heapq
     def enrich(t: dict) -> dict:
         entry = {**t}
         brief = briefs_map.get(t.get("brief_id", ""))
@@ -306,30 +623,67 @@ def get_all_video_generations(limit: int = 50) -> list[dict]:
     return [enrich(t) for t in heapq.nlargest(limit, tasks, key=lambda x: x.get("created_at", ""))]
 
 
-def delete_video_brief(brief_id: str) -> bool:
-    """Elimina un brief por ID."""
-    briefs = _load_json(BRIEFS_FILE)
-    original_len = len(briefs)
-    briefs = [b for b in briefs if b.get("id") != brief_id]
-    if len(briefs) < original_len:
-        _save_json(BRIEFS_FILE, briefs)
-        return True
-    return False
-
-
 def get_video_stats() -> dict:
-    """Estadisticas de briefs y generaciones. Single-pass por cada coleccion."""
+    """Estadisticas. MongoDB primary, JSON fallback."""
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                return asyncio.run(_get_video_stats_mongo())
+        except Exception:
+            pass
+
+    return _get_video_stats_json()
+
+
+async def get_video_stats_async() -> dict:
+    db = get_db()
+    if db is not None:
+        try:
+            return await _get_video_stats_mongo()
+        except Exception:
+            pass
+    return _get_video_stats_json()
+
+
+async def _get_video_stats_mongo() -> dict:
+    db = get_db()
+    # Brief counts
+    total_briefs = await db["video_briefs"].count_documents({})
+    drafts = await db["video_briefs"].count_documents({"status": "draft"})
+    approved = await db["video_briefs"].count_documents({"status": "approved"})
+    rejected = await db["video_briefs"].count_documents({"status": "rejected"})
+    # Generation counts
+    total_gen = await db["video_generations"].count_documents({})
+    completed = await db["video_generations"].count_documents({"status": "completed"})
+    processing = await db["video_generations"].count_documents(
+        {"status": {"$in": ["pending", "processing"]}}
+    )
+    errors = await db["video_generations"].count_documents({"status": "error"})
+    return {
+        "total_briefs": total_briefs,
+        "drafts": drafts,
+        "approved": approved,
+        "rejected": rejected,
+        "total_generations": total_gen,
+        "completed_videos": completed,
+        "processing": processing,
+        "errors": errors,
+    }
+
+
+def _get_video_stats_json() -> dict:
     briefs = _load_json(BRIEFS_FILE)
     tasks = _load_json(GENERATIONS_FILE)
-
-    # Single-pass conteo de briefs
     brief_counts: dict[str, int] = {"draft": 0, "approved": 0, "rejected": 0}
     for b in briefs:
         s = b.get("status", "")
         if s in brief_counts:
             brief_counts[s] += 1
-
-    # Single-pass conteo de tasks
     completed = 0
     processing = 0
     for t in tasks:
@@ -338,7 +692,6 @@ def get_video_stats() -> dict:
             completed += 1
         elif s in ("pending", "processing"):
             processing += 1
-
     return {
         "total_briefs": len(briefs),
         "drafts": brief_counts["draft"],
@@ -358,33 +711,61 @@ def save_weekly_plan(
     plan_content: str,
     videos: list[dict] = None,
 ) -> dict:
-    """Guarda un plan semanal de videos. week_start = YYYY-MM-DD del lunes."""
-    plans = _load_json(WEEKLY_PLANS_FILE)
+    """Guarda plan semanal. MongoDB primary, JSON fallback."""
     plan = {
         "id": str(uuid.uuid4())[:8],
         "week_start": week_start,
         "plan_content": plan_content,
         "videos": videos or [],
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": _now_iso(),
     }
+
+    # JSON siempre
+    plans = _load_json(WEEKLY_PLANS_FILE)
     plans.append(plan)
     if len(plans) > 100:
         plans = plans[-100:]
     _save_json(WEEKLY_PLANS_FILE, plans)
+
+    # MongoDB best-effort
+    db = get_db()
+    if db is not None:
+        mongo_fire_and_forget(
+            db["video_weekly_plans"].insert_one({**plan, "_id": plan["id"]})
+        )
+
     return plan
 
 
 def get_weekly_plan(week_start: str = None) -> dict | None:
-    """Obtiene el plan de una semana. Por defecto la semana actual (lunes)."""
-    plans = _load_json(WEEKLY_PLANS_FILE)
+    """Obtiene plan semanal. MongoDB primary, JSON fallback."""
     if not week_start:
         today = datetime.now(timezone.utc).date()
         monday = today - timedelta(days=today.weekday())
         week_start = monday.isoformat()
+
+    db = get_db()
+    if db is not None:
+        import asyncio
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                pass
+            else:
+                async def _query():
+                    cursor = db["video_weekly_plans"].find(
+                        {"week_start": week_start}, {"_id": 0}
+                    ).sort("created_at", -1).limit(1)
+                    results = await cursor.to_list(length=1)
+                    return results[0] if results else None
+                return asyncio.run(_query())
+        except Exception:
+            pass
+
+    plans = _load_json(WEEKLY_PLANS_FILE)
     matching = [p for p in plans if p.get("week_start") == week_start]
     if not matching:
         return None
-    # Return the most recent plan for that week
     return sorted(matching, key=lambda x: x.get("created_at", ""), reverse=True)[0]
 
 

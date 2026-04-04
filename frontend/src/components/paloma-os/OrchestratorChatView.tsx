@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import { Send, Trash2, Zap } from "lucide-react";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import type { AgentStep, ToolExecution } from "@/types/paloma-os";
@@ -337,6 +338,8 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
+  const { data: session } = useSession();
+  const userId = (session?.user as any)?.id || "default";
 
   const {
     messages,
@@ -345,7 +348,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
     agentSteps,
     sendMessage,
     clearMessages,
-  } = useOrchestratorChat();
+  } = useOrchestratorChat({ userId });
 
   const {
     files: uploadedFiles,

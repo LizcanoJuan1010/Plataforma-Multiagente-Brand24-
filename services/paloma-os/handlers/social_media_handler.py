@@ -1672,9 +1672,11 @@ async def _update_daily_sentiment(new_comments: list[dict]):
 
     # Si los nuevos comentarios tienen entities pero los viejos no,
     # re-detectar entidades para los que les falten
-    for c in all_today:
+    for i, c in enumerate(all_today):
         if "entities" not in c:
             c["entities"] = detect_entities(c.get("text", ""))
+        if i % 200 == 0:
+            await asyncio.sleep(0)  # yield control al event loop
 
     total_today = len(all_today)
     logger.info(f"[Social] Sentimiento diario: {total_today} comentarios acumulados hoy")

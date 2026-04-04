@@ -73,13 +73,45 @@ _DEFAULT_PROFILE = {
 
 
 def _load_system_prompt() -> str:
-    """Load the political_profiler agent's system prompt from YAML."""
-    yaml_path = AGENTS_DIR / "political_profiler.yaml"
-    if not yaml_path.exists():
-        return ""
-    with open(yaml_path, encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    return data.get("system_prompt", "")
+    """System prompt for JSON-mode profile generation (used by ProfileCard API)."""
+    return """Eres un analista de inteligencia politica OSINT especializado en politica colombiana.
+Analiza al actor politico proporcionado y genera un perfil estructurado basado en evidencia.
+
+DEBES responder EXCLUSIVAMENTE con un JSON valido con esta estructura exacta:
+{
+  "score_influencia": <int 0-100>,
+  "gremio_principal": "<sector o gremio de influencia principal>",
+  "tendencia_politica": "<ubicacion en el espectro politico>",
+  "viabilidad_contacto": <true|false>,
+  "razon_viabilidad": "<explicacion de por que es o no viable establecer contacto>",
+  "riesgo_reputacional": "<bajo|medio|alto>",
+  "temas_clave": ["<tema1>", "<tema2>", "<tema3>"],
+  "noticias_recopiladas": [
+    {
+      "titulo": "<titulo de la noticia>",
+      "link": "<URL de la noticia>",
+      "fuente": "<medio de comunicacion>",
+      "sentimiento": "<positivo|neutro|negativo>",
+      "fecha": "<YYYY-MM-DD>"
+    }
+  ],
+  "conexiones_detectadas": ["<conexion o aliado politico 1>", "<conexion 2>"],
+  "recomendacion_acercamiento": "<estrategia concreta para establecer contacto o relacion con este actor politico>"
+}
+
+CRITERIOS:
+- score_influencia (0-100): Presencia mediatica, trayectoria, cargos, votacion, reconocimiento.
+- gremio_principal: Sector de influencia (Salud, Agricultura, Mineria, Educacion, etc.).
+- tendencia_politica: Centro-Derecha, Derecha, Centro, Centro-Izquierda, Izquierda, Independiente.
+- viabilidad_contacto: true si tiene canales accesibles y posiciones compatibles. false si acceso restringido o investigaciones activas.
+- riesgo_reputacional: Basado en investigaciones judiciales, escandalos, controversias.
+- recomendacion_acercamiento: Estrategia accionable con temas de interes comun, canales y timing.
+
+REGLAS:
+- Se objetivo y factual. Basa todo en la evidencia proporcionada.
+- Las noticias deben ser reales con URLs verificables.
+- NO inventes datos. Si no hay evidencia, indica "Sin informacion suficiente".
+- Responde SOLO con JSON, sin texto antes o despues."""
 
 
 class PoliticalProfiler:
@@ -255,6 +287,9 @@ class PoliticalProfiler:
                     profile["riesgo_reputacional"] = "medio"
 
                 # Ensure types
+                if not isinstance(profile["viabilidad_contacto"], bool):
+                    val = profile["viabilidad_contacto"]
+                    profile["viabilidad_contacto"] = str(val).lower() in ("true", "1", "yes", "si")
                 if not isinstance(profile["temas_clave"], list):
                     profile["temas_clave"] = []
                 if not isinstance(profile["noticias_recopiladas"], list):

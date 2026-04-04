@@ -86,7 +86,7 @@ export function DashboardCharts({ records, modulo }: DashboardChartsProps) {
           </div>
         </div>
 
-        <div className="h-[300px] w-full relative">
+        <div className="h-[200px] sm:h-[300px] w-full relative">
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
@@ -133,7 +133,7 @@ export function DashboardCharts({ records, modulo }: DashboardChartsProps) {
           </div>
         </div>
 
-        <div className="h-[300px] w-full">
+        <div className="h-[200px] sm:h-[300px] w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
               data={deptoData}

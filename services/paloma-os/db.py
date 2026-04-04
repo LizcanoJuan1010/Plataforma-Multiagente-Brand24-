@@ -66,15 +66,15 @@ async def ensure_indexes() -> None:
         name="agent_score_ts",
     )
 
-    # conversations
+    # conversations (multi-tenant: scoped by user_id)
     col = _db["conversations"]
     await col.create_index(
-        [("agent_id", ASCENDING), ("id", ASCENDING)],
-        unique=True, name="agent_conv_unique",
+        [("user_id", ASCENDING), ("agent_id", ASCENDING), ("id", ASCENDING)],
+        unique=True, name="user_agent_conv_unique",
     )
     await col.create_index(
-        [("agent_id", ASCENDING), ("updated_at", DESCENDING)],
-        name="agent_updated",
+        [("user_id", ASCENDING), ("agent_id", ASCENDING), ("updated_at", DESCENDING)],
+        name="user_agent_updated",
     )
 
     # alerts
@@ -416,4 +416,65 @@ async def ensure_indexes() -> None:
     col = _db["social_responses"]
     await col.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created")
 
-    print("[MongoDB] Indices verificados (35+ colecciones + text indexes RAG)")
+    # --- WhatsApp group messages (migrated from JSON-only) ---
+    col = _db["wa_group_messages"]
+    # Index already created above, ensure it exists
+    await col.create_index(
+        [("group_jid", ASCENDING), ("date", ASCENDING)],
+        name="group_date",
+    )
+
+    # --- WhatsApp chatbot messages ---
+    col = _db["wa_chatbot_messages"]
+    await col.create_index(
+        [("phone", ASCENDING), ("timestamp", ASCENDING)],
+        name="phone_ts",
+    )
+
+    # --- WhatsApp human overrides ---
+    col = _db["wa_human_overrides"]
+    await col.create_index([("phone", ASCENDING)], unique=True, name="phone_unique")
+
+    # --- Content drafts ---
+    col = _db["content_drafts"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="draft_id_unique")
+    await col.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="status_created")
+    await col.create_index([("platform", ASCENDING), ("created_at", DESCENDING)], name="platform_created")
+
+    # --- Video briefs ---
+    col = _db["video_briefs"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="brief_id_unique")
+    await col.create_index([("platform", ASCENDING), ("created_at", DESCENDING)], name="platform_created")
+    await col.create_index([("status", ASCENDING)], name="status_idx")
+
+    # --- Video generations ---
+    col = _db["video_generations"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="gen_id_unique")
+    await col.create_index([("brief_id", ASCENDING), ("created_at", DESCENDING)], name="brief_created")
+    await col.create_index([("status", ASCENDING)], name="gen_status_idx")
+
+    # --- Video weekly plans ---
+    col = _db["video_weekly_plans"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="plan_id_unique")
+    await col.create_index([("week_start", DESCENDING)], name="week_start_desc")
+
+    # --- File uploads metadata ---
+    col = _db["file_uploads"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="file_id_unique")
+    await col.create_index([("uploaded_at", DESCENDING)], name="uploaded_desc")
+
+    # --- Fiscal contractor profiles ---
+    col = _db["fiscal_contractor_profiles"]
+    await col.create_index([("nit", ASCENDING)], unique=True, name="nit_unique")
+
+    # --- Fiscal reports ---
+    col = _db["fiscal_reports"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="report_id_unique")
+    await col.create_index([("created_at", DESCENDING)], name="created_desc")
+    await col.create_index([("status", ASCENDING)], name="status_idx")
+
+    # --- Social media settings ---
+    col = _db["social_media_settings"]
+    await col.create_index([("_id", ASCENDING)], name="settings_id")
+
+    print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG)")

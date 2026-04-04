@@ -350,9 +350,11 @@ class AgentOrchestrator:
         day_name = days_es[now.weekday()]
         parts.append(
             f"FECHA Y HORA ACTUAL: {day_name} {now.day} de {months_es[now.month]} de {now.year}, {now.strftime('%H:%M')} hora Colombia (UTC-5).\n"
+            f"AÑO ACTUAL: {now.year}. ESTO ES OBLIGATORIO. Todas tus respuestas deben estar ancladas al año {now.year}.\n"
             f"Cuando el usuario pregunte por 'esta semana' se refiere a la semana que INCLUYE hoy ({now.strftime('%Y-%m-%d')}).\n"
             f"Cuando pregunte por 'la próxima semana' se refiere a la semana SIGUIENTE a la actual.\n"
-            f"NUNCA hables de fechas pasadas como si fueran futuras. Verifica siempre que las fechas que mencionas sean POSTERIORES a hoy."
+            f"NUNCA hables de fechas pasadas como si fueran futuras. Verifica siempre que las fechas que mencionas sean POSTERIORES a hoy.\n"
+            f"NUNCA uses años como 2024 o 2025 como si fueran el presente. Si mencionas esos años, aclara que son datos HISTORICOS."
         )
 
         # 3. System prompt especifico del agente
@@ -373,7 +375,16 @@ class AgentOrchestrator:
                 "Se selectivo y conciso."
             )
 
-        # 6. Instrucciones anti-alucinacion (CRITICO para precision)
+        # 6. Instrucciones de herramientas
+        parts.append(
+            "USO DE HERRAMIENTAS:\n"
+            "Las herramientas se invocan via function calling de la API. "
+            "NUNCA escribas invocaciones de herramientas como texto en tu respuesta "
+            "(ej: NUNCA escribas '[generate_chart ...]' ni '[web_search ...]'). "
+            "Simplemente llama la funcion cuando la necesites."
+        )
+
+        # 7. Instrucciones anti-alucinacion (CRITICO para precision)
         parts.append(
             "REGLAS DE PRECISION Y VERACIDAD (OBLIGATORIAS):\n"
             "1. NUNCA inventes datos, cifras, estadisticas, nombres, fechas o hechos. "
@@ -448,6 +459,67 @@ class AgentOrchestrator:
                 f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error."
             )
 
+    def _parse_text_tool_call(self, content: str) -> tuple:
+        """
+        Detecta tool calls escritas como texto por DeepSeek.
+        Patrones: [generate_chart type="line" data="..."] o [tool_name key=value ...]
+        Retorna (tool_name, args_dict), cleaned_content o (None, content).
+        """
+        import re
+        # Buscar patron [tool_name ...] con contenido
+        # Soporta: [generate_chart type="line" data="{...}"]
+        pattern = r'\[(\w+)\s+([^\]]+)\]'
+        known_tools = {
+            "generate_chart", "web_search", "google_trends",
+            "google_trends_related", "google_trending", "firecrawl",
+            "rag_search_news", "save_memory",
+        }
+        match = re.search(pattern, content)
+        if not match:
+            return None, content
+
+        tool_name = match.group(1)
+        if tool_name not in known_tools:
+            return None, content
+
+        raw_args = match.group(2)
+        args = {}
+
+        if tool_name == "generate_chart":
+            # Parse type="value"
+            type_m = re.search(r'type="([^"]*)"', raw_args)
+            if type_m:
+                args["chart_type"] = type_m.group(1)
+            # Parse title="value"
+            title_m = re.search(r'title="([^"]*)"', raw_args)
+            if title_m:
+                args["title"] = title_m.group(1)
+            # Parse data="{...}" (JSON-like dict with labels and datasets)
+            data_m = re.search(r'data="(\{.*\})"', raw_args)
+            if data_m:
+                try:
+                    data_raw = data_m.group(1).replace('\\"', '"')
+                    data_dict = json.loads(data_raw)
+                    args["labels"] = list(data_dict.keys())
+                    args["datasets"] = [
+                        {"label": k, "data": v if isinstance(v, list) else [v]}
+                        for k, v in data_dict.items()
+                    ]
+                except (json.JSONDecodeError, AttributeError):
+                    pass
+            if not args.get("labels"):
+                return None, content
+        else:
+            # Parse genérico key="value"
+            for kv in re.finditer(r'(\w+)="([^"]*)"', raw_args):
+                args[kv.group(1)] = kv.group(2)
+
+        # Limpiar el texto removiendo el tool call
+        cleaned = content[:match.start()] + content[match.end():]
+        cleaned = cleaned.strip()
+
+        return (tool_name, args), cleaned
+
     async def _resolve_tools(
         self,
         agent: AgentDefinition,
@@ -474,8 +546,29 @@ class AgentOrchestrator:
             choice = response.choices[0]
 
             if not (choice.message.tool_calls and len(choice.message.tool_calls) > 0):
-                if choice.message.content:
-                    messages.append({"role": "assistant", "content": choice.message.content})
+                content = choice.message.content or ""
+                # Fallback: detectar tool calls escritas como texto por DeepSeek
+                # Patron: [tool_name key="value" ...] o [tool_name ...]
+                parsed_tool, cleaned = self._parse_text_tool_call(content)
+                if parsed_tool:
+                    tool_name, tool_args = parsed_tool
+                    logger.info(f"[Tool Fallback R{round_num+1}] Parsed text tool call: {tool_name}({tool_args})")
+                    result = await self._execute_tool(tool_name, tool_args, agent.id)
+                    messages.append({
+                        "role": "assistant",
+                        "content": f"{cleaned}\n\nHe consultado herramientas (ronda {round_num+1}). Resultados:\n\n### Resultado de {tool_name}:\n{result}",
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": (
+                            "Con base en esos resultados, responde a mi pregunta original. "
+                            "IMPORTANTE: NO escribas invocaciones de herramientas como texto. "
+                            "Si necesitas mas informacion, usa function calling."
+                        ),
+                    })
+                    continue
+                if content:
+                    messages.append({"role": "assistant", "content": content})
                 break
 
             # Ejecutar tools solicitadas
@@ -585,8 +678,46 @@ class AgentOrchestrator:
 
                 choice = response.choices[0]
                 if not (choice.message.tool_calls and len(choice.message.tool_calls) > 0):
-                    if choice.message.content:
-                        messages.append({"role": "assistant", "content": choice.message.content})
+                    content = choice.message.content or ""
+                    # Fallback: detectar tool calls escritas como texto
+                    parsed_tool, cleaned = self._parse_text_tool_call(content)
+                    if parsed_tool:
+                        tool_name, tool_args = parsed_tool
+                        logger.info(f"[Tool Fallback Stream R{round_num+1}] {tool_name}({tool_args})")
+                        tool_label = tool_name.replace("_", " ").title()
+                        yield {
+                            "event": "tool_start",
+                            "data": json.dumps({
+                                "name": tool_name, "label": tool_label,
+                                "args": json.dumps(tool_args, ensure_ascii=False)[:120], "index": 0,
+                            }),
+                        }
+                        result = await self._execute_tool(tool_name, tool_args, agent.id)
+                        result_preview = result[:400].replace("\n", " ")
+                        if len(result) > 400:
+                            result_preview += "..."
+                        yield {
+                            "event": "tool_result",
+                            "data": json.dumps({
+                                "name": tool_name, "label": tool_label,
+                                "preview": result_preview, "chars": len(result), "index": 0,
+                            }),
+                        }
+                        messages.append({
+                            "role": "assistant",
+                            "content": f"{cleaned}\n\nHe consultado herramientas (ronda {round_num+1}). Resultados:\n\n### Resultado de {tool_name}:\n{result}",
+                        })
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "Con base en esos resultados, responde a mi pregunta original. "
+                                "IMPORTANTE: NO escribas invocaciones de herramientas como texto. "
+                                "Si necesitas mas informacion, usa function calling."
+                            ),
+                        })
+                        continue
+                    if content:
+                        messages.append({"role": "assistant", "content": content})
                     break
 
                 tool_results = []
@@ -639,13 +770,40 @@ class AgentOrchestrator:
 
             yield {"event": "thinking", "data": "Generando respuesta final..."}
 
+        # Instruccion final: no intentar usar herramientas en la respuesta
+        # porque la respuesta final se genera SIN tools habilitadas
+        messages.append({
+            "role": "system",
+            "content": (
+                "GENERA TU RESPUESTA FINAL. Ya NO tienes acceso a herramientas. "
+                "PROHIBIDO escribir invocaciones como [generate_chart ...] o [web_search ...]. "
+                "Si las herramientas ya generaron graficas (bloques ```chart-json```), "
+                "INCLUYE esos bloques tal cual en tu respuesta para que se rendericen. "
+                "NO los reescribas ni crees nuevos. Solo copia los bloques chart-json existentes."
+            ),
+        })
+
         # Streaming de respuesta final
         try:
             stream = await self._call_llm(
                 messages, temperature=RESPONSE_TEMPERATURE, stream=True, timeout=LLM_CALL_TIMEOUT,
             )
+            buffer = ""
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
-                    yield {"event": "token", "data": chunk.choices[0].delta.content}
+                    token = chunk.choices[0].delta.content
+                    buffer += token
+                    yield {"event": "token", "data": token}
+
+            # Post-procesamiento: si el modelo escribio [generate_chart ...] como texto,
+            # ejecutar la herramienta y enviar el chart como tokens adicionales
+            if buffer:
+                parsed_tool, cleaned = self._parse_text_tool_call(buffer)
+                if parsed_tool:
+                    tool_name, tool_args = parsed_tool
+                    logger.info(f"[Tool Fallback Final] Parsed text tool call in final response: {tool_name}({tool_args})")
+                    result = await self._execute_tool(tool_name, tool_args, agent.id)
+                    # Enviar el resultado del chart como tokens adicionales
+                    yield {"event": "token", "data": "\n\n" + result}
         except Exception as e:
             yield {"event": "error", "data": f"Error generando respuesta: {e}"}

@@ -6,6 +6,7 @@ Corre como background task, alimenta el panel MonitorPipeline del Centro Neural.
 import asyncio
 import hashlib
 import json
+import threading
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -48,8 +49,9 @@ _monitor_state = {
 }
 
 # ---- Deduplication caches ----
-# Items: set of content_hash values already stored
+# Items: set of content_hash values already stored (protected by lock for thread safety)
 _seen_item_hashes: set[str] = set()
+_seen_hashes_lock = threading.Lock()
 # Alerts: dict of title_hash -> timestamp (ISO) for sent alerts (24h window)
 _sent_alert_hashes: dict[str, str] = {}
 _ALERT_DEDUP_HOURS = 24
@@ -171,22 +173,24 @@ def _save_item(item: dict) -> bool:
     h = item.get("content_hash") or _content_hash(item.get("title", ""), item.get("url", ""))
     item["content_hash"] = h
 
-    if h in _seen_item_hashes:
-        logger.debug(f"[Monitor] Item duplicado descartado: {item.get('title', '')[:60]}")
-        return False
+    with _seen_hashes_lock:
+        if h in _seen_item_hashes:
+            logger.debug(f"[Monitor] Item duplicado descartado: {item.get('title', '')[:60]}")
+            return False
 
-    _seen_item_hashes.add(h)
+        _seen_item_hashes.add(h)
+
     items = _load_json(ITEMS_FILE)
     items.append(item)
     # Keep max 2000 items
     if len(items) > 2000:
         items = items[-2000:]
-        # Sync seen hashes with trimmed list
-        _seen_item_hashes.clear()
-        for it in items:
-            ch = it.get("content_hash")
-            if ch:
-                _seen_item_hashes.add(ch)
+        with _seen_hashes_lock:
+            _seen_item_hashes.clear()
+            for it in items:
+                ch = it.get("content_hash")
+                if ch:
+                    _seen_item_hashes.add(ch)
     _save_json(ITEMS_FILE, items)
     return True
 
@@ -776,33 +780,30 @@ def _save_content_from_analysis(response: str, items: list[dict], timestamp: str
     # Save to content drafts
     if post_match or video_match:
         try:
-            from storage.content_storage import save_draft
+            from storage.content_storage import create_draft
             for i, post in enumerate(post_match):
                 post_text = post.strip()
                 if len(post_text) > 20:
-                    save_draft({
-                        "platform": "twitter",
-                        "content": post_text,
-                        "source": "monitor_intelligence",
-                        "status": "draft",
-                        "created_at": timestamp,
-                    })
+                    create_draft(
+                        platform="twitter",
+                        content=post_text,
+                    )
         except Exception as e:
             logger.warning(f"[Monitor] No se pudo guardar draft de contenido: {e}")
 
     if video_match:
         try:
-            from storage.video_storage import save_brief
+            from storage.video_storage import create_video_brief
             for i, script in enumerate(video_match):
                 script_text = script.strip()
                 if len(script_text) > 30:
-                    save_brief({
-                        "platform": "tiktok",
-                        "script": script_text,
-                        "source": "monitor_intelligence",
-                        "status": "draft",
-                        "created_at": timestamp,
-                    })
+                    create_video_brief(
+                        platform="tiktok",
+                        topic="Monitor Intelligence",
+                        format="short",
+                        duration="30s",
+                        script=script_text,
+                    )
         except Exception as e:
             logger.warning(f"[Monitor] No se pudo guardar brief de video: {e}")
 
@@ -880,20 +881,21 @@ async def monitor_loop(orchestrator):
             # Phase 1: Collect from RSS (dedup via content_hash)
             rss_items = await _collect_rss()
             _monitor_state["last_rss_run"] = now
+            loop = asyncio.get_running_loop()
             saved_items: list[dict] = []
             for item in rss_items:
-                if _save_item(item):
+                if await loop.run_in_executor(None, _save_item, item):
                     saved_items.append(item)
 
             # Phase 2: Collect from web search (dedup via content_hash)
             search_items = await _collect_web_search()
             _monitor_state["last_search_run"] = now
             for item in search_items:
-                if _save_item(item):
+                if await loop.run_in_executor(None, _save_item, item):
                     saved_items.append(item)
 
             # Update counts
-            all_items = _load_json(ITEMS_FILE)
+            all_items = await loop.run_in_executor(None, _load_json, ITEMS_FILE)
             pending = [
                 i for i in all_items
                 if not i.get("analyzed", True)
@@ -934,7 +936,7 @@ async def monitor_loop(orchestrator):
                             if item["analysis_retries"] > _MAX_ANALYSIS_RETRIES:
                                 item["analyzed"] = True  # Give up after max retries
                                 logger.debug(f"[Monitor] Item descartado tras {_MAX_ANALYSIS_RETRIES} reintentos: {item.get('title', '')[:60]}")
-                _save_json(ITEMS_FILE, all_items)
+                await loop.run_in_executor(None, _save_json, ITEMS_FILE, all_items)
                 _monitor_state["pending_analysis"] = max(0, _monitor_state["pending_analysis"] - len(analyzed_ids))
 
         except Exception as e:

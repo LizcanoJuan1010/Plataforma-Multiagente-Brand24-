@@ -297,7 +297,7 @@ export default function FiscalMonitorPage() {
               const cfg = severityConfig[a.severity] || severityConfig.info;
               return (
                 <div key={a.id || i} className="flex items-start gap-3 bg-white dark:bg-[#0f1729] border border-gray-100 dark:border-[#1e3054] rounded-xl px-4 py-3">
-                  <span className={`${cfg.color} text-white text-[9px] font-black px-2 py-0.5 rounded-full uppercase shrink-0 mt-0.5`}>
+                  <span className={`${cfg.color} text-white text-[11px] font-black px-2 py-0.5 rounded-full uppercase shrink-0 mt-0.5`}>
                     {cfg.label}
                   </span>
                   <div className="flex-1 min-w-0">
@@ -321,14 +321,14 @@ export default function FiscalMonitorPage() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-gray-200 dark:border-[#1e3054]">
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px] w-8">Flag</th>
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Fuente</th>
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Entidad</th>
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Contratista</th>
-                  <th className="text-right py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Valor</th>
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Modalidad</th>
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Fecha</th>
-                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-[10px]">Anomalías</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs w-8">Flag</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Fuente</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Entidad</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Contratista</th>
+                  <th className="text-right py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Valor</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Modalidad</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Fecha</th>
+                  <th className="text-left py-2 px-2 font-bold text-campaign-text-sec dark:text-slate-400 uppercase tracking-wider text-xs">Anomalías</th>
                 </tr>
               </thead>
               <tbody>
@@ -348,7 +348,7 @@ export default function FiscalMonitorPage() {
                       </td>
                       {/* Source */}
                       <td className="py-2.5 px-2">
-                        <span className="text-[9px] font-bold text-campaign-primary bg-campaign-primary/10 px-1.5 py-0.5 rounded-full uppercase">
+                        <span className="text-[11px] font-bold text-campaign-primary bg-campaign-primary/10 px-1.5 py-0.5 rounded-full uppercase">
                           {sourceLabel}
                         </span>
                       </td>
@@ -382,7 +382,7 @@ export default function FiscalMonitorPage() {
                               return (
                                 <span
                                   key={fi}
-                                  className={`text-[8px] font-bold px-1.5 py-0.5 rounded-full ${
+                                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
                                     isRed
                                       ? "text-red-400 bg-red-400/10"
                                       : "text-yellow-500 bg-yellow-500/10"
@@ -395,7 +395,7 @@ export default function FiscalMonitorPage() {
                             })}
                           </div>
                         ) : (
-                          <span className="text-[9px] text-emerald-500 font-bold">OK</span>
+                          <span className="text-[11px] text-emerald-500 font-bold">OK</span>
                         )}
                       </td>
                     </tr>

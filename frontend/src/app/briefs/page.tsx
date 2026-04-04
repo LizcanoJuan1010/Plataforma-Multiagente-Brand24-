@@ -257,7 +257,7 @@ export default function BriefsPage() {
                   Inteligencia Automatizada
                 </span>
               </div>
-              <h1 className="text-4xl font-black text-white tracking-tight flex items-center gap-4">
+              <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight flex items-center gap-4">
                 Briefing Diario
                 {calendarInfo?.days_to_election != null && (
                   <span className={`text-3xl font-black ${daysColor} bg-white/10 backdrop-blur-sm px-4 py-1.5 rounded-2xl border border-white/10`}>

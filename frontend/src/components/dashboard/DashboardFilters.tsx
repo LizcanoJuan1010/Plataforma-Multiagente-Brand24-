@@ -61,7 +61,7 @@ export function DashboardFilters({ uniqueParties, uniqueDeptos, viewMode }: Dash
   return (
     <div className="p-5 border-b border-gray-100/50 dark:border-[#1e3054] bg-white/60 dark:bg-[#0f1729] flex flex-wrap gap-4 items-center">
 
-      <div className="relative flex-1 min-w-[200px]">
+      <div className="relative flex-1 min-w-0 w-full sm:min-w-[200px]">
         <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
         <input
           type="text"
@@ -76,7 +76,7 @@ export function DashboardFilters({ uniqueParties, uniqueDeptos, viewMode }: Dash
       <select
         value={depto}
         onChange={(e) => handleSelectChange("departamento", e.target.value, setDepto)}
-        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-48 shadow-sm cursor-pointer transition-all appearance-none"
+        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-full sm:w-48 shadow-sm cursor-pointer transition-all appearance-none"
       >
         <option value="">Departamento</option>
         {uniqueDeptos.map(d => <option key={d} value={d}>{d}</option>)}
@@ -85,7 +85,7 @@ export function DashboardFilters({ uniqueParties, uniqueDeptos, viewMode }: Dash
       <select
         value={partido}
         onChange={(e) => handleSelectChange("partido", e.target.value, setPartido)}
-        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-48 shadow-sm cursor-pointer transition-all appearance-none"
+        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-full sm:w-48 shadow-sm cursor-pointer transition-all appearance-none"
       >
         <option value="">Partido</option>
         {uniqueParties.map(p => <option key={p} value={p}>{p}</option>)}
@@ -94,7 +94,7 @@ export function DashboardFilters({ uniqueParties, uniqueDeptos, viewMode }: Dash
       <select
         value={status}
         onChange={(e) => handleSelectChange("status", e.target.value, setStatus)}
-        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-40 shadow-sm cursor-pointer transition-all appearance-none"
+        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-full sm:w-40 shadow-sm cursor-pointer transition-all appearance-none"
       >
         <option value="">Estatus</option>
         {statusOptions.map(s => <option key={s} value={s}>{s}</option>)}
@@ -103,7 +103,7 @@ export function DashboardFilters({ uniqueParties, uniqueDeptos, viewMode }: Dash
       <select
         value={sort}
         onChange={(e) => handleSelectChange("sort", e.target.value, setSort)}
-        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-48 shadow-sm cursor-pointer transition-all appearance-none"
+        className="text-sm font-bold border-0 ring-1 ring-gray-200 dark:ring-[#1e3054] rounded-xl px-4 py-3 bg-white/70 dark:bg-[#162036] text-campaign-text dark:text-foreground focus:ring-2 focus:ring-campaign-primary/50 dark:focus:ring-[#4A7AE5]/50 outline-none w-full sm:w-48 shadow-sm cursor-pointer transition-all appearance-none"
       >
         <option value="desc">Mayor Votacion</option>
         <option value="asc">Menor Votacion</option>

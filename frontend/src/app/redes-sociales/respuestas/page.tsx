@@ -216,8 +216,8 @@ export default function RespuestasPage() {
 
       {/* Confirmation modal */}
       {showConfirmModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-[#162036] rounded-3xl p-6 max-w-md mx-4 shadow-2xl">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white dark:bg-[#162036] rounded-3xl p-6 w-full max-w-md shadow-2xl">
             <div className="flex items-center gap-2 mb-4">
               <AlertTriangle size={20} className="text-yellow-500" />
               <h3 className="text-lg font-black text-campaign-text dark:text-white">

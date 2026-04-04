@@ -1,13 +1,20 @@
 """
 PalomaOS - Email Service.
-Wrapper sobre Resend SDK para envio de emails.
-Free tier: 100 emails/dia.
-Si RESEND_API_KEY no esta configurado, los envios se loguean sin enviar.
+Metodo principal: SMTP (Gmail u otro proveedor).
+Fallback: Resend SDK si SMTP no esta configurado.
 """
-import base64
+import asyncio
+import smtplib
 import traceback
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email.mime.base import MIMEBase
+from email import encoders
 
-from config import RESEND_API_KEY, RESEND_FROM_EMAIL
+from config import (
+    SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM_EMAIL,
+    RESEND_API_KEY, RESEND_FROM_EMAIL,
+)
 
 
 async def send_email(
@@ -17,7 +24,7 @@ async def send_email(
     attachments: list[dict] | None = None,
 ) -> dict:
     """
-    Send an email via Resend.
+    Send an email via SMTP (primary) or Resend (fallback).
 
     Args:
         to: Email address or list of addresses.
@@ -28,22 +35,100 @@ async def send_email(
             - content: bytes (raw file content)
 
     Returns:
-        {"id": "...", "status": "sent"} on success,
+        {"status": "sent"} on success,
         {"status": "skipped", "reason": "..."} if not configured,
         {"status": "error", "reason": "..."} on failure.
     """
-    if not RESEND_API_KEY:
-        print(f"[Email] RESEND_API_KEY no configurado — email a {to} no enviado")
-        return {"status": "skipped", "reason": "RESEND_API_KEY not configured"}
+    # Primary: SMTP
+    if SMTP_USER and SMTP_PASSWORD:
+        return await _send_via_smtp(to, subject, html, attachments)
+
+    # Fallback: Resend
+    if RESEND_API_KEY:
+        return await _send_via_resend(to, subject, html, attachments)
+
+    print(f"[Email] Ningun metodo configurado — email a {to} no enviado. Configure SMTP_USER/SMTP_PASSWORD o RESEND_API_KEY.")
+    return {"status": "skipped", "reason": "No email provider configured"}
+
+
+async def _send_via_smtp(
+    to: str | list[str],
+    subject: str,
+    html: str,
+    attachments: list[dict] | None = None,
+) -> dict:
+    """Send email via SMTP (Gmail, Outlook, etc.)."""
+    recipients = to if isinstance(to, list) else [to]
+    from_email = SMTP_FROM_EMAIL or SMTP_USER
 
     try:
+        msg = MIMEMultipart()
+        msg["From"] = f"PalomaOS <{from_email}>"
+        msg["To"] = ", ".join(recipients)
+        msg["Subject"] = subject
+
+        msg.attach(MIMEText(html, "html", "utf-8"))
+
+        # Attachments
+        if attachments:
+            for att in attachments:
+                part = MIMEBase("application", "octet-stream")
+                part.set_payload(att["content"])
+                encoders.encode_base64(part)
+                part.add_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{att["filename"]}"',
+                )
+                msg.attach(part)
+
+        # Run SMTP in executor to avoid blocking the event loop
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(
+            None,
+            _smtp_send_sync,
+            from_email, recipients, msg.as_string(),
+        )
+
+        print(f"[Email] SMTP enviado a {recipients}")
+        return {"status": "sent"}
+
+    except Exception as e:
+        print(f"[Email] SMTP error enviando a {recipients}: {e}")
+        traceback.print_exc()
+        return {"status": "error", "reason": str(e)}
+
+
+def _smtp_send_sync(from_email: str, recipients: list[str], msg_string: str):
+    """Synchronous SMTP send (runs in thread executor)."""
+    if SMTP_PORT == 465:
+        # SSL-only port
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+            server.login(SMTP_USER, SMTP_PASSWORD)
+            server.sendmail(from_email, recipients, msg_string)
+    else:
+        # STARTTLS (port 587 or similar)
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+            server.ehlo()
+            server.starttls()
+            server.ehlo()
+            server.login(SMTP_USER, SMTP_PASSWORD)
+            server.sendmail(from_email, recipients, msg_string)
+
+
+async def _send_via_resend(
+    to: str | list[str],
+    subject: str,
+    html: str,
+    attachments: list[dict] | None = None,
+) -> dict:
+    """Fallback: send via Resend SDK."""
+    try:
+        import base64
         import resend
         resend.api_key = RESEND_API_KEY
 
-        # Prepare recipients
         recipients = to if isinstance(to, list) else [to]
 
-        # Prepare attachments for Resend
         resend_attachments = []
         if attachments:
             for att in attachments:
@@ -53,7 +138,7 @@ async def send_email(
                 })
 
         params = {
-            "from": RESEND_FROM_EMAIL,
+            "from": RESEND_FROM_EMAIL or "PalomaOS <onboarding@resend.dev>",
             "to": recipients,
             "subject": subject,
             "html": html,
@@ -62,11 +147,10 @@ async def send_email(
             params["attachments"] = resend_attachments
 
         result = resend.Emails.send(params)
-
-        print(f"[Email] Enviado a {recipients}: {result.get('id', 'ok')}")
+        print(f"[Email] Resend enviado a {recipients}: {result.get('id', 'ok')}")
         return {"id": result.get("id", ""), "status": "sent"}
 
     except Exception as e:
-        print(f"[Email] Error enviando a {to}: {e}")
+        print(f"[Email] Resend error enviando a {to}: {e}")
         traceback.print_exc()
         return {"status": "error", "reason": str(e)}

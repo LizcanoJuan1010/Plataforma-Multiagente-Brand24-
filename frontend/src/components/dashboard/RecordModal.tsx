@@ -189,11 +189,11 @@ export function RecordModal({ record }: RecordModalProps) {
         <div className="flex-1 overflow-y-auto no-scrollbar relative z-10">
 
           {/* Top Profile Section */}
-          <div className="p-10 pb-0">
+          <div className="p-4 sm:p-10 pb-0">
              <div className="flex flex-col md:flex-row gap-8 items-start">
 
                {/* Photo */}
-               <div className="w-40 h-40 rounded-[38px] bg-campaign-bg dark:bg-[#0f1729] shadow-2xl border-4 border-white dark:border-[#162036] ring-1 ring-gray-100 dark:ring-[#1e3054] flex-shrink-0 flex items-center justify-center font-black text-5xl text-campaign-primary overflow-hidden group">
+               <div className="w-24 h-24 sm:w-40 sm:h-40 rounded-[28px] sm:rounded-[38px] bg-campaign-bg dark:bg-[#0f1729] shadow-2xl border-4 border-white dark:border-[#162036] ring-1 ring-gray-100 dark:ring-[#1e3054] flex-shrink-0 flex items-center justify-center font-black text-5xl text-campaign-primary overflow-hidden group">
                  {isImage ? (
                    <img src={record.photoUrl} alt={record.name} className="w-full h-full object-cover transition-transform group-hover:scale-110 duration-500" loading="lazy" />
                  ) : (
@@ -220,7 +220,7 @@ export function RecordModal({ record }: RecordModalProps) {
                        {record.party || 'Sin Partido'}
                     </span>
                  </div>
-                 <h2 className="text-4xl font-black text-campaign-dark dark:text-[#f1f5f9] tracking-tight leading-tight mb-3">{record.name}</h2>
+                 <h2 className="text-2xl sm:text-4xl font-black text-campaign-dark dark:text-[#f1f5f9] tracking-tight leading-tight mb-3">{record.name}</h2>
                  <p className="text-base text-campaign-text-sec font-bold flex items-center opacity-80">
                     <MapPin size={18} className="mr-2 text-campaign-primary" />
                     {record.department} <span className="mx-3 opacity-30">|</span> {record.module}
@@ -228,7 +228,7 @@ export function RecordModal({ record }: RecordModalProps) {
                </div>
 
                {/* Key Stats Block */}
-               <div className="bg-gradient-to-br from-white to-campaign-bg dark:from-[#162036] dark:to-[#1c2a47] border border-campaign-primary/10 dark:border-[#2a4170] rounded-3xl p-6 min-w-[200px] text-center shadow-xl shadow-campaign-primary/5 relative overflow-hidden">
+               <div className="bg-gradient-to-br from-white to-campaign-bg dark:from-[#162036] dark:to-[#1c2a47] border border-campaign-primary/10 dark:border-[#2a4170] rounded-3xl p-6 min-w-0 w-full sm:min-w-[200px] text-center shadow-xl shadow-campaign-primary/5 relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-12 h-12 bg-campaign-primary/5 rounded-full -mr-6 -mt-6"></div>
                   <p className="text-[11px] font-black uppercase tracking-[0.2em] text-campaign-text-sec mb-2 opacity-60">Votacion Consolidada</p>
                   <p className="text-5xl font-black text-campaign-primary dark:text-[#4A7AE5] tabular-nums tracking-tighter drop-shadow-sm">{record.votes}</p>
@@ -237,7 +237,7 @@ export function RecordModal({ record }: RecordModalProps) {
           </div>
 
           {/* Module Navigation */}
-          <div className="px-10 mt-12 border-b border-gray-100 dark:border-[#1e3054] flex space-x-10 overflow-x-auto no-scrollbar">
+          <div className="px-4 sm:px-10 mt-12 border-b border-gray-100 dark:border-[#1e3054] flex space-x-10 overflow-x-auto no-scrollbar">
             <TabButton active={activeTab === 'info'} onClick={() => setActiveTab('info')} icon={<FileText size={18}/>} label="Ficha Tecnica" />
             <TabButton active={activeTab === 'comments'} onClick={() => setActiveTab('comments')} icon={<MessageSquare size={18}/>} label="Comentarios" />
             {session?.user?.role === 'Jefe_Campana' && (
@@ -246,7 +246,7 @@ export function RecordModal({ record }: RecordModalProps) {
           </div>
 
           {/* Tab Contents with animated transitions */}
-          <div className="p-10">
+          <div className="p-4 sm:p-10">
             <AnimatePresence mode="wait">
               {activeTab === 'info' && (
                 <motion.div

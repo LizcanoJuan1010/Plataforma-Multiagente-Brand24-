@@ -269,6 +269,10 @@ async def lifespan(app: FastAPI):
     await connect_db()
     await ensure_indexes()
 
+    # Load persisted state from MongoDB
+    from storage.whatsapp_storage import _load_human_overrides
+    await _load_human_overrides()
+
     orchestrator = AgentOrchestrator()
     orchestrator.load_agents()
 
@@ -332,44 +336,52 @@ async def lifespan(app: FastAPI):
     # Pre-load persisted data into memory caches
     await warmup_caches()
 
-    # Start background tasks
-    social_task = asyncio.create_task(collection_loop())
-    scheduler_task = asyncio.create_task(scheduler_loop(orchestrator))
-    monitor_task = asyncio.create_task(monitor_loop(orchestrator))
-    legal_task = asyncio.create_task(legal_scan_loop(orchestrator))
-    fiscal_task = asyncio.create_task(fiscal_monitor_loop(orchestrator))
+    # ---- Background Workers ----
+    # Workers pesados corren en THREADS SEPARADOS para no bloquear el chat.
+    # Solo dispatcher y telegram quedan en el event loop principal (son livianos y necesitan
+    # acceso directo al loop para SSE/streaming).
+    from workers.background import BackgroundWorkerManager
+    bg_manager = BackgroundWorkerManager()
 
-    # Candidate engagement collector (official account content tracking)
+    # HEAVY workers → threads separados (nunca bloquean el chat)
+    # Workers con needs_orchestrator=True reciben su propio AgentOrchestrator
+    bg_manager.start_worker("social", collection_loop)
+    bg_manager.start_worker("scheduler", scheduler_loop, needs_orchestrator=True)
+    bg_manager.start_worker("monitor", monitor_loop, needs_orchestrator=True)
+    bg_manager.start_worker("legal", legal_scan_loop, needs_orchestrator=True)
+    bg_manager.start_worker("fiscal", fiscal_monitor_loop, needs_orchestrator=True)
+
     from workers.engagement_collector import engagement_collection_loop
-    engagement_task = asyncio.create_task(engagement_collection_loop())
+    bg_manager.start_worker("engagement", engagement_collection_loop)
 
-    # Interview scanner: periodically scan YouTube for candidate interviews
     from workers.interview_scanner import interview_scanner_loop
-    interview_task = asyncio.create_task(interview_scanner_loop())
+    bg_manager.start_worker("interviews", interview_scanner_loop)
 
-    # Alert dispatcher: centralized queue for Telegram/Email notifications
+    # LIGHT workers → event loop principal (necesitan acceso a SSE/streaming)
     from features.alert_dispatcher import alert_dispatcher_loop
     dispatcher_task = asyncio.create_task(alert_dispatcher_loop())
 
-    # Telegram: long polling (dev) or webhook (prod) — auto-detects
     from workers.telegram_polling import telegram_polling_loop
     telegram_task = asyncio.create_task(telegram_polling_loop())
 
     port = os.getenv("PORT", "8000")
-    print(f"\n[PalomaOS] Sistema listo (social + scheduler + monitor + legal + fiscal + engagement + interviews + telegram + dispatcher). http://localhost:{port}\n")
+    print(f"\n[PalomaOS] Sistema listo. Workers pesados en threads separados. http://localhost:{port}\n")
 
     yield
 
-    # Cleanup: signal shutdown, cancel tasks, await completion
+    # Cleanup
     from workers.telegram_polling import request_shutdown as tg_shutdown
     from clients.telegram_service import close_client as tg_close_client
 
-    tg_shutdown()  # Signal polling loop to stop gracefully
+    tg_shutdown()
 
-    bg_tasks = [social_task, scheduler_task, monitor_task, legal_task, fiscal_task, engagement_task, telegram_task, dispatcher_task]
-    for t in bg_tasks:
+    # Cancel main-loop tasks
+    for t in [dispatcher_task, telegram_task]:
         t.cancel()
-    await asyncio.gather(*bg_tasks, return_exceptions=True)
+    await asyncio.gather(dispatcher_task, telegram_task, return_exceptions=True)
+
+    # Shutdown background threads (daemon — die with process)
+    await bg_manager.shutdown()
 
     await tg_close_client()
     if mcp_manager:
@@ -467,6 +479,24 @@ async def health_ready():
     return JSONResponse({"ready": _warmup_complete})
 
 
+@app.get("/api/health/workers")
+async def health_workers():
+    """Returns status of background worker threads."""
+    try:
+        from workers.background import BackgroundWorkerManager
+        # bg_manager is in lifespan scope — access via app.state if needed
+        # For now, check threads directly
+        import threading
+        worker_threads = {
+            t.name: t.is_alive()
+            for t in threading.enumerate()
+            if t.name.startswith("paloma-")
+        }
+        return {"workers": worker_threads, "count": len(worker_threads)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
 @app.get("/territorial", response_class=HTMLResponse)
 async def territorial(request: Request):
     return templates.TemplateResponse(request, "territorial.html")
@@ -558,6 +588,7 @@ async def orchestrator_stream(
     message: str = Query(...),
     history: str = Query("[]"),
     file_ids: str = Query("[]"),
+    user_id: str = Query("default"),
 ):
     """Chat unificado: clasifica el intent y rutea al agente correcto."""
     parsed_history = json.loads(history)
@@ -565,6 +596,11 @@ async def orchestrator_stream(
 
     # Cargar contexto de archivos adjuntos
     file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
+
+    # Advertir si algunos archivos no se encontraron
+    if parsed_file_ids and len(file_context) < len(parsed_file_ids):
+        missing = len(parsed_file_ids) - len(file_context)
+        logger.warning(f"[Upload] {missing} archivo(s) no encontrado(s) de {len(parsed_file_ids)} solicitados")
 
     async def event_generator():
         async for evt in orchestrator.run_orchestrator_stream(
@@ -3682,16 +3718,16 @@ async def api_batch_profiles(ids: str = Query("")):
 # ---- Conversations Endpoints ----
 
 @app.get("/api/conversations/{agent_id}")
-async def api_list_conversations(agent_id: str, limit: int = Query(20)):
-    """Lista conversaciones de un agente."""
-    convs = await list_conversations(agent_id, limit)
+async def api_list_conversations(agent_id: str, limit: int = Query(20), user_id: str = Query("default")):
+    """Lista conversaciones de un agente, aisladas por usuario."""
+    convs = await list_conversations(agent_id, limit, user_id=user_id)
     return JSONResponse(content=convs)
 
 
 @app.get("/api/conversations/{agent_id}/{conv_id}")
-async def api_get_conversation(agent_id: str, conv_id: str):
-    """Obtiene una conversacion especifica."""
-    conv = await get_conversation(agent_id, conv_id)
+async def api_get_conversation(agent_id: str, conv_id: str, user_id: str = Query("default")):
+    """Obtiene una conversacion especifica, verificando que pertenezca al usuario."""
+    conv = await get_conversation(agent_id, conv_id, user_id=user_id)
     if not conv:
         return JSONResponse(content={"error": "not_found"}, status_code=404)
     return JSONResponse(content=conv)
@@ -3699,18 +3735,21 @@ async def api_get_conversation(agent_id: str, conv_id: str):
 
 @app.post("/api/conversations/{agent_id}")
 async def api_save_conversation(agent_id: str, request: Request):
-    """Guarda una conversacion."""
+    """Guarda una conversacion asociada al usuario."""
     data = await request.json()
     conv_id = await save_conversation(
-        agent_id, data.get("messages", []), data.get("title", "")
+        agent_id,
+        data.get("messages", []),
+        data.get("title", ""),
+        user_id=data.get("user_id", "default"),
     )
     return JSONResponse(content={"id": conv_id})
 
 
 @app.delete("/api/conversations/{agent_id}/{conv_id}")
-async def api_delete_conversation(agent_id: str, conv_id: str):
-    """Elimina una conversacion."""
-    ok = await delete_conversation(agent_id, conv_id)
+async def api_delete_conversation(agent_id: str, conv_id: str, user_id: str = Query("default")):
+    """Elimina una conversacion, verificando que pertenezca al usuario."""
+    ok = await delete_conversation(agent_id, conv_id, user_id=user_id)
     return JSONResponse(content={"status": "ok" if ok else "not_found"})
 
 
