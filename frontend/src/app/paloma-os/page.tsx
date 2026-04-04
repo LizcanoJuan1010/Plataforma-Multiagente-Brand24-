@@ -9,7 +9,7 @@ function PalomaOSApp() {
   const messageParam = searchParams.get("message");
 
   return (
-    <div className="flex h-screen bg-[#080E1A] overflow-hidden">
+    <div className="flex h-full bg-[#080E1A] overflow-hidden">
       <OrchestratorChatView initialMessage={messageParam || undefined} />
     </div>
   );
@@ -17,7 +17,7 @@ function PalomaOSApp() {
 
 export default function PalomaOSPage() {
   return (
-    <Suspense fallback={<div className="w-full h-screen bg-[#080E1A]" />}>
+    <Suspense fallback={<div className="w-full h-full bg-[#080E1A]" />}>
       <PalomaOSApp />
     </Suspense>
   );

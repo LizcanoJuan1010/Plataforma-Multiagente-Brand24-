@@ -112,41 +112,43 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
   return (
     <DropZone onDrop={addFiles} disabled={isStreaming || !canAttachMore}>
       {/* Header */}
-      <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-[#1e3054] bg-[#0B1120]">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
-            style={{ backgroundColor: `${selectedAgent.color}20` }}
-          >
+      <div className="shrink-0 border-b border-[#1e3054] bg-[#0B1120]">
+        <div className="max-w-3xl mx-auto flex items-center justify-between px-5 py-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-2 h-2 rounded-full"
-              style={{ backgroundColor: selectedAgent.color }}
-            />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white truncate">{selectedAgent.name}</h2>
-            <p className="text-[10px] text-slate-500 truncate">{selectedAgent.divisionName}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setShowMemory(!showMemory)}
-            className={`p-2 rounded-lg transition-colors ${
-              showMemory ? "bg-cyan-500/20 text-cyan-400" : "text-slate-500 hover:text-white hover:bg-white/5"
-            }`}
-            title="Memoria del agente"
-          >
-            <Brain size={16} />
-          </button>
-          {messages.length > 0 && (
-            <button
-              onClick={clearMessages}
-              className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-              title="Limpiar chat"
+              className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+              style={{ backgroundColor: `${selectedAgent.color}20` }}
             >
-              <Trash2 size={16} />
+              <div
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: selectedAgent.color }}
+              />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-white truncate">{selectedAgent.name}</h2>
+              <p className="text-[10px] text-slate-500 truncate">{selectedAgent.divisionName}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setShowMemory(!showMemory)}
+              className={`p-2 rounded-lg transition-colors ${
+                showMemory ? "bg-cyan-500/20 text-cyan-400" : "text-slate-500 hover:text-white hover:bg-white/5"
+              }`}
+              title="Memoria del agente"
+            >
+              <Brain size={16} />
             </button>
-          )}
+            {messages.length > 0 && (
+              <button
+                onClick={clearMessages}
+                className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                title="Limpiar chat"
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -154,8 +156,9 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-5 py-4 space-y-4"
+        className="flex-1 overflow-y-auto"
       >
+      <div className="max-w-3xl mx-auto w-full px-5 py-4 space-y-4">
         {messages.length === 0 && !isStreaming && (
           <div className="flex items-center justify-center h-full">
             <div className="text-center max-w-sm">
@@ -184,10 +187,11 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
         {thinkingText && <ThinkingIndicator text={thinkingText} />}
         <div ref={messagesEndRef} />
       </div>
+      </div>
 
       {/* Input */}
-      <div className="shrink-0 px-5 py-3 border-t border-[#1e3054] bg-[#0B1120]">
-        <div className="space-y-2">
+      <div className="shrink-0 border-t border-[#1e3054] bg-[#0B1120]">
+        <div className="max-w-3xl mx-auto px-5 py-3 space-y-2">
           {/* File previews */}
           {hasFiles && (
             <FilePreviewList files={uploadedFiles} onRemove={removeFile} />

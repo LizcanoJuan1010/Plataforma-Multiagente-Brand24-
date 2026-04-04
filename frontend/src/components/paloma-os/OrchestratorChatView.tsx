@@ -1,13 +1,16 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useSession } from "next-auth/react";
-import { Send, Trash2, Zap } from "lucide-react";
+import { Send, Zap, Clock, Plus } from "lucide-react";
 import { MarkdownRenderer } from "./MarkdownRenderer";
-import type { AgentStep, ToolExecution } from "@/types/paloma-os";
+import type { AgentStep, ToolExecution, ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { ThinkingIndicator } from "./ThinkingIndicator";
+import { PlanProgressBar } from "./PlanProgressBar";
+import { HistoryPanel } from "./HistoryPanel";
+import { getSSEBaseUrl } from "@/lib/sseUrl";
 import {
   FileAttachmentButton,
   FilePreviewList,
@@ -166,9 +169,15 @@ function AgentPipelineCard({
         {step.response && (
           <div className="px-4 py-3 border-t" style={{ borderColor: `${step.agent_color}15` }}>
             {!isLast && step.status === "completed" ? (
-              <CollapsibleResponse response={step.response} agentColor={step.agent_color} />
+              <CollapsibleResponse
+                response={step.response}
+                agentColor={step.agent_color}
+                agentName={step.agent_name}
+                agentEmoji={step.agent_emoji}
+                tools={step.tools}
+              />
             ) : (
-              <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
+              <div className="chat-prose chat-message-content">
                 <MarkdownRenderer>{step.response}</MarkdownRenderer>
                 {showCursor && <TypingCursor />}
               </div>
@@ -199,57 +208,69 @@ function AgentPipelineCard({
 
 // ─── Collapsible Response (for intermediate agents) ───
 
-function stripMarkdown(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, "")       // code blocks
-    .replace(/`([^`]+)`/g, "$1")           // inline code
-    .replace(/\*\*(.+?)\*\*/g, "$1")       // bold
-    .replace(/(?<!\*)\*([^*]+?)\*(?!\*)/g, "$1") // italic
-    .replace(/^#{1,6}\s+/gm, "")           // headers
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1") // links
-    .replace(/^[\s]*[-*+]\s+/gm, "- ")     // normalize bullets
-    .replace(/\n{2,}/g, " ")               // collapse blank lines
-    .replace(/\n/g, " ")                   // remaining newlines
-    .replace(/\s{2,}/g, " ")               // collapse spaces
-    .trim();
+function extractSummary(content: string): string {
+  const lines = content.split("\n").filter((l) => l.trim().length > 0);
+  const firstContent = lines.find(
+    (l) => !l.startsWith("#") && !l.startsWith("---") && l.length > 20
+  );
+  if (firstContent) {
+    const cleaned = firstContent.replace(/\*\*/g, "").replace(/[#*_~`]/g, "");
+    return cleaned.length > 150 ? cleaned.slice(0, 147) + "..." : cleaned;
+  }
+  return "Respuesta del agente";
 }
 
-function CollapsibleResponse({ response, agentColor }: { response: string; agentColor: string }) {
+function CollapsibleResponse({
+  response,
+  agentColor,
+  agentName,
+  agentEmoji,
+  tools,
+}: {
+  response: string;
+  agentColor: string;
+  agentName: string;
+  agentEmoji: string;
+  tools: ToolExecution[];
+}) {
   const [expanded, setExpanded] = useState(false);
-  const preview = stripMarkdown(response).slice(0, 200);
-  const isLong = response.length > 200;
-
-  if (expanded) {
-    return (
-      <div>
-        <div className="text-sm text-white prose prose-invert prose-sm max-w-none prose-p:my-1 prose-headings:my-2 prose-ul:my-1 prose-ol:my-1 prose-li:my-0.5">
-          <MarkdownRenderer>{response}</MarkdownRenderer>
-        </div>
-        <button
-          onClick={() => setExpanded(false)}
-          className="mt-2 text-[10px] font-bold transition-colors"
-          style={{ color: agentColor }}
-        >
-          Ver menos
-        </button>
-      </div>
-    );
-  }
+  const summary = useMemo(() => extractSummary(response), [response]);
+  const completedTools = tools.filter((t) => t.status === "done").length;
 
   return (
     <div>
-      <p className="text-xs text-slate-400 leading-relaxed">
-        {preview}
-        {isLong && "..."}
-      </p>
-      {isLong && (
-        <button
-          onClick={() => setExpanded(true)}
-          className="mt-1 text-[10px] font-bold transition-colors"
-          style={{ color: agentColor }}
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="w-full flex items-center gap-2 text-left group"
+      >
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs font-semibold text-emerald-400">completado</span>
+            {completedTools > 0 && (
+              <span className="text-[10px] text-slate-500 bg-slate-800 px-1.5 py-0.5 rounded">
+                {completedTools} herramienta{completedTools !== 1 ? "s" : ""}
+              </span>
+            )}
+          </div>
+          {!expanded && (
+            <p className="text-xs text-slate-400 mt-1 line-clamp-2">{summary}</p>
+          )}
+        </div>
+        <svg
+          className={`w-4 h-4 text-slate-500 transition-transform shrink-0 ${expanded ? "rotate-180" : ""}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
         >
-          Ver respuesta completa
-        </button>
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+      {expanded && (
+        <div className="mt-3 pt-3 border-t" style={{ borderColor: `${agentColor}15` }}>
+          <div className="chat-prose chat-message-content">
+            <MarkdownRenderer>{response}</MarkdownRenderer>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -274,59 +295,6 @@ function TypingCursor() {
   );
 }
 
-// ─── Plan Header ───
-
-function PlanHeader({ steps }: { steps: AgentStep[] }) {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setVisible(true), 50);
-    return () => clearTimeout(timer);
-  }, []);
-
-  if (steps.length <= 1) return null;
-
-  const completedCount = steps.filter((s) => s.status === "completed").length;
-
-  return (
-    <div
-      className={`flex items-center gap-2 mb-3 transition-all duration-400 ${
-        visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-2"
-      }`}
-    >
-      <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-violet-500/10 border border-violet-500/20">
-        <Zap size={11} className="text-violet-400" />
-        <span className="text-[11px] font-bold text-violet-300">
-          Plan: {steps.length} agentes
-        </span>
-      </div>
-      <div className="flex items-center gap-1">
-        {steps.map((s, i) => (
-          <div key={s.agent_id} className="flex items-center gap-1">
-            <span
-              className={`text-sm transition-all duration-300 ${
-                s.status === "pending" ? "grayscale opacity-40" : ""
-              }`}
-            >
-              {s.agent_emoji}
-            </span>
-            {i < steps.length - 1 && (
-              <svg className="w-3 h-3 text-slate-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-              </svg>
-            )}
-          </div>
-        ))}
-      </div>
-      {completedCount > 0 && completedCount < steps.length && (
-        <span className="text-[10px] text-slate-500 ml-auto">
-          {completedCount}/{steps.length}
-        </span>
-      )}
-    </div>
-  );
-}
-
 // ─── Main Component ───
 
 interface OrchestratorChatViewProps {
@@ -335,19 +303,25 @@ interface OrchestratorChatViewProps {
 
 export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewProps) {
   const [inputText, setInputText] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
   const { data: session } = useSession();
   const userId = (session?.user as any)?.id || "default";
+  const savedConvRef = useRef(false);
 
   const {
     messages,
     isStreaming,
     thinkingText,
+    thinkingState,
     agentSteps,
+    orchestrationStartTime,
     sendMessage,
     clearMessages,
+    setMessages,
   } = useOrchestratorChat({ userId });
 
   const {
@@ -362,6 +336,93 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
     canAttachMore,
     handlePaste,
   } = useFileUpload();
+
+  // ─── Auto-save conversation when streaming finishes ───
+  useEffect(() => {
+    if (isStreaming) {
+      savedConvRef.current = false;
+      return;
+    }
+    // Only save if we have messages and haven't saved this response yet
+    const hasContent = messages.some((m) => m.role === "assistant" && m.content);
+    if (!hasContent || savedConvRef.current) return;
+    savedConvRef.current = true;
+
+    const saveConv = async () => {
+      try {
+        const payload = messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+          agent_steps: m.agentSteps?.map((s) => ({
+            agent_id: s.agent_id,
+            agent_name: s.agent_name,
+            agent_emoji: s.agent_emoji,
+            task: s.task,
+            response: s.response,
+          })) || null,
+        }));
+        const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: payload }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setActiveConversationId(data.id);
+        }
+      } catch (e) {
+        console.error("Error saving conversation:", e);
+      }
+    };
+    saveConv();
+  }, [isStreaming, messages]);
+
+  // ─── Load conversation from history ───
+  const handleLoadConversation = useCallback(async (convId: string) => {
+    try {
+      const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator/${convId}`);
+      if (!res.ok) return;
+      const conv = await res.json();
+      if (!conv.messages || conv.messages.length === 0) return;
+
+      // Reconstruct ChatMessage objects from stored data
+      const restored: ChatMessageType[] = conv.messages.map((m: Record<string, unknown>) => ({
+        role: m.role as "user" | "assistant",
+        content: (m.content as string) || "",
+        agentSteps: m.agent_steps
+          ? (m.agent_steps as Record<string, unknown>[]).map((s) => ({
+              agent_id: s.agent_id as string,
+              agent_name: s.agent_name as string,
+              agent_color: s.agent_color as string || "#3B82F6",
+              agent_emoji: s.agent_emoji as string || "🤖",
+              task: s.task as string || "",
+              status: "completed" as const,
+              tools: [],
+              response: s.response as string || "",
+            }))
+          : undefined,
+      }));
+
+      clearMessages();
+      // Small delay to let the clear take effect
+      setTimeout(() => {
+        setMessages(restored);
+        setActiveConversationId(convId);
+        savedConvRef.current = true; // Don't re-save a loaded conversation
+        setShowHistory(false);
+        userScrolledRef.current = false;
+      }, 50);
+    } catch (e) {
+      console.error("Error loading conversation:", e);
+    }
+  }, [clearMessages, setMessages]);
+
+  // ─── New conversation ───
+  const handleNewConversation = useCallback(() => {
+    clearMessages();
+    setActiveConversationId(null);
+    savedConvRef.current = false;
+  }, [clearMessages]);
 
   useEffect(() => {
     if (!userScrolledRef.current) {
@@ -404,28 +465,39 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
   return (
     <DropZone onDrop={addFiles} disabled={isStreaming || !canAttachMore}>
       {/* Header */}
-      <div className="shrink-0 flex items-center justify-between px-5 py-3 border-b border-[#1e3054] bg-[#0B1120]">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-cyan-500/30">
-            <Zap size={14} className="text-cyan-400" />
+      <div className="shrink-0 border-b border-[#1e3054] bg-[#0B1120]">
+        <div className="max-w-3xl mx-auto flex items-center justify-between px-5 py-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-cyan-500/30">
+              <Zap size={14} className="text-cyan-400" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-white truncate">Condor AI</h2>
+              <p className="text-[10px] text-slate-500 truncate">
+                Chat inteligente con agentes especializados
+              </p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white truncate">Condor AI</h2>
-            <p className="text-[10px] text-slate-500 truncate">
-              Chat inteligente con agentes especializados
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {messages.length > 0 && (
+          <div className="flex items-center gap-1">
+            {messages.length > 0 && (
+              <button
+                onClick={handleNewConversation}
+                className="p-2 rounded-lg text-slate-500 hover:text-cyan-400 hover:bg-cyan-500/10 transition-colors"
+                title="Nueva conversacion"
+              >
+                <Plus size={16} />
+              </button>
+            )}
             <button
-              onClick={clearMessages}
-              className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-              title="Limpiar chat"
+              onClick={() => setShowHistory(!showHistory)}
+              className={`p-2 rounded-lg transition-colors ${
+                showHistory ? "bg-cyan-500/20 text-cyan-400" : "text-slate-500 hover:text-white hover:bg-white/5"
+              }`}
+              title="Historial de conversaciones"
             >
-              <Trash2 size={16} />
+              <Clock size={16} />
             </button>
-          )}
+          </div>
         </div>
       </div>
 
@@ -433,8 +505,9 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-5 py-4 space-y-5"
+        className="flex-1 overflow-y-auto"
       >
+      <div className="max-w-3xl mx-auto w-full px-5 py-4 space-y-5">
         {messages.length === 0 && !isStreaming && (
           <div className="flex items-center justify-center h-full">
             <div className="text-center max-w-md">
@@ -486,7 +559,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
 
           return (
             <div key={i} className="space-y-2">
-              <PlanHeader steps={steps} />
+              <PlanProgressBar steps={steps} startTime={null} />
               {steps.map((step, si) => (
                 <AgentPipelineCard
                   key={`${step.agent_id}-${si}`}
@@ -502,7 +575,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
         {/* Live pipeline for current streaming response */}
         {isStreaming && agentSteps.length > 0 && messages.length > 0 && !messages[messages.length - 1]?.agentSteps?.length && (
           <div className="space-y-2">
-            <PlanHeader steps={agentSteps} />
+            <PlanProgressBar steps={agentSteps} startTime={orchestrationStartTime} />
             {agentSteps.map((step, si) => (
               <AgentPipelineCard
                 key={`live-${step.agent_id}-${si}`}
@@ -514,12 +587,13 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
           </div>
         )}
 
-        {thinkingText && <ThinkingIndicator text={thinkingText} />}
+        {thinkingText && <ThinkingIndicator text={thinkingText} state={thinkingState} />}
         <div ref={messagesEndRef} />
+      </div>
       </div>
 
       {/* Input */}
-      <div className="shrink-0 px-5 py-3 border-t border-[#1e3054] bg-[#0B1120]">
+      <div className="shrink-0 px-5 py-3 pb-28 lg:pb-3 border-t border-[#1e3054] bg-[#0B1120]">
         <div className="max-w-3xl mx-auto space-y-2">
           {/* File previews */}
           {hasFiles && (
@@ -553,6 +627,15 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
           </div>
         </div>
       </div>
+
+      {/* History Panel (overlay) */}
+      {showHistory && (
+        <HistoryPanel
+          onClose={() => setShowHistory(false)}
+          onLoadConversation={handleLoadConversation}
+          activeConversationId={activeConversationId}
+        />
+      )}
     </DropZone>
   );
 }

@@ -37,9 +37,12 @@ services:
     restart: unless-stopped
     env_file:
       - .env.production
+    ports:
+      - "8000:8000"
     environment:
       - PORT=8000
-      - MONGODB_URI=mongodb://mongodb:27017/paloma_os
+      # MONGODB_URI viene del .env.production (Atlas)
+      # - MONGODB_URI=mongodb://mongodb:27017/paloma_os
       - EVOLUTION_API_URL=http://baileys-bridge:8080
     volumes:
       # Datos persistentes

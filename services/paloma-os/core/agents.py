@@ -22,11 +22,11 @@ from logger import get_logger
 logger = get_logger("agents")
 
 # Configuracion del orquestador
-MAX_TOOL_ROUNDS = 3        # Maximo de rondas de tool calling por peticion
+MAX_TOOL_ROUNDS = 5        # Maximo de rondas de tool calling por peticion (subido de 3 para investigacion profunda)
 TOOL_CALL_TIMEOUT = 30     # Timeout por tool call individual (segundos)
-LLM_CALL_TIMEOUT = 120     # Timeout por llamada al LLM (segundos)
+LLM_CALL_TIMEOUT = 180     # Timeout por llamada al LLM (segundos, subido de 120 para respuestas largas)
 TOOL_TEMPERATURE = 0.3     # Baja temperatura para tool calling (precision)
-RESPONSE_TEMPERATURE = 0.7 # Temperatura normal para respuestas (creatividad)
+RESPONSE_TEMPERATURE = 0.7 # Temperatura default para respuestas (override por agente)
 
 
 @dataclass
@@ -42,6 +42,16 @@ class AgentDefinition:
     tools: list[str]
     system_prompt: str
     quick_actions: list[dict] = field(default_factory=list)
+    # --- Campos de calidad (cargados desde YAML) ---
+    temperature: float = RESPONSE_TEMPERATURE   # Temperatura de respuesta por agente
+    agent_type: str = "general"                 # analytical | creative | critical | operational
+    knowledge_files: list[str] = field(default_factory=list)  # KB selectiva por agente
+    restrictions: str = ""                      # Limites explicitos
+    output_format: str = ""                     # Formato de salida esperado
+    quality_criteria: str = ""                  # Criterios de calidad
+    uncertainty_handling: str = ""              # Que hacer cuando no sabe
+    search_instructions: str = ""              # Como usar herramientas de busqueda
+    requires_quality_gate: bool = True          # Pasar por verificacion de calidad
 
 
 DIVISIONS: dict[str, dict] = {
@@ -138,6 +148,16 @@ class AgentOrchestrator:
                 tools=data.get("tools", []),
                 system_prompt=data.get("system_prompt", ""),
                 quick_actions=data.get("quick_actions", []),
+                # Campos de calidad
+                temperature=data.get("temperature", RESPONSE_TEMPERATURE),
+                agent_type=data.get("agent_type", "general"),
+                knowledge_files=data.get("knowledge_files", []),
+                restrictions=data.get("restrictions", ""),
+                output_format=data.get("output_format", ""),
+                quality_criteria=data.get("quality_criteria", ""),
+                uncertainty_handling=data.get("uncertainty_handling", ""),
+                search_instructions=data.get("search_instructions", ""),
+                requires_quality_gate=data.get("requires_quality_gate", True),
             )
             self._agents[agent.id] = agent
             logger.info(f"[Agente] {agent.name} cargado ({len(agent.tools)} tools)")
@@ -165,21 +185,35 @@ class AgentOrchestrator:
         lines = []
         for agent in self._agents.values():
             tools_str = ", ".join(agent.tools[:5]) if agent.tools else "ninguna"
-            lines.append(f"- {agent.id}: {agent.name} — {agent.description} [tools: {tools_str}]")
+            lines.append(
+                f"- {agent.id}: {agent.name} ({agent.agent_type}) — "
+                f"{agent.description} [tools: {tools_str}]"
+            )
         catalog = "\n".join(lines)
         return (
-            "Eres un planificador de tareas para una plataforma de campana politica. "
-            "Dado el mensaje del usuario, crea un PLAN de agentes que deben ejecutarse EN SECUENCIA.\n\n"
-            "REGLAS:\n"
-            "- Para preguntas simples o directas, usa SOLO 1 agente\n"
-            "- Para tareas complejas que combinan investigacion + creacion/accion, usa 2-3 agentes\n"
-            "- Orden: primero investigacion/analisis, luego creacion/accion\n"
-            "- Cada agente recibe los resultados del anterior como contexto\n"
-            "- La 'task' debe ser una instruccion clara y especifica para ese agente\n"
-            "- Maximo 3 agentes por plan\n\n"
+            "Eres un planificador de tareas experto para una plataforma de inteligencia politica. "
+            "Dado el mensaje del usuario, crea un PLAN OPTIMO de agentes que MAXIMICE la calidad de la respuesta.\n\n"
+            "REGLAS DE PLANIFICACION:\n"
+            "1. Para preguntas simples, informativas o de un solo dominio: usa SOLO 1 agente\n"
+            "2. Para tareas que combinan investigacion + creacion: usa 2-3 agentes en secuencia\n"
+            "3. Orden OBLIGATORIO: investigacion/analisis PRIMERO, luego creacion/accion\n"
+            "4. Cada agente recibe los resultados del anterior como contexto\n"
+            "5. La 'task' debe ser una instruccion CLARA, ESPECIFICA y ACCIONABLE para ese agente\n"
+            "6. Maximo 3 agentes por plan\n"
+            "7. Si el plan incluye agentes 'creative' (contenido, video, ads), "
+            "asegurate de que un agente 'analytical' investigue PRIMERO\n"
+            "8. Si la pregunta involucra datos criticos (legal, fiscal, crisis), "
+            "incluye un agente de verificacion (reality_checker o legal_compliance_checker)\n\n"
+            "ESTRATEGIAS COMUNES DE ALTA CALIDAD:\n"
+            "- Crear contenido: trend_researcher o deep_researcher -> content_writer\n"
+            "- Analizar candidato: political_profiler o social_media_radar -> analyst_reporter\n"
+            "- Planear video: trend_researcher -> video_director\n"
+            "- Verificar informacion: deep_researcher -> reality_checker\n"
+            "- Estrategia: social_media_radar -> cerebro_central\n"
+            "- Crisis: social_media_radar -> crisis_predictor -> incident_response_commander\n\n"
             f"AGENTES DISPONIBLES:\n{catalog}\n\n"
             "Responde UNICAMENTE con un JSON array valido, sin texto adicional:\n"
-            '[{"agent_id": "<id>", "task": "<instruccion especifica>"}]'
+            '[{"agent_id": "<id>", "task": "<instruccion especifica para este agente>"}]'
         )
 
     async def classify_intent(
@@ -199,7 +233,7 @@ class AgentOrchestrator:
                 temperature=CLASSIFICATION_TEMPERATURE,
                 max_tokens=CLASSIFICATION_MAX_TOKENS,
                 stream=False,
-                timeout=30,
+                timeout=60,
             )
             raw = response.choices[0].message.content or ""
             raw = raw.strip()
@@ -240,7 +274,7 @@ class AgentOrchestrator:
         y los ejecuta en secuencia pasando contexto acumulado.
         Soporta archivos adjuntos via file_context.
         """
-        yield {"event": "thinking", "data": "Analizando tu mensaje..."}
+        yield {"event": "thinking", "data": json.dumps({"message": "Analizando tu mensaje...", "type": "classifying"})}
 
         # Construir mensaje enriquecido con archivos adjuntos
         file_preamble = ""
@@ -272,7 +306,7 @@ class AgentOrchestrator:
         yield {"event": "plan", "data": json.dumps(plan_data)}
 
         accumulated_context = ""
-        _MAX_CONTEXT_CHARS = 24000  # Limite para evitar exceder context window del LLM
+        _MAX_CONTEXT_CHARS = 48000  # Limite aumentado para mas contexto entre agentes
 
         for i, step in enumerate(plan):
             agent = self.get_agent(step["agent_id"])
@@ -298,11 +332,10 @@ class AgentOrchestrator:
                 # Truncar contexto si excede el limite, preservando secciones de cada agente
                 if len(accumulated_context) > _MAX_CONTEXT_CHARS:
                     ctx = accumulated_context[-_MAX_CONTEXT_CHARS:]
-                    # Intentar cortar en un limite de seccion de agente para no partir respuestas
-                    section_start = ctx.find("\n\n[")
+                    section_start = ctx.find("\n\n## [")
                     if section_start > 0 and section_start < 500:
                         ctx = ctx[section_start:]
-                    ctx = "[NOTA: Contexto parcial — respuestas de agentes anteriores fueron resumidas por limite de espacio.]\n" + ctx
+                    ctx = "[NOTA: Contexto parcial — respuestas de agentes anteriores fueron resumidas.]\n" + ctx
                 else:
                     ctx = accumulated_context
                 parts.append(f"CONTEXTO DE AGENTES ANTERIORES:\n{ctx}")
@@ -318,7 +351,21 @@ class AgentOrchestrator:
                     agent_response += evt["data"]
                 yield evt
 
-            accumulated_context += f"\n\n[{agent.name}]:\n{agent_response}"
+            # Quality Gate para el ultimo agente del pipeline
+            if is_last and agent.requires_quality_gate and agent_response:
+                yield {"event": "thinking", "data": json.dumps({"message": "Verificando calidad...", "type": "quality_check"})}
+                passed, improved = await self._quality_gate(agent, user_message, agent_response)
+                if not passed and improved != agent_response:
+                    yield {"event": "quality_refined", "data": improved}
+                    agent_response = improved
+
+            # Handoff estructurado para agentes intermedios
+            if not is_last and total_steps > 1:
+                yield {"event": "thinking", "data": json.dumps({"message": "Preparando contexto para siguiente agente...", "type": "handoff"})}
+                handoff = await self._generate_handoff(agent, agent_response)
+                accumulated_context += f"\n\n## [{agent.name}] — Hallazgos:\n{handoff}"
+            else:
+                accumulated_context += f"\n\n## [{agent.name}]:\n{agent_response}"
 
             if not is_last:
                 yield {"event": "agent_completed", "data": json.dumps({
@@ -329,20 +376,32 @@ class AgentOrchestrator:
     async def _build_system_prompt(self, agent: AgentDefinition) -> str:
         """
         Construye el system prompt completo:
-        KB de Paloma Valencia + prompt del agente + memorias del agente.
+        KB selectiva + prompt del agente + bloques de calidad + memorias.
         """
         parts = []
 
-        # 1. Knowledge base (contexto global sobre la candidata)
-        if self._kb:
+        # 1. Knowledge base SELECTIVA (solo archivos relevantes para este agente)
+        if agent.knowledge_files:
+            kb_parts = []
+            kb_dir = DOCS_DIR / "knowledge_base"
+            for fname in agent.knowledge_files:
+                fpath = kb_dir / fname
+                if fpath.exists():
+                    kb_parts.append(fpath.read_text(encoding="utf-8", errors="replace"))
+            if kb_parts:
+                parts.append(
+                    "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
+                    + "\n\n".join(kb_parts)
+                )
+        elif self._kb:
+            # Fallback: cargar toda la KB si no hay archivos especificos definidos
             parts.append(
                 "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
                 + self._kb
             )
 
-        # 2. Fecha y hora actual (critico para agentes astrologicos)
+        # 2. Fecha y hora actual
         from datetime import datetime
-        import locale
         now = datetime.now()
         days_es = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
         months_es = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -360,12 +419,32 @@ class AgentOrchestrator:
         # 3. System prompt especifico del agente
         parts.append(agent.system_prompt)
 
-        # 4. Memorias persistentes del agente
+        # 4. RESTRICCIONES Y LIMITES (del YAML del agente)
+        if agent.restrictions:
+            parts.append(f"RESTRICCIONES Y LIMITES (OBLIGATORIOS — violarlos es inaceptable):\n{agent.restrictions}")
+
+        # 5. FORMATO DE SALIDA (del YAML del agente)
+        if agent.output_format:
+            parts.append(f"FORMATO DE RESPUESTA OBLIGATORIO (sigue esta estructura):\n{agent.output_format}")
+
+        # 6. CRITERIOS DE CALIDAD (del YAML del agente)
+        if agent.quality_criteria:
+            parts.append(f"CRITERIOS DE CALIDAD (tu respuesta DEBE cumplir todos):\n{agent.quality_criteria}")
+
+        # 7. MANEJO DE INCERTIDUMBRE (del YAML del agente)
+        if agent.uncertainty_handling:
+            parts.append(f"CUANDO NO TENGAS INFORMACION SUFICIENTE:\n{agent.uncertainty_handling}")
+
+        # 8. INSTRUCCIONES DE BUSQUEDA (del YAML del agente)
+        if agent.search_instructions and agent.tools:
+            parts.append(f"INSTRUCCIONES PARA USO DE HERRAMIENTAS:\n{agent.search_instructions}")
+
+        # 9. Memorias persistentes del agente
         mem_ctx = await get_memory_context(agent.id)
         if mem_ctx:
             parts.append(mem_ctx)
 
-        # 5. Instrucciones de memoria (si el agente tiene herramienta de memoria)
+        # 10. Instrucciones de memoria (si el agente tiene herramienta de memoria)
         if "memory" in agent.tools:
             parts.append(
                 "MEMORIA PERSISTENTE:\n"
@@ -386,19 +465,36 @@ class AgentOrchestrator:
 
         # 7. Instrucciones anti-alucinacion (CRITICO para precision)
         parts.append(
-            "REGLAS DE PRECISION Y VERACIDAD (OBLIGATORIAS):\n"
-            "1. NUNCA inventes datos, cifras, estadisticas, nombres, fechas o hechos. "
-            "Si no tienes informacion verificada, di explicitamente: 'No tengo datos verificados sobre esto.'\n"
-            "2. Cuando uses informacion de herramientas, CITA LA FUENTE: menciona el nombre de la herramienta "
-            "y la fecha del dato (ej: 'Segun el monitor de noticias del 2026-03-28...').\n"
-            "3. Si una herramienta retorna un error o no encuentra resultados, NO improvises una respuesta. "
-            "Informa al usuario: 'La consulta no arrojo resultados' o 'Hubo un error al consultar [fuente].'\n"
-            "4. Distingue claramente entre HECHOS verificados y OPINIONES o ANALISIS propios. "
-            "Usa frases como 'Los datos muestran...' vs 'Mi analisis sugiere...'\n"
-            "5. Si la informacion disponible es incompleta o desactualizada, advierte al usuario.\n"
-            "6. NUNCA presentes resultados de herramientas que contengan mensajes de error "
-            "(como 'timeout', 'Error ejecutando') como si fueran datos reales."
+            "REGLAS DE PRECISION Y VERACIDAD (OBLIGATORIAS — VIOLARLAS ES INACEPTABLE):\n"
+            "1. NUNCA INVENTES: No inventes datos, cifras, estadisticas, nombres, fechas, URLs ni hechos. "
+            "Si no tienes informacion verificada, di: 'No tengo datos verificados sobre esto.'\n"
+            "2. CITA FUENTES: Cuando uses informacion de herramientas, SIEMPRE indica: "
+            "nombre de la fuente/herramienta, fecha del dato (si disponible), URL (si disponible). "
+            "Formato: 'Segun [fuente] ([fecha]): [dato]'\n"
+            "3. ERRORES DE HERRAMIENTAS: Si una herramienta retorna error o sin resultados: "
+            "informa 'La consulta a [herramienta] no arrojo resultados'. "
+            "NO improvises una respuesta alternativa basada en suposiciones.\n"
+            "4. HECHOS vs ANALISIS: Distingue SIEMPRE con marcadores explicitos: "
+            "HECHO VERIFICADO: '[dato con fuente]' vs ANALISIS PROPIO: 'Mi analisis sugiere que...'\n"
+            "5. INFORMACION INCOMPLETA: Si la info es parcial o desactualizada, "
+            "advierte: 'Esta informacion es parcial/puede estar desactualizada.'\n"
+            "6. NUNCA presentes resultados con mensajes de error como si fueran datos reales.\n"
+            "7. AUTOCORRECCION: Si durante tu respuesta detectas algo no respaldado por fuentes, corrigelo."
         )
+
+        # 12. Chain-of-Thought para agentes analiticos y criticos
+        if agent.agent_type in ("analytical", "critical"):
+            parts.append(
+                "RAZONAMIENTO ESTRUCTURADO (aplica antes de responder):\n"
+                "Antes de generar tu respuesta, razona internamente:\n"
+                "1. Que me pide exactamente el usuario?\n"
+                "2. Que datos concretos tengo de las herramientas consultadas?\n"
+                "3. Que informacion me FALTA? Es critica o puedo responder sin ella?\n"
+                "4. Hay contradicciones entre fuentes? Si es asi, senalalas.\n"
+                "5. Que tan seguro estoy de mis conclusiones? (Alta/Media/Baja)\n"
+                "Deja que este razonamiento guie la profundidad y precision de tu respuesta, "
+                "pero NO muestres estos pasos al usuario — integra la calidad implicitamente."
+            )
 
         return "\n\n---\n\n".join(parts)
 
@@ -592,8 +688,16 @@ class AgentOrchestrator:
             messages.append({
                 "role": "user",
                 "content": (
-                    "Con base en esos resultados, responde a mi pregunta original. "
-                    "Si necesitas mas informacion, usa otra herramienta."
+                    "Analiza los resultados de las herramientas consultadas.\n\n"
+                    "DECIDE:\n"
+                    "A) Si tienes SUFICIENTE informacion verificable para responder completamente, "
+                    "genera tu respuesta final ahora citando las fuentes.\n"
+                    "B) Si necesitas MAS datos, usa una herramienta DIFERENTE o un query DIFERENTE "
+                    "al anterior. NO repitas la misma busqueda.\n"
+                    "C) Si las herramientas fallaron o no dieron resultados, informa al usuario "
+                    "y sugiere alternativas.\n\n"
+                    "IMPORTANTE: Prioriza fuentes colombianas confiables (El Tiempo, El Espectador, "
+                    "Semana, La Silla Vacia, ColombiaCheck, DANE, DNP)."
                 ),
             })
 
@@ -634,7 +738,7 @@ class AgentOrchestrator:
         try:
             messages = await self._resolve_tools(agent, messages)
 
-            response = await self._call_llm(messages, temperature=RESPONSE_TEMPERATURE)
+            response = await self._call_llm(messages, temperature=agent.temperature)
             return response.choices[0].message.content or ""
         except TimeoutError as e:
             return f"Lo siento, el sistema esta tardando mas de lo esperado. Por favor intenta de nuevo. ({e})"
@@ -663,7 +767,7 @@ class AgentOrchestrator:
         tools_schema = get_tools_schema(agent.tools) if agent.tools else None
         if tools_schema:
             for round_num in range(MAX_TOOL_ROUNDS):
-                yield {"event": "thinking", "data": f"Analizando y decidiendo herramientas (ronda {round_num+1})..."}
+                yield {"event": "thinking", "data": json.dumps({"message": f"Consultando herramientas (ronda {round_num+1}/{MAX_TOOL_ROUNDS})...", "type": "tool_calling", "round": round_num+1, "max_rounds": MAX_TOOL_ROUNDS})}
 
                 try:
                     response = await self._call_llm(
@@ -716,8 +820,12 @@ class AgentOrchestrator:
                             ),
                         })
                         continue
+                    # LLM decided not to use tools — emit content directly
                     if content:
-                        messages.append({"role": "assistant", "content": content})
+                        chunk_size = 12
+                        for i in range(0, len(content), chunk_size):
+                            yield {"event": "token", "data": content[i:i + chunk_size]}
+                        return  # Skip the separate final streaming call
                     break
 
                 tool_results = []
@@ -730,6 +838,7 @@ class AgentOrchestrator:
 
                     tool_label = tc.function.name.replace("_", " ").title()
                     args_preview = json.dumps(args, ensure_ascii=False)[:120]
+                    call_id = getattr(tc, 'id', None) or f"{tc.function.name}_{round_num}_{i}"
 
                     yield {
                         "event": "tool_start",
@@ -738,6 +847,7 @@ class AgentOrchestrator:
                             "label": tool_label,
                             "args": args_preview,
                             "index": i,
+                            "call_id": call_id,
                         }),
                     }
 
@@ -754,6 +864,7 @@ class AgentOrchestrator:
                             "preview": result_preview,
                             "chars": len(result),
                             "index": i,
+                            "call_id": call_id,
                         }),
                     }
                     tool_results.append(f"### Resultado de {tc.function.name}:\n{result}")
@@ -765,13 +876,23 @@ class AgentOrchestrator:
                 })
                 messages.append({
                     "role": "user",
-                    "content": "Con base en esos resultados, responde a mi pregunta. Si necesitas mas datos, usa otra herramienta.",
+                    "content": (
+                        "Analiza los resultados de las herramientas consultadas.\n\n"
+                        "DECIDE:\n"
+                        "A) Si tienes SUFICIENTE informacion verificable para responder completamente, "
+                        "genera tu respuesta final ahora citando las fuentes.\n"
+                        "B) Si necesitas MAS datos, usa una herramienta DIFERENTE o un query DIFERENTE "
+                        "al anterior. NO repitas la misma busqueda.\n"
+                        "C) Si las herramientas fallaron o no dieron resultados, informa al usuario "
+                        "y sugiere alternativas.\n\n"
+                        "IMPORTANTE: Prioriza fuentes colombianas confiables (El Tiempo, El Espectador, "
+                        "Semana, La Silla Vacia, ColombiaCheck, DANE, DNP)."
+                    ),
                 })
 
-            yield {"event": "thinking", "data": "Generando respuesta final..."}
+            yield {"event": "thinking", "data": json.dumps({"message": "Generando respuesta...", "type": "generating"})}
 
         # Instruccion final: no intentar usar herramientas en la respuesta
-        # porque la respuesta final se genera SIN tools habilitadas
         messages.append({
             "role": "system",
             "content": (
@@ -783,10 +904,10 @@ class AgentOrchestrator:
             ),
         })
 
-        # Streaming de respuesta final
+        # Streaming de respuesta final (usa temperatura del agente)
         try:
             stream = await self._call_llm(
-                messages, temperature=RESPONSE_TEMPERATURE, stream=True, timeout=LLM_CALL_TIMEOUT,
+                messages, temperature=agent.temperature, stream=True, timeout=LLM_CALL_TIMEOUT,
             )
             buffer = ""
             async for chunk in stream:
@@ -803,7 +924,105 @@ class AgentOrchestrator:
                     tool_name, tool_args = parsed_tool
                     logger.info(f"[Tool Fallback Final] Parsed text tool call in final response: {tool_name}({tool_args})")
                     result = await self._execute_tool(tool_name, tool_args, agent.id)
-                    # Enviar el resultado del chart como tokens adicionales
                     yield {"event": "token", "data": "\n\n" + result}
+            else:
+                yield {"event": "token", "data": "[El agente no genero respuesta. Intenta reformular tu pregunta.]"}
         except Exception as e:
-            yield {"event": "error", "data": f"Error generando respuesta: {e}"}
+            logger.error(f"[Orchestrator] Error en respuesta final streaming: {e}", exc_info=True)
+            yield {"event": "token", "data": f"[Error al generar respuesta: {str(e)[:100]}]"}
+
+    # ---- Quality Gate (Reflection Pattern) ----
+
+    async def _quality_gate(
+        self, agent: AgentDefinition, user_message: str, response: str,
+    ) -> tuple[bool, str]:
+        """
+        Reflection Pattern: evalua la calidad de la respuesta y la refina si es necesario.
+        Returns: (passed, improved_response_or_original)
+        """
+        if not response.strip():
+            return True, response
+
+        gate_prompt = (
+            f"Eres un verificador de calidad para una plataforma de campana politica.\n"
+            f"Evalua la respuesta del agente '{agent.name}' contra estos criterios:\n\n"
+            f"CRITERIOS GENERALES:\n"
+            f"1. PRECISION FACTUAL: Todos los datos tienen fuente citada? Hay afirmaciones sin respaldo?\n"
+            f"2. COHERENCIA: La respuesta es logica y no se contradice?\n"
+            f"3. COMPLETITUD: Responde completamente la pregunta del usuario?\n"
+            f"4. ACCIONABILIDAD: Las recomendaciones son concretas y ejecutables?\n"
+            f"5. FORMATO: Tiene estructura clara con secciones y fuentes?\n\n"
+        )
+        if agent.quality_criteria:
+            gate_prompt += f"CRITERIOS ESPECIFICOS DEL AGENTE:\n{agent.quality_criteria}\n\n"
+
+        gate_prompt += (
+            "Responde con un JSON valido:\n"
+            '{"score": 1-10, "issues": ["problemas encontrados"], '
+            '"improvements": "version COMPLETA mejorada si score < 7, o string vacio si esta bien"}'
+        )
+
+        messages = [
+            {"role": "system", "content": gate_prompt},
+            {"role": "user", "content": (
+                f"PREGUNTA DEL USUARIO: {user_message[:2000]}\n\n"
+                f"RESPUESTA A EVALUAR:\n{response[:8000]}"
+            )},
+        ]
+
+        try:
+            result = await self._call_llm(
+                messages, temperature=0.1, max_tokens=4096, stream=False, timeout=45,
+            )
+            raw = result.choices[0].message.content or ""
+            raw = raw.strip()
+            if raw.startswith("```"):
+                raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            evaluation = json.loads(raw)
+
+            score = evaluation.get("score", 10)
+            issues = evaluation.get("issues", [])
+            improvements = evaluation.get("improvements", "")
+
+            if issues:
+                logger.info(f"[QualityGate] {agent.name}: score={score}, issues={issues[:3]}")
+
+            if score < 7 and improvements and len(improvements) > 100:
+                logger.info(f"[QualityGate] {agent.name}: refinando respuesta (score={score})")
+                return False, improvements
+            return True, response
+        except Exception as e:
+            logger.warning(f"[QualityGate] Error evaluando {agent.name}: {e}")
+            return True, response  # Si falla, pasar la respuesta original
+
+    # ---- Handoff Estructurado ----
+
+    async def _generate_handoff(self, agent: AgentDefinition, response: str) -> str:
+        """Genera un resumen estructurado para pasar al siguiente agente en el pipeline."""
+        if len(response) < 500:
+            return response  # Respuestas cortas no necesitan resumen
+
+        try:
+            result = await self._call_llm(
+                [
+                    {"role": "system", "content": (
+                        "Extrae los DATOS CLAVE de esta respuesta para el siguiente agente del pipeline. "
+                        "Usa este formato:\n\n"
+                        "DATOS VERIFICADOS (con fuente):\n- [dato]: [fuente]\n\n"
+                        "DATOS SIN VERIFICAR:\n- [dato]\n\n"
+                        "HALLAZGOS PRINCIPALES:\n- [hallazgo 1]\n- [hallazgo 2]\n\n"
+                        "GAPS DE INFORMACION:\n- [que no se pudo determinar]\n\n"
+                        "CONCLUSION: [1-2 oraciones]\n\n"
+                        "Se conciso pero completo. Maximo 800 palabras."
+                    )},
+                    {"role": "user", "content": f"Respuesta del agente {agent.name}:\n\n{response[:8000]}"},
+                ],
+                temperature=0.2,
+                max_tokens=2000,
+                stream=False,
+                timeout=30,
+            )
+            return result.choices[0].message.content or response[:4000]
+        except Exception as e:
+            logger.warning(f"[Handoff] Error generando resumen de {agent.name}: {e}")
+            return response[:4000]  # Fallback: truncar

@@ -80,6 +80,7 @@ export interface ToolExecution {
   status: "running" | "done";
   preview: string;
   chars: number;
+  call_id?: string;
 }
 
 export interface ToolStartPayload {
@@ -87,6 +88,7 @@ export interface ToolStartPayload {
   label: string;
   args: string;
   index: number;
+  call_id?: string;
 }
 
 export interface ToolResultPayload {
@@ -95,6 +97,7 @@ export interface ToolResultPayload {
   preview: string;
   chars: number;
   index: number;
+  call_id?: string;
 }
 
 export interface AgentMemory {

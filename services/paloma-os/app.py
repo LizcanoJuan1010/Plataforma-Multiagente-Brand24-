@@ -145,7 +145,8 @@ from clients.calendar_client import (
     get_electoral_calendar as calendar_get_electoral,
 )
 from storage.analytics_storage import get_daily_metrics, get_metrics_summary
-from db import connect_db, close_db, ensure_indexes
+from db import connect_db, close_db, ensure_indexes, get_db as _get_db
+from features.salud.indexes import ensure_salud_indexes
 from features.alerts import (
     get_alerts as alerts_get_all, mark_alert_read, mark_all_read,
     delete_alert as alerts_delete, get_unread_count,
@@ -268,6 +269,7 @@ async def lifespan(app: FastAPI):
 
     await connect_db()
     await ensure_indexes()
+    await ensure_salud_indexes(_get_db())
 
     # Load persisted state from MongoDB
     from storage.whatsapp_storage import _load_human_overrides
@@ -445,6 +447,9 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
 # ---- Routes ----
+
+from features.salud.router import router as salud_router
+app.include_router(salud_router, prefix="/api/salud", tags=["Salud360"])
 
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):

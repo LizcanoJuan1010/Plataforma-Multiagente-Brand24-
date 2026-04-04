@@ -93,7 +93,17 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
       eventSourceRef.current = es;
 
       es.addEventListener("thinking", (e) => {
-        setThinkingText((e as MessageEvent).data);
+        const raw = (e as MessageEvent).data;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed.message === "string") {
+            setThinkingText(parsed.message);
+          } else {
+            setThinkingText(raw);
+          }
+        } catch {
+          setThinkingText(raw);
+        }
       });
 
       es.addEventListener("tool_start", (e) => {
@@ -105,6 +115,7 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
           status: "running",
           preview: "",
           chars: 0,
+          call_id: data.call_id,
         };
         toolsRef.current = [...toolsRef.current, tool];
         setToolPipeline([...toolsRef.current]);
@@ -115,7 +126,8 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
       es.addEventListener("tool_result", (e) => {
         const data: ToolResultPayload = JSON.parse((e as MessageEvent).data);
         toolsRef.current = toolsRef.current.map((t) =>
-          t.name === data.name && t.status === "running"
+          (data.call_id && t.call_id === data.call_id) ||
+          (!data.call_id && t.name === data.name && t.status === "running")
             ? { ...t, status: "done" as const, preview: data.preview, chars: data.chars }
             : t
         );
@@ -125,6 +137,12 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
 
       es.addEventListener("token", (e) => {
         contentRef.current += (e as MessageEvent).data;
+        setThinkingText("");
+        scheduleFlush();
+      });
+
+      es.addEventListener("quality_refined", (e) => {
+        contentRef.current = (e as MessageEvent).data;
         setThinkingText("");
         scheduleFlush();
       });

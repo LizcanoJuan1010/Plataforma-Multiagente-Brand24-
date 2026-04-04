@@ -418,7 +418,6 @@ async def ensure_indexes() -> None:
 
     # --- WhatsApp group messages (migrated from JSON-only) ---
     col = _db["wa_group_messages"]
-    # Index already created above, ensure it exists
     await col.create_index(
         [("group_jid", ASCENDING), ("date", ASCENDING)],
         name="group_date",
@@ -476,5 +475,18 @@ async def ensure_indexes() -> None:
     # --- Social media settings ---
     col = _db["social_media_settings"]
     await col.create_index([("_id", ASCENDING)], name="settings_id")
+
+    # --- Health Module (Salud360) ---
+    col = _db["health_patients"]
+    await col.create_index([("user_id", ASCENDING)], unique=True, name="health_patient_user_unique")
+
+    col = _db["health_appointments"]
+    await col.create_index([("patient_id", ASCENDING), ("date", ASCENDING)], name="health_appt_idx")
+
+    col = _db["health_exams"]
+    await col.create_index([("patient_id", ASCENDING), ("date", DESCENDING)], name="health_exam_idx")
+
+    col = _db["health_prescriptions"]
+    await col.create_index([("patient_id", ASCENDING), ("active", ASCENDING)], name="health_meds_idx")
 
     print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG)")

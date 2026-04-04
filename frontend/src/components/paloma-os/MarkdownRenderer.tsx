@@ -153,27 +153,34 @@ export function MarkdownRenderer({
 
         // ── Tables ──
         table: ({ children: tableChildren }) => (
-          <div className="overflow-x-auto my-3 rounded-lg border border-[#1e3054]">
-            <table className="min-w-full border-collapse">
+          <div className="overflow-x-auto -mx-1 my-4 rounded-lg border border-[#1e3054]">
+            <table className="min-w-full border-collapse text-sm">
               {tableChildren}
             </table>
           </div>
         ),
 
         thead: ({ children: theadChildren }) => (
-          <thead className="bg-[#0f1729]">{theadChildren}</thead>
+          <thead className="border-b-2 border-[#1e3054]">{theadChildren}</thead>
         ),
 
         th: ({ children: thChildren }) => (
-          <th className="px-3 py-2 border-b border-[#1e3054] text-left text-xs font-bold text-slate-300">
+          <th className="bg-white/[0.04] font-semibold text-left px-3.5 py-2.5 whitespace-nowrap text-xs uppercase tracking-wide text-slate-300">
             {thChildren}
           </th>
         ),
 
         td: ({ children: tdChildren }) => (
-          <td className="px-3 py-2 border-b border-[#1e3054]/50 text-xs text-slate-300">
+          <td className="px-3.5 py-2 border-b border-white/[0.05] text-sm text-slate-300">
             {tdChildren}
           </td>
+        ),
+
+        // ── Blockquotes as callouts ──
+        blockquote: ({ children: bqChildren }) => (
+          <blockquote className="border-l-[3px] border-amber-500/60 bg-amber-500/[0.05] rounded-r-lg px-4 py-3 my-4 not-italic text-slate-300">
+            {bqChildren}
+          </blockquote>
         ),
 
         // ── Links (open in new tab) ──
@@ -182,7 +189,7 @@ export function MarkdownRenderer({
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className={`${linkClass} underline underline-offset-2`}
+            className="text-blue-400 underline decoration-blue-400/30 underline-offset-2 hover:decoration-blue-400/80 transition-colors"
           >
             {linkChildren}
           </a>
