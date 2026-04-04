@@ -451,6 +451,9 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 from features.salud.router import router as salud_router
 app.include_router(salud_router, prefix="/api/salud", tags=["Salud360"])
 
+from features.tickets.router import router as tickets_router
+app.include_router(tickets_router)
+
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     response = templates.TemplateResponse(request, "index.html")

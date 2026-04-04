@@ -489,4 +489,12 @@ async def ensure_indexes() -> None:
     col = _db["health_prescriptions"]
     await col.create_index([("patient_id", ASCENDING), ("active", ASCENDING)], name="health_meds_idx")
 
+    # --- Support Tickets ---
+    col = _db["support_tickets"]
+    await col.create_index([("id", ASCENDING)], unique=True, name="ticket_id_unique")
+    await col.create_index([("created_at", DESCENDING)], name="ticket_created_desc")
+    await col.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="ticket_status_created")
+    await col.create_index([("severity", ASCENDING), ("created_at", DESCENDING)], name="ticket_severity_created")
+    await col.create_index([("created_by", ASCENDING)], name="ticket_created_by")
+
     print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG)")

@@ -107,6 +107,9 @@ const nextConfig: NextConfig = {
       // Platform Accounts API
       { source: "/api/accounts", destination: `${palomaOsUrl}/api/accounts` },
       { source: "/api/accounts/:path*", destination: `${palomaOsUrl}/api/accounts/:path*` },
+      // Support Tickets API
+      { source: "/api/tickets", destination: `${palomaOsUrl}/api/tickets` },
+      { source: "/api/tickets/:path*", destination: `${palomaOsUrl}/api/tickets/:path*` },
       // Health check
       { source: "/health", destination: `${palomaOsUrl}/health` },
     ];

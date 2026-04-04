@@ -40,6 +40,7 @@ import {
   Pill,
   MessageSquareText,
   BookOpen,
+  Bug,
   type LucideIcon,
 } from "lucide-react";
 import { CondorIcon } from "@/components/icons/CondorIcon";
@@ -170,6 +171,7 @@ const NAV_CONFIG: NavSection[] = [
       { href: "/seguridad", icon: ShieldAlert, label: "Seguridad y Accesos" },
       { href: "/seguridad/cuentas", icon: Link2, label: "Conexion de Cuentas" },
       { href: "/seguridad/ajustes", icon: Settings, label: "Ajustes de Plataforma" },
+      { href: "/seguridad/tickets", icon: Bug, label: "Tickets de Soporte" },
     ],
   },
 ];
