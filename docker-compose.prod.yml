@@ -45,6 +45,8 @@ services:
       # - MONGODB_URI=mongodb://mongodb:27017/paloma_os
       - EVOLUTION_API_URL=http://baileys-bridge:8080
     volumes:
+      # Codigo fuente montado (hot-reload sin rebuild)
+      - ./services/paloma-os:/app
       # Datos persistentes
       - paloma_data:/app/whatsapp_data
       - paloma_data_social:/app/social_media_data

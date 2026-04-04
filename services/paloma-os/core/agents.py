@@ -275,6 +275,7 @@ class AgentOrchestrator:
         Soporta archivos adjuntos via file_context.
         """
         yield {"event": "thinking", "data": json.dumps({"message": "Analizando tu mensaje...", "type": "classifying"})}
+        await asyncio.sleep(0)  # Flush SSE inmediato
 
         # Construir mensaje enriquecido con archivos adjuntos
         file_preamble = ""
@@ -304,6 +305,7 @@ class AgentOrchestrator:
                     "task": step["task"],
                 })
         yield {"event": "plan", "data": json.dumps(plan_data)}
+        await asyncio.sleep(0)  # Flush plan al frontend
 
         accumulated_context = ""
         _MAX_CONTEXT_CHARS = 48000  # Limite aumentado para mas contexto entre agentes
@@ -323,6 +325,7 @@ class AgentOrchestrator:
                 "step": i + 1,
                 "total_steps": total_steps,
             })}
+            await asyncio.sleep(0)  # Flush agent_activated inmediato
 
             # Construir mensaje con contexto acumulado + archivos adjuntos
             parts = []
@@ -351,17 +354,20 @@ class AgentOrchestrator:
                     agent_response += evt["data"]
                 yield evt
 
-            # Quality Gate para el ultimo agente del pipeline
-            if is_last and agent.requires_quality_gate and agent_response:
-                yield {"event": "thinking", "data": json.dumps({"message": "Verificando calidad...", "type": "quality_check"})}
-                passed, improved = await self._quality_gate(agent, user_message, agent_response)
-                if not passed and improved != agent_response:
-                    yield {"event": "quality_refined", "data": improved}
-                    agent_response = improved
+            # Quality Gate desactivado: agrega 15-45s de latencia bloqueante
+            # que impide el streaming progresivo (la respuesta llega de golpe).
+            # TODO: reimplementar como post-procesamiento no-bloqueante si se necesita.
+            # if is_last and agent.requires_quality_gate and agent_response:
+            #     yield {"event": "thinking", "data": json.dumps({"message": "Verificando calidad...", "type": "quality_check"})}
+            #     passed, improved = await self._quality_gate(agent, user_message, agent_response)
+            #     if not passed and improved != agent_response:
+            #         yield {"event": "quality_refined", "data": improved}
+            #         agent_response = improved
 
             # Handoff estructurado para agentes intermedios
             if not is_last and total_steps > 1:
                 yield {"event": "thinking", "data": json.dumps({"message": "Preparando contexto para siguiente agente...", "type": "handoff"})}
+                await asyncio.sleep(0)  # Flush thinking antes de handoff LLM call
                 handoff = await self._generate_handoff(agent, agent_response)
                 accumulated_context += f"\n\n## [{agent.name}] — Hallazgos:\n{handoff}"
             else:
@@ -768,6 +774,7 @@ class AgentOrchestrator:
         if tools_schema:
             for round_num in range(MAX_TOOL_ROUNDS):
                 yield {"event": "thinking", "data": json.dumps({"message": f"Consultando herramientas (ronda {round_num+1}/{MAX_TOOL_ROUNDS})...", "type": "tool_calling", "round": round_num+1, "max_rounds": MAX_TOOL_ROUNDS})}
+                await asyncio.sleep(0)  # Flush thinking antes de LLM call
 
                 try:
                     response = await self._call_llm(
@@ -796,6 +803,7 @@ class AgentOrchestrator:
                                 "args": json.dumps(tool_args, ensure_ascii=False)[:120], "index": 0,
                             }),
                         }
+                        await asyncio.sleep(0)  # Flush tool_start
                         result = await self._execute_tool(tool_name, tool_args, agent.id)
                         result_preview = result[:400].replace("\n", " ")
                         if len(result) > 400:
@@ -825,6 +833,7 @@ class AgentOrchestrator:
                         chunk_size = 12
                         for i in range(0, len(content), chunk_size):
                             yield {"event": "token", "data": content[i:i + chunk_size]}
+                            await asyncio.sleep(0)  # Flush SSE para que el frontend reciba tokens progresivamente
                         return  # Skip the separate final streaming call
                     break
 
@@ -850,6 +859,7 @@ class AgentOrchestrator:
                             "call_id": call_id,
                         }),
                     }
+                    await asyncio.sleep(0)  # Flush tool_start antes de ejecutar
 
                     result = await self._execute_tool(tc.function.name, args, agent.id)
                     result_preview = result[:400].replace("\n", " ")
@@ -891,6 +901,7 @@ class AgentOrchestrator:
                 })
 
             yield {"event": "thinking", "data": json.dumps({"message": "Generando respuesta...", "type": "generating"})}
+            await asyncio.sleep(0)  # Flush thinking antes de streaming final
 
         # Instruccion final: no intentar usar herramientas en la respuesta
         messages.append({

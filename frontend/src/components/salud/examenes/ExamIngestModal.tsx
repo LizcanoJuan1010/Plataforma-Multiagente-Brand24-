@@ -883,7 +883,7 @@ export default function ExamIngestModal({
                                 placeholder="Nombre"
                               />
                               {p._edited && (
-                                <Edit3 size={9} className="text-amber-400 shrink-0" title="Editado por usuario" />
+                                <Edit3 size={9} className="text-amber-400 shrink-0" aria-label="Editado por usuario" />
                               )}
                             </div>
                             {/* Valor */}
@@ -932,9 +932,9 @@ export default function ExamIngestModal({
                             {/* Catalogo match */}
                             <div className="flex items-center justify-center">
                               {p.catalogo_match ? (
-                                <Check size={14} className="text-emerald-400" title={`Catalogo: ${p.catalogo_nombre || p.catalogo_codigo}`} />
+                                <Check size={14} className="text-emerald-400" aria-label={`Catalogo: ${p.catalogo_nombre || p.catalogo_codigo}`} />
                               ) : (
-                                <AlertTriangle size={12} className="text-amber-400" title="Sin coincidencia en catalogo" />
+                                <AlertTriangle size={12} className="text-amber-400" aria-label="Sin coincidencia en catalogo" />
                               )}
                             </div>
                             {/* Remove */}

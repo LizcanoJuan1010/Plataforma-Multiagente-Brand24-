@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { HeartPulse } from "lucide-react";
-import type { PatientFormData, AlergiaCreate, CondicionCreate, MedicamentoCreate } from "@/lib/salud/types";
+import type { PatientFormData, AlergiaCreate, CondicionCreate, MedicamentoCreate, ViaAdministracion } from "@/lib/salud/types";
 import {
   GRUPOS_SANGUINEOS_OPTIONS,
   FACTORES_RH_OPTIONS,
@@ -469,7 +469,7 @@ export default function StepClinico({ data, onChange, errors }: StepClinicoProps
                           ...updated[idx],
                           nombre: med.nombre,
                           ...(med.dosis ? { dosis: med.dosis } : {}),
-                          ...(med.via ? { via_administracion: med.via } : {}),
+                          ...(med.via ? { via_administracion: med.via as ViaAdministracion } : {}),
                           ...(med.frecuencia ? { frecuencia: med.frecuencia } : {}),
                         };
                         onChange({ medicamentos: updated });

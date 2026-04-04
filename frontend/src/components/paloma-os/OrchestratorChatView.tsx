@@ -587,7 +587,21 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
           </div>
         )}
 
-        {thinkingText && <ThinkingIndicator text={thinkingText} state={thinkingState} />}
+        {/* Thinking / Loading indicator — always visible while streaming */}
+        {isStreaming && (
+          thinkingText ? (
+            <ThinkingIndicator text={thinkingText} state={thinkingState} />
+          ) : (
+            <div className="flex items-center gap-3 px-4 py-3 text-sm">
+              <div className="flex gap-1 shrink-0">
+                <span className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce [animation-delay:0ms]" />
+                <span className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce [animation-delay:150ms]" />
+                <span className="w-2 h-2 bg-cyan-400 rounded-full animate-bounce [animation-delay:300ms]" />
+              </div>
+              <span className="text-slate-400 italic">Generando respuesta...</span>
+            </div>
+          )
+        )}
         <div ref={messagesEndRef} />
       </div>
       </div>

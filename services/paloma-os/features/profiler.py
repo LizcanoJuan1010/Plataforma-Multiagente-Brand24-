@@ -7,11 +7,14 @@ import json
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+import logging
 import yaml
 
 from features.activity_log import log_activity_start, log_activity_end
 from config import get_llm_client, MODEL_NAME, AGENTS_DIR
 from db import get_db
+
+logger = logging.getLogger("paloma.profiler")
 
 try:
     from core.tools import _web_search
@@ -194,6 +197,11 @@ class PoliticalProfiler:
 
         gathered = await asyncio.gather(*tasks, return_exceptions=True)
 
+        # Log any OSINT errors
+        for i, r in enumerate(gathered):
+            if isinstance(r, Exception):
+                logger.warning(f"[Profiler] OSINT task {i} failed for '{name}': {r}")
+
         # Parse results
         web_parts = []
         num_web = 3 if _web_search is not None else 0
@@ -303,13 +311,16 @@ class PoliticalProfiler:
                 return _sanitize_profile(profile)
 
             except (json.JSONDecodeError, KeyError) as e:
+                logger.warning(f"[Profiler] JSON parse error (attempt {attempt+1}): {e}")
                 if attempt == 0:
                     # Retry with more explicit instruction (use local var, don't mutate instance prompt)
                     user_message += "\n\nIMPORTANTE: Responde UNICAMENTE con JSON valido. Sin texto antes o despues del JSON."
                     continue
                 # Return defaults on second failure
+                logger.error(f"[Profiler] LLM JSON failed after 2 attempts for {politician_data.get('name', '?')}")
                 return dict(_DEFAULT_PROFILE)
-            except Exception:
+            except Exception as e:
+                logger.error(f"[Profiler] LLM call failed for {politician_data.get('name', '?')}: {e}", exc_info=True)
                 return dict(_DEFAULT_PROFILE)
 
     # ---- Cache (MongoDB primary, JSON fallback) ----
@@ -337,17 +348,20 @@ class PoliticalProfiler:
         now = datetime.now(timezone.utc).isoformat()
         profile["record_id"] = record_id
         profile["updated_at"] = now
-        if "created_at" not in profile:
-            profile["created_at"] = now
 
         db = get_db()
         if db is not None:
+            # Remove created_at from $set to avoid conflict with $setOnInsert
+            set_data = {k: v for k, v in profile.items() if k != "created_at"}
             await db["profiles"].update_one(
                 {"record_id": record_id},
-                {"$set": profile, "$setOnInsert": {"created_at": now}},
+                {"$set": set_data, "$setOnInsert": {"created_at": now}},
                 upsert=True,
             )
             return
+
+        if "created_at" not in profile:
+            profile["created_at"] = now
 
         # JSON fallback
         PROFILES_DIR.mkdir(exist_ok=True)
@@ -377,6 +391,7 @@ class PoliticalProfiler:
 
         # Run the pipeline
         name = politician_data.get("name", "unknown")
+        logger.info(f"[Profiler] Generating profile for '{name}' (record_id={record_id})")
         aid = await log_activity_start(
             "profiler", "Political Profiler", "profile_generate",
             {"record_id": record_id, "name": name},
@@ -389,7 +404,10 @@ class PoliticalProfiler:
                 party=politician_data.get("party", ""),
             )
             profile = await self.analyze_with_llm(osint_data, politician_data)
-            await self.save_profile(record_id, profile)
+            try:
+                await self.save_profile(record_id, profile)
+            except Exception as save_err:
+                logger.error(f"[Profiler] Failed to save profile for '{name}': {save_err}")
             profile["record_id"] = record_id
             profile["_cached"] = False
             await log_activity_end(aid, "success", {
@@ -398,6 +416,7 @@ class PoliticalProfiler:
             })
             return profile
         except Exception as e:
+            logger.error(f"[Profiler] Pipeline failed for '{name}': {e}", exc_info=True)
             await log_activity_end(aid, "error", error=str(e))
             return {
                 **_DEFAULT_PROFILE,
@@ -423,7 +442,10 @@ class PoliticalProfiler:
                 party=politician_data.get("party", ""),
             )
             profile = await self.analyze_with_llm(osint_data, politician_data)
-            await self.save_profile(record_id, profile)
+            try:
+                await self.save_profile(record_id, profile)
+            except Exception as save_err:
+                logger.error(f"[Profiler] Failed to save profile for '{name}': {save_err}")
             profile["record_id"] = record_id
             profile["_cached"] = False
             await log_activity_end(aid, "success", {
@@ -432,6 +454,7 @@ class PoliticalProfiler:
             })
             return profile
         except Exception as e:
+            logger.error(f"[Profiler] Pipeline failed for '{name}': {e}", exc_info=True)
             await log_activity_end(aid, "error", error=str(e))
             return {
                 **_DEFAULT_PROFILE,

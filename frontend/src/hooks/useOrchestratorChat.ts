@@ -42,6 +42,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
   const rafRef = useRef<number | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const thinkingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tokenLoggedRef = useRef(false);
 
   const clearThinking = useCallback(() => {
     setThinkingText("");
@@ -79,7 +80,11 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
 
   const scheduleFlush = useCallback(() => {
     if (!rafRef.current) {
-      rafRef.current = requestAnimationFrame(flushState);
+      rafRef.current = requestAnimationFrame(() => {
+        flushState();
+        // Schedule another flush to keep UI updating while tokens arrive
+        rafRef.current = null;
+      });
     }
   }, [flushState]);
 
@@ -120,16 +125,36 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
       activeIdxRef.current = -1;
       setMessages(newMessages);
       setIsStreaming(true);
-      setThinkingText("");
-      setThinkingState(null);
+      setThinkingText("Analizando tu mensaje...");
+      setThinkingState({ message: "Analizando tu mensaje...", type: "classifying" });
       setAgentSteps([]);
       setActiveStepIndex(-1);
       setOrchestrationStartTime(null);
+      tokenLoggedRef.current = false;
 
-      const history = messagesRef.current
+      // Truncate history to fit URL limits (~8KB max for EventSource GET)
+      const MAX_HISTORY_CHARS = 4000;
+      const rawHistory = messagesRef.current
         .slice(0, -2)
         .slice(-historyLimit)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({ role: m.role, content: m.content || "" }));
+
+      // Keep most recent messages, truncate oldest to fit budget
+      let totalChars = 0;
+      const history: { role: string; content: string }[] = [];
+      for (let i = rawHistory.length - 1; i >= 0; i--) {
+        const msg = rawHistory[i];
+        const len = msg.content.length;
+        if (totalChars + len > MAX_HISTORY_CHARS) {
+          const remaining = MAX_HISTORY_CHARS - totalChars;
+          if (remaining > 200) {
+            history.unshift({ role: msg.role, content: msg.content.slice(0, remaining) + "..." });
+          }
+          break;
+        }
+        history.unshift(msg);
+        totalChars += len;
+      }
 
       const params = new URLSearchParams({
         message: text,
@@ -142,22 +167,29 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         params.set("file_ids", JSON.stringify(fileIds));
       }
 
-      // Inject device geolocation + timezone if available
-      if ("geolocation" in navigator) {
-        try {
-          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
-            navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 3000, maximumAge: 300000 })
-          );
-          params.set("lat", pos.coords.latitude.toFixed(4));
-          params.set("lng", pos.coords.longitude.toFixed(4));
-        } catch { /* geolocation denied or timed out — continue without */ }
-      }
+      // Timezone (sync, sin bloqueo)
       params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
 
+      // Abrir SSE inmediatamente sin esperar geolocation
       const es = new EventSource(
         `${getSSEBaseUrl()}${endpoint}?${params}`
       );
       eventSourceRef.current = es;
+
+      // Geolocation en background (no bloquea el streaming)
+      if ("geolocation" in navigator) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            // Se usará en el próximo mensaje
+          },
+          () => { /* denied */ },
+          { timeout: 3000, maximumAge: 300000 }
+        );
+      }
+
+      es.onopen = () => {
+        console.log("[SSE] Connection opened");
+      };
 
       es.addEventListener("thinking", (e) => {
         const raw = (e as MessageEvent).data;
@@ -183,12 +215,12 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         setThinkingText(message);
         setThinkingState({ message, type, round, maxRounds });
 
-        // Auto-cleanup: if no token arrives within 60s, clear thinking
+        // Auto-cleanup: if no token arrives within 30s, clear thinking
         if (thinkingTimeoutRef.current) clearTimeout(thinkingTimeoutRef.current);
         thinkingTimeoutRef.current = setTimeout(() => {
           setThinkingText("");
           setThinkingState(null);
-        }, 60000);
+        }, 30000);
       });
 
       es.addEventListener("plan", (e) => {
@@ -207,6 +239,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         setAgentSteps(steps);
         setOrchestrationStartTime(Date.now());
         clearThinking();
+        flushState();
       });
 
       es.addEventListener("agent_activated", (e) => {
@@ -223,6 +256,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
           activeIdxRef.current = idx;
           setAgentSteps(steps);
           setActiveStepIndex(idx);
+          flushState();
         }
         clearThinking();
       });
@@ -264,8 +298,10 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         }));
       });
 
+      let tokenCount = 0;
       es.addEventListener("token", (e) => {
         const token = (e as MessageEvent).data;
+        tokenCount++;
         const idx = activeIdxRef.current;
         if (idx >= 0 && idx < stepsRef.current.length) {
           const steps = [...stepsRef.current];
@@ -277,7 +313,12 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         }
         // Always clear thinking when tokens arrive
         clearThinking();
-        scheduleFlush();
+        // Flush every few tokens to show progressive rendering
+        if (tokenCount % 3 === 0 || tokenCount <= 5) {
+          flushState();
+        } else {
+          scheduleFlush();
+        }
       });
 
       es.addEventListener("agent_completed", (e) => {

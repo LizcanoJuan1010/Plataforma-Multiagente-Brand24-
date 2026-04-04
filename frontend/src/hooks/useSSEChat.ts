@@ -74,11 +74,28 @@ export function useSSEChat({ agentId, historyLimit = 20 }: UseSSEChatOptions) {
       setThinkingText("");
       setToolPipeline([]);
 
-      // Build history (exclude the new user message and empty assistant)
-      const history = messagesRef.current
+      // Build history, truncated to fit URL limits (~8KB max for EventSource GET)
+      const MAX_HISTORY_CHARS = 4000;
+      const rawHistory = messagesRef.current
         .slice(0, -2)
         .slice(-historyLimit)
-        .map((m) => ({ role: m.role, content: m.content }));
+        .map((m) => ({ role: m.role, content: m.content || "" }));
+
+      let totalChars = 0;
+      const history: { role: string; content: string }[] = [];
+      for (let i = rawHistory.length - 1; i >= 0; i--) {
+        const msg = rawHistory[i];
+        const len = msg.content.length;
+        if (totalChars + len > MAX_HISTORY_CHARS) {
+          const remaining = MAX_HISTORY_CHARS - totalChars;
+          if (remaining > 200) {
+            history.unshift({ role: msg.role, content: msg.content.slice(0, remaining) + "..." });
+          }
+          break;
+        }
+        history.unshift(msg);
+        totalChars += len;
+      }
 
       const params = new URLSearchParams({
         agent_id: agentId,
