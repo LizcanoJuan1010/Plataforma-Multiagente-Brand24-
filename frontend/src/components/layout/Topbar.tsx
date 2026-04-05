@@ -1,7 +1,7 @@
 "use client";
 
 import { useSession, signOut } from "next-auth/react";
-import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User } from "lucide-react";
+import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User, LifeBuoy } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { SmartSearch } from "./SmartSearch";
@@ -251,6 +251,13 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
         </h2>
 
         <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => window.dispatchEvent(new Event("fab:toggle"))}
+            className="p-2 text-slate-400 hover:text-cyan-400 transition-colors rounded-lg hover:bg-white/10"
+            title="Ayuda"
+          >
+            <LifeBuoy size={18} strokeWidth={2} />
+          </button>
           {renderBell(18)}
           {/* Profile avatar with dropdown */}
           <div className="relative" ref={profileMenuRef}>
@@ -336,6 +343,13 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
         <SmartSearch />
 
         <div className="flex items-center space-x-3">
+          <button
+            onClick={() => window.dispatchEvent(new Event("fab:toggle"))}
+            className="p-2.5 text-gray-400 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-cyan-400 transition-all bg-gray-50 dark:bg-[#162036] rounded-xl hover:bg-campaign-primary/5 dark:hover:bg-cyan-500/10 border border-transparent dark:border-[#1e3054]"
+            title="Ayuda y soporte"
+          >
+            <LifeBuoy size={20} strokeWidth={2} />
+          </button>
           {renderBell()}
 
           <div className="relative" ref={profileMenuRef}>

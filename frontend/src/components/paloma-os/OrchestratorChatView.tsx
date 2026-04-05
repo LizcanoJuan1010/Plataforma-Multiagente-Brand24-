@@ -12,11 +12,12 @@ import { PlanProgressBar } from "./PlanProgressBar";
 import { HistoryPanel } from "./HistoryPanel";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import {
-  FileAttachmentButton,
   FilePreviewList,
   DropZone,
   MessageFileChips,
 } from "./FileAttachment";
+import { ChatPlusMenu, getDefaultFilters, hasActiveFilters, DIVISIONS, KNOWLEDGE_BASES } from "./ChatPlusMenu";
+import type { ChatFilters } from "./ChatPlusMenu";
 
 // ─── Tool Icons (from ToolPipeline.tsx) ───
 
@@ -115,7 +116,7 @@ function AgentPipelineCard({
       }`}
     >
       <div
-        className="rounded-xl border overflow-hidden"
+        className="rounded-xl border overflow-hidden min-w-0"
         style={{
           borderColor: `${step.agent_color}30`,
           backgroundColor: `${step.agent_color}08`,
@@ -167,7 +168,7 @@ function AgentPipelineCard({
 
         {/* Response */}
         {step.response && (
-          <div className="px-4 py-3 border-t" style={{ borderColor: `${step.agent_color}15` }}>
+          <div className="px-4 py-3 border-t min-w-0 overflow-hidden" style={{ borderColor: `${step.agent_color}15` }}>
             {!isLast && step.status === "completed" ? (
               <CollapsibleResponse
                 response={step.response}
@@ -177,7 +178,7 @@ function AgentPipelineCard({
                 tools={step.tools}
               />
             ) : (
-              <div className="chat-prose chat-message-content">
+              <div className="chat-prose chat-message-content min-w-0 overflow-hidden">
                 <MarkdownRenderer>{step.response}</MarkdownRenderer>
                 {showCursor && <TypingCursor />}
               </div>
@@ -266,8 +267,8 @@ function CollapsibleResponse({
         </svg>
       </button>
       {expanded && (
-        <div className="mt-3 pt-3 border-t" style={{ borderColor: `${agentColor}15` }}>
-          <div className="chat-prose chat-message-content">
+        <div className="mt-3 pt-3 border-t min-w-0 overflow-hidden" style={{ borderColor: `${agentColor}15` }}>
+          <div className="chat-prose chat-message-content min-w-0 overflow-hidden">
             <MarkdownRenderer>{response}</MarkdownRenderer>
           </div>
         </div>
@@ -305,6 +306,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
   const [inputText, setInputText] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [chatFilters, setChatFilters] = useState<ChatFilters>(getDefaultFilters());
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
@@ -444,7 +446,9 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
     const fileAttachments = getFileAttachments();
     setInputText("");
     userScrolledRef.current = false;
-    sendMessage(text, fileIds, fileAttachments);
+    // Pass filters only if user has customized them
+    const activeFilterPayload = hasActiveFilters(chatFilters) ? chatFilters : undefined;
+    sendMessage(text, fileIds, fileAttachments, activeFilterPayload);
     clearFiles();
   };
 
@@ -465,8 +469,8 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
   return (
     <DropZone onDrop={addFiles} disabled={isStreaming || !canAttachMore}>
       {/* Header */}
-      <div className="shrink-0 border-b border-[#1e3054] bg-[#0B1120]">
-        <div className="max-w-3xl mx-auto flex items-center justify-between px-5 py-3">
+      <div className="shrink-0 border-b border-[#1e3054] bg-[#0B1120] min-w-0">
+        <div className="max-w-3xl mx-auto flex items-center justify-between px-4 sm:px-5 py-3 min-w-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-cyan-500/30">
               <Zap size={14} className="text-cyan-400" />
@@ -505,9 +509,9 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto"
+        className="flex-1 overflow-y-auto overflow-x-hidden min-w-0"
       >
-      <div className="max-w-3xl mx-auto w-full px-5 py-4 space-y-5">
+      <div className="max-w-3xl mx-auto w-full px-4 sm:px-5 py-4 space-y-5 min-w-0">
         {messages.length === 0 && !isStreaming && (
           <div className="flex items-center justify-center h-full">
             <div className="text-center max-w-md">
@@ -542,9 +546,9 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
         {messages.map((msg, i) => {
           if (msg.role === "user") {
             return (
-              <div key={i} className="flex justify-end">
-                <div className="max-w-[80%] px-4 py-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/20">
-                  <p className="text-sm text-white whitespace-pre-wrap">{msg.content}</p>
+              <div key={i} className="flex justify-end min-w-0">
+                <div className="max-w-[80%] px-4 py-3 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 min-w-0">
+                  <p className="text-sm text-white whitespace-pre-wrap break-words">{msg.content}</p>
                   {msg.files && <MessageFileChips files={msg.files} />}
                 </div>
               </div>
@@ -607,19 +611,21 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
       </div>
 
       {/* Input */}
-      <div className="shrink-0 px-5 py-3 pb-28 lg:pb-3 border-t border-[#1e3054] bg-[#0B1120]">
-        <div className="max-w-3xl mx-auto space-y-2">
+      <div className="shrink-0 px-4 sm:px-5 py-3 pb-3 border-t border-[#1e3054] bg-[#0B1120] min-w-0">
+        <div className="max-w-3xl mx-auto space-y-2 min-w-0">
           {/* File previews */}
           {hasFiles && (
             <FilePreviewList files={uploadedFiles} onRemove={removeFile} />
           )}
 
           {/* Input row */}
-          <div className="flex items-end gap-2">
-            <FileAttachmentButton
+          <div className="flex items-end gap-2 min-w-0">
+            <ChatPlusMenu
               onFilesSelected={addFiles}
               disabled={isStreaming}
               canAttachMore={canAttachMore}
+              filters={chatFilters}
+              onFiltersChange={setChatFilters}
             />
             <textarea
               value={inputText}
@@ -628,7 +634,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
               onPaste={handlePaste}
               placeholder="Pregunta lo que necesites..."
               rows={1}
-              className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 resize-none max-h-32"
+              className="flex-1 min-w-0 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 resize-none max-h-32"
               style={{ minHeight: "44px" }}
             />
             <button
@@ -639,6 +645,23 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
               <Send size={16} />
             </button>
           </div>
+
+          {/* Active filter chips */}
+          {hasActiveFilters(chatFilters) && (
+            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+              <span className="text-[10px] text-violet-400 font-medium">Filtros:</span>
+              {chatFilters.agentDivisions.length < DIVISIONS.length && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-300 border border-violet-500/20">
+                  {chatFilters.agentDivisions.length} divisiones
+                </span>
+              )}
+              {chatFilters.knowledgeBases.length < KNOWLEDGE_BASES.length && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                  {chatFilters.knowledgeBases.length} fuentes KB
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

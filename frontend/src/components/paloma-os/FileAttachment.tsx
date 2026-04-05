@@ -206,7 +206,7 @@ export function DropZone({ onDrop, disabled, children }: DropZoneProps) {
 
   return (
     <div
-      className="relative flex-1 flex flex-col"
+      className="relative flex-1 flex flex-col min-w-0 w-full overflow-hidden"
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}

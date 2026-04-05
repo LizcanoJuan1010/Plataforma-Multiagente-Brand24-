@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Database,
   Globe,
+  Settings,
 } from "lucide-react";
 import type { RAGDocument, RAGStats, AgenteIA } from "@/lib/salud/rag-types";
 import { RAG_CATEGORIAS, RAG_AGENTES } from "@/lib/salud/rag-types";
@@ -23,8 +24,9 @@ import DocumentDetailModal from "@/components/salud/rag/DocumentDetailModal";
 import RAGQueryPanel from "@/components/salud/rag/RAGQueryPanel";
 import KnowledgeBaseStats from "@/components/salud/rag/KnowledgeBaseStats";
 import SourcesPanel from "@/components/salud/rag/SourcesPanel";
+import ChatConfigPanel from "@/components/inteligencia/ChatConfigPanel";
 
-type TabKey = "documentos" | "consultar" | "fuentes";
+type TabKey = "documentos" | "consultar" | "fuentes" | "config";
 
 export default function BaseConocimientoPage() {
   const [tab, setTab] = useState<TabKey>("documentos");
@@ -119,6 +121,7 @@ export default function BaseConocimientoPage() {
     { key: "documentos", label: "Documentos", icon: BookOpen },
     { key: "consultar", label: "Consultar IA", icon: Bot },
     { key: "fuentes", label: "Fuentes", icon: Globe },
+    { key: "config", label: "Config Chat", icon: Settings },
   ];
 
   return (
@@ -390,9 +393,11 @@ export default function BaseConocimientoPage() {
             </div>
           ) : tab === "consultar" ? (
             <RAGQueryPanel />
-          ) : (
-            /* Fuentes tab */
+          ) : tab === "fuentes" ? (
             <SourcesPanel />
+          ) : (
+            /* Config Chat tab */
+            <ChatConfigPanel />
           )}
         </div>
       </div>

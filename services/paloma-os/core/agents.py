@@ -129,6 +129,9 @@ class AgentOrchestrator:
         self._kb: str = ""
         self._classification_prompt: str = ""
         self._fallback_agent: str = fallback_agent or DEFAULT_FALLBACK_AGENT
+        self._active_kb_filter: list[str] | None = None  # Filtro activo de KB por request
+        self._active_roles_context: list[str] | None = None  # Roles profesionales activos
+        self._active_rag_categories: list[str] | None = None  # Categorias RAG activas
 
     def load_agents(self, agents_dir: "Path | None" = None) -> None:
         """Carga todos los archivos YAML de agentes y la KB."""
@@ -180,37 +183,49 @@ class AgentOrchestrator:
                 ordered[div_id] = grouped[div_id]
         return ordered
 
-    def _build_classification_prompt(self) -> str:
-        """Construye el prompt de clasificacion multi-agente (cacheado)."""
+    def _build_classification_prompt(self, allowed_divisions: list[str] | None = None) -> str:
+        """Construye el prompt de clasificacion multi-agente, opcionalmente filtrado por divisiones."""
         lines = []
         for agent in self._agents.values():
-            tools_str = ", ".join(agent.tools[:5]) if agent.tools else "ninguna"
+            # Filtrar por divisiones si se especificaron
+            if allowed_divisions and agent.division not in allowed_divisions:
+                continue
+            # Mostrar TODAS las herramientas para que el clasificador sepa las capacidades completas
+            tools_str = ", ".join(agent.tools) if agent.tools else "ninguna"
             lines.append(
                 f"- {agent.id}: {agent.name} ({agent.agent_type}) — "
                 f"{agent.description} [tools: {tools_str}]"
             )
         catalog = "\n".join(lines)
         return (
-            "Eres un planificador de tareas experto para una plataforma de inteligencia politica. "
-            "Dado el mensaje del usuario, crea un PLAN OPTIMO de agentes que MAXIMICE la calidad de la respuesta.\n\n"
+            "Eres un orquestador experto de IA multiagente. Tu trabajo es crear el PLAN OPTIMO "
+            "de agentes para completar la tarea del usuario con la mayor calidad posible.\n\n"
             "REGLAS DE PLANIFICACION:\n"
-            "1. Para preguntas simples, informativas o de un solo dominio: usa SOLO 1 agente\n"
-            "2. Para tareas que combinan investigacion + creacion: usa 2-3 agentes en secuencia\n"
-            "3. Orden OBLIGATORIO: investigacion/analisis PRIMERO, luego creacion/accion\n"
-            "4. Cada agente recibe los resultados del anterior como contexto\n"
-            "5. La 'task' debe ser una instruccion CLARA, ESPECIFICA y ACCIONABLE para ese agente\n"
-            "6. Maximo 3 agentes por plan\n"
-            "7. Si el plan incluye agentes 'creative' (contenido, video, ads), "
-            "asegurate de que un agente 'analytical' investigue PRIMERO\n"
-            "8. Si la pregunta involucra datos criticos (legal, fiscal, crisis), "
-            "incluye un agente de verificacion (reality_checker o legal_compliance_checker)\n\n"
-            "ESTRATEGIAS COMUNES DE ALTA CALIDAD:\n"
-            "- Crear contenido: trend_researcher o deep_researcher -> content_writer\n"
-            "- Analizar candidato: political_profiler o social_media_radar -> analyst_reporter\n"
-            "- Planear video: trend_researcher -> video_director\n"
-            "- Verificar informacion: deep_researcher -> reality_checker\n"
-            "- Estrategia: social_media_radar -> cerebro_central\n"
-            "- Crisis: social_media_radar -> crisis_predictor -> incident_response_commander\n\n"
+            "1. Analiza la tarea y determina que CAPACIDADES se necesitan (investigar, crear, generar imagenes, analizar, etc.)\n"
+            "2. Selecciona los agentes que tienen las HERRAMIENTAS CORRECTAS para esas capacidades\n"
+            "3. Para tareas complejas: usa 2-3 agentes en SECUENCIA donde cada uno aporta su especialidad\n"
+            "4. Orden: investigacion/analisis PRIMERO → creacion/generacion DESPUES\n"
+            "5. Cada agente recibe el resultado del anterior como contexto para hacer su trabajo mejor\n"
+            "6. La 'task' debe ser una instruccion CLARA y ACCIONABLE para ese agente especifico\n"
+            "7. Maximo 3 agentes por plan\n"
+            "8. NUNCA uses platform_guide para tareas creativas, de analisis o generacion\n"
+            "9. Si la tarea requiere datos criticos (legal, fiscal), incluye un agente de verificacion\n\n"
+            "CAPACIDADES ESPECIALES DE GENERACION:\n"
+            "- generate_image: genera imagenes con IA (Flux/DALL-E) — SOLO video_director y content_writer la tienen\n"
+            "- generate_video_scenes: genera storyboard con imagenes por escena — SOLO video_director la tiene\n"
+            "- Si el usuario pide GENERAR/CREAR/HACER una imagen, caricatura, video, thumbnail, meme, etc. "
+            "→ OBLIGATORIO usar video_director (o content_writer si es para post)\n\n"
+            "ESTRATEGIAS DE ALTA CALIDAD:\n"
+            "- Generar imagen/caricatura: political_profiler o deep_researcher → video_director (generate_image)\n"
+            "- Crear video: trend_researcher → video_director (generate_video_scenes)\n"
+            "- Crear contenido con imagen: deep_researcher → content_writer (generate_image)\n"
+            "- Analizar candidato: political_profiler → analyst_reporter\n"
+            "- Investigar tema: deep_researcher (solo, o → reality_checker para verificar)\n"
+            "- Estrategia: social_media_radar → cerebro_central\n"
+            "- Crisis: social_media_radar → crisis_predictor → incident_response_commander\n"
+            "- Crear contenido escrito: trend_researcher → content_writer\n"
+            "- Planear video completo: trend_researcher → video_director\n"
+            "- Preguntas sobre la plataforma: platform_guide (SOLO para esto)\n\n"
             f"AGENTES DISPONIBLES:\n{catalog}\n\n"
             "Responde UNICAMENTE con un JSON array valido, sin texto adicional:\n"
             '[{"agent_id": "<id>", "task": "<instruccion especifica para este agente>"}]'
@@ -218,10 +233,16 @@ class AgentOrchestrator:
 
     async def classify_intent(
         self, user_message: str, history: list[dict] | None = None,
+        allowed_divisions: list[str] | None = None,
     ) -> list[dict]:
         """Clasifica el intent y retorna un plan de agentes [{agent_id, task}]."""
+        # Usar prompt filtrado si hay divisiones especificas
+        if allowed_divisions:
+            prompt = self._build_classification_prompt(allowed_divisions)
+        else:
+            prompt = self._classification_prompt
         messages = [
-            {"role": "system", "content": self._classification_prompt},
+            {"role": "system", "content": prompt},
         ]
         for msg in (history or [])[-3:]:
             messages.append({"role": msg["role"], "content": msg["content"]})
@@ -267,15 +288,26 @@ class AgentOrchestrator:
         user_message: str,
         history: list[dict] | None = None,
         file_context: list[dict] | None = None,
+        agent_divisions: list[str] | None = None,
+        kb_filter: list[str] | None = None,
+        roles_context: list[str] | None = None,
+        rag_categories: list[str] | None = None,
+        generation_caps: list[str] | None = None,
     ) -> AsyncGenerator[dict, None]:
         """
         Chat unificado con pipeline multi-agente.
         Clasifica el intent, crea un plan de 1-3 agentes,
         y los ejecuta en secuencia pasando contexto acumulado.
         Soporta archivos adjuntos via file_context.
+        Soporta filtros de divisiones, KB, roles y categorias RAG.
         """
         yield {"event": "thinking", "data": json.dumps({"message": "Analizando tu mensaje...", "type": "classifying"})}
         await asyncio.sleep(0)  # Flush SSE inmediato
+
+        # Guardar filtros para usarlos en _build_system_prompt
+        self._active_kb_filter = kb_filter
+        self._active_roles_context = roles_context
+        self._active_rag_categories = rag_categories
 
         # Construir mensaje enriquecido con archivos adjuntos
         file_preamble = ""
@@ -289,7 +321,33 @@ class AgentOrchestrator:
             file_names = ", ".join(f.get("original_name", "archivo") for f in file_context)
             classification_message = f"[Archivos adjuntos: {file_names}] {user_message}"
 
-        plan = await self.classify_intent(classification_message, history)
+        # Inyectar contexto de roles profesionales en el mensaje de clasificacion
+        if roles_context:
+            roles_str = "\n".join(roles_context)
+            classification_message = (
+                f"[PERFILES PROFESIONALES ACTIVOS - el usuario ha seleccionado estos roles. "
+                f"Prioriza agentes que mejor cumplan estos perfiles:\n{roles_str}]\n\n{classification_message}"
+            )
+
+        # Inyectar categorias RAG si el usuario filtro
+        if rag_categories:
+            cats_str = ", ".join(rag_categories)
+            classification_message = (
+                f"[CATEGORIAS RAG ACTIVAS: {cats_str} — si el agente tiene herramienta rag_search, "
+                f"debe filtrar por estas categorias]\n\n{classification_message}"
+            )
+
+        # Inyectar capacidades de generacion
+        if generation_caps:
+            caps_str = ", ".join(generation_caps)
+            classification_message = (
+                f"[CAPACIDADES DE GENERACION ACTIVAS: {caps_str} — el usuario tiene habilitada "
+                f"la generacion de contenido visual. Si la tarea involucra crear imagenes o videos, "
+                f"PRIORIZA agentes con herramientas generate_image o generate_video_scenes "
+                f"(como video_director o content_writer).]\n\n{classification_message}"
+            )
+
+        plan = await self.classify_intent(classification_message, history, agent_divisions)
         total_steps = len(plan)
 
         # Emitir plan completo
@@ -379,6 +437,11 @@ class AgentOrchestrator:
                     "agent_name": agent.name,
                 })}
 
+        # Limpiar filtros despues de completar el stream
+        self._active_kb_filter = None
+        self._active_roles_context = None
+        self._active_rag_categories = None
+
     async def _build_system_prompt(self, agent: AgentDefinition) -> str:
         """
         Construye el system prompt completo:
@@ -387,10 +450,15 @@ class AgentOrchestrator:
         parts = []
 
         # 1. Knowledge base SELECTIVA (solo archivos relevantes para este agente)
+        # Aplicar filtro de KB del usuario si existe
+        kb_filter = self._active_kb_filter
         if agent.knowledge_files:
             kb_parts = []
             kb_dir = DOCS_DIR / "knowledge_base"
             for fname in agent.knowledge_files:
+                # Si hay filtro de KB activo, solo cargar archivos permitidos
+                if kb_filter and fname not in kb_filter:
+                    continue
                 fpath = kb_dir / fname
                 if fpath.exists():
                     kb_parts.append(fpath.read_text(encoding="utf-8", errors="replace"))
@@ -401,10 +469,24 @@ class AgentOrchestrator:
                 )
         elif self._kb:
             # Fallback: cargar toda la KB si no hay archivos especificos definidos
-            parts.append(
-                "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
-                + self._kb
-            )
+            if kb_filter:
+                # Cargar solo los archivos permitidos por el filtro
+                kb_parts = []
+                kb_dir = DOCS_DIR / "knowledge_base"
+                for fname in kb_filter:
+                    fpath = kb_dir / fname
+                    if fpath.exists():
+                        kb_parts.append(fpath.read_text(encoding="utf-8", errors="replace"))
+                if kb_parts:
+                    parts.append(
+                        "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
+                        + "\n\n".join(kb_parts)
+                    )
+            else:
+                parts.append(
+                    "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
+                    + self._kb
+                )
 
         # 2. Fecha y hora actual
         from datetime import datetime
@@ -458,6 +540,15 @@ class AgentOrchestrator:
                 "Usala cuando encuentres: hallazgos clave, datos relevantes, decisiones estrategicas, "
                 "o alertas importantes. NO guardes informacion trivial ni repitas memorias existentes. "
                 "Se selectivo y conciso."
+            )
+
+        # 11. Contexto de roles profesionales (del frontend)
+        if self._active_roles_context:
+            roles_str = "\n".join(self._active_roles_context)
+            parts.append(
+                f"PERFILES PROFESIONALES ACTIVOS (el usuario espera respuestas alineadas con estos roles):\n{roles_str}\n"
+                "Adapta tu tono, profundidad y enfoque a estos perfiles. Si tu funcion como agente no "
+                "coincide con ningun perfil activo, responde de forma general y util."
             )
 
         # 6. Instrucciones de herramientas

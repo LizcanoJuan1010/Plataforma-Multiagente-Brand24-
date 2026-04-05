@@ -14,7 +14,7 @@ export default function PalomaOSLayout({ children }: { children: React.ReactNode
       <Sidebar isOpen={isSidebarOpen} setIsOpen={setIsSidebarOpen} collapsed={sidebarCollapsed} />
       <div className={`flex flex-col flex-1 h-screen relative w-full overflow-hidden ${sidebarCollapsed ? "lg:ml-0" : "lg:ml-64"}`}>
         <Topbar onMenuToggle={() => setIsSidebarOpen(true)} sidebarCollapsed={sidebarCollapsed} onSidebarToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
-        <main className="flex-1 overflow-hidden">
+        <main className="flex-1 overflow-hidden pb-[var(--bottom-nav-h,0px)] lg:pb-0">
           {children}
         </main>
       </div>

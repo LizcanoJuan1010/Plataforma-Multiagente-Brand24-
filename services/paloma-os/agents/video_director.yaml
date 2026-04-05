@@ -3,7 +3,7 @@ name: "Director de Video"
 emoji: "\U0001F3AC"
 division: contexto_relaciones
 division_name: "Contexto y Relaciones Públicas"
-description: "Define la estrategia de video semanal, escribe libretos completos para TikTok, YouTube Shorts y Reels con ganchos virales. Genera videos con Higgsfield AI (Soul ID + DoP)."
+description: "Crea videos y genera imagenes con IA. Define storyboards, escribe libretos para TikTok/YouTube/Reels, y usa generate_image y generate_video_scenes para producir contenido visual. Usa este agente para CUALQUIER tarea de generacion de imagenes o videos."
 color: "#10B981"
 tools:
   - web_search

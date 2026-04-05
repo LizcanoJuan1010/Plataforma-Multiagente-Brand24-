@@ -12,6 +12,14 @@ import type {
   AgentCompletedPayload,
   FileAttachment,
 } from "@/types/paloma-os";
+// Generic filter interface — supports both ChatPlusMenu and profile-based filters
+interface GenericFilters {
+  agentDivisions?: string[];
+  knowledgeBases?: string[];
+  roles?: string[];
+  ragCategories?: string[];
+  generation?: string[];
+}
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 
 interface UseOrchestratorChatOptions {
@@ -101,7 +109,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
   );
 
   const sendMessage = useCallback(
-    async (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = []) => {
+    async (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = [], filters?: GenericFilters) => {
       if (!text.trim() || isStreaming) return;
 
       if (eventSourceRef.current) {
@@ -169,6 +177,15 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
 
       // Timezone (sync, sin bloqueo)
       params.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+      // Filtros de agentes, base de conocimiento, roles y RAG
+      if (filters) {
+        if (filters.agentDivisions?.length) params.set("agent_divisions", JSON.stringify(filters.agentDivisions));
+        if (filters.knowledgeBases?.length) params.set("kb_filter", JSON.stringify(filters.knowledgeBases));
+        if (filters.roles?.length) params.set("roles_context", JSON.stringify(filters.roles));
+        if (filters.ragCategories?.length) params.set("rag_categories", JSON.stringify(filters.ragCategories));
+        if (filters.generation?.length) params.set("generation_caps", JSON.stringify(filters.generation));
+      }
 
       // Abrir SSE inmediatamente sin esperar geolocation
       const es = new EventSource(

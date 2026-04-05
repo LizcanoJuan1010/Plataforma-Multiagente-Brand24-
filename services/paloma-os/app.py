@@ -601,10 +601,20 @@ async def orchestrator_stream(
     history: str = Query("[]"),
     file_ids: str = Query("[]"),
     user_id: str = Query("default"),
+    agent_divisions: str = Query("[]"),
+    kb_filter: str = Query("[]"),
+    roles_context: str = Query("[]"),
+    rag_categories: str = Query("[]"),
+    generation_caps: str = Query("[]"),
 ):
     """Chat unificado: clasifica el intent y rutea al agente correcto."""
     parsed_history = json.loads(history)
     parsed_file_ids = json.loads(file_ids)
+    parsed_agent_divisions = json.loads(agent_divisions) if agent_divisions != "[]" else None
+    parsed_kb_filter = json.loads(kb_filter) if kb_filter != "[]" else None
+    parsed_roles = json.loads(roles_context) if roles_context != "[]" else None
+    parsed_rag_cats = json.loads(rag_categories) if rag_categories != "[]" else None
+    parsed_gen_caps = json.loads(generation_caps) if generation_caps != "[]" else None
 
     # Cargar contexto de archivos adjuntos
     file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
@@ -619,6 +629,11 @@ async def orchestrator_stream(
             user_message=message,
             history=parsed_history,
             file_context=file_context,
+            agent_divisions=parsed_agent_divisions,
+            kb_filter=parsed_kb_filter,
+            roles_context=parsed_roles,
+            rag_categories=parsed_rag_cats,
+            generation_caps=parsed_gen_caps,
         ):
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}

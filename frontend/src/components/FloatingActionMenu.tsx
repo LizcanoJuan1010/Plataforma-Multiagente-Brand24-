@@ -256,6 +256,13 @@ function FloatingActionMenuInner({
   const step = guideSteps[currentStep];
   const StepIcon = step.icon;
 
+  /* ---- Listen for external trigger (from Topbar help button) ---- */
+  useEffect(() => {
+    const handler = () => setIsExpanded((prev) => !prev);
+    window.addEventListener("fab:toggle", handler);
+    return () => window.removeEventListener("fab:toggle", handler);
+  }, []);
+
   /* ---- Effects ---- */
 
   // Scroll to bottom of AI chat
@@ -592,7 +599,7 @@ function FloatingActionMenuInner({
       {/* ============================================================ */}
       {/*  FAB Container                                                */}
       {/* ============================================================ */}
-      <div id="fab-menu-container" className="fixed bottom-28 lg:bottom-6 right-4 sm:right-6 z-40 flex flex-col items-center gap-3">
+      <div id="fab-menu-container" className="fixed top-14 lg:top-20 right-4 sm:right-6 z-40 flex flex-col items-end gap-2">
         {/* Sub-buttons (animate up from main button) */}
         <AnimatePresence>
           {isExpanded && !anyModalOpen && (
@@ -637,8 +644,8 @@ function FloatingActionMenuInner({
           )}
         </AnimatePresence>
 
-        {/* Main FAB button */}
-        {!anyModalOpen && (
+        {/* Main FAB button — hidden, triggered from Topbar help icon */}
+        {false && (
           <motion.button
             onClick={() => setIsExpanded((prev) => !prev)}
             className="w-14 h-14 rounded-full bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 text-white shadow-xl shadow-purple-500/30 hover:shadow-purple-500/50 hover:scale-105 transition-all duration-200 flex items-center justify-center border border-white/15"

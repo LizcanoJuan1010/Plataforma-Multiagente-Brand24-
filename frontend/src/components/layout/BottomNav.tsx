@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useEffect } from "react";
+import { useRef, useEffect, useState } from "react";
 import {
   LayoutDashboard,
   Landmark,
@@ -37,6 +37,8 @@ import {
   Database,
   DollarSign,
   ShoppingCart,
+  ChevronDown,
+  ChevronUp,
   type LucideIcon,
 } from "lucide-react";
 
@@ -106,12 +108,13 @@ const TABS: NavTab[] = [
     ],
   },
   {
-    href: "/paloma-os",
+    href: "/inteligencia/chat",
     icon: Brain,
     label: "Intel",
-    activePrefixes: ["/paloma-os", "/mapa-politico", "/predictor-crisis", "/agentes-control", "/agentes-juridicos", "/calendario", "/inteligencia"],
+    activePrefixes: ["/inteligencia", "/paloma-os", "/mapa-politico", "/predictor-crisis", "/agentes-control", "/agentes-juridicos", "/calendario"],
     subs: [
-      { href: "/paloma-os", icon: Bot, label: "Chat IA" },
+      { href: "/inteligencia/chat", icon: MessageSquareText, label: "Chat" },
+      { href: "/paloma-os", icon: Bot, label: "Agentes" },
       { href: "/paloma-os/neural-center", icon: Brain, label: "Neural" },
       { href: "/inteligencia/base-conocimiento", icon: BookOpen, label: "Base C." },
       { href: "/mapa-politico", icon: Globe, label: "Mapa" },
@@ -187,6 +190,8 @@ export function BottomNav() {
   const pathname = usePathname();
   const subsRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLDivElement>(null);
+  const [subsVisible, setSubsVisible] = useState(true);
 
   const activeTab = TABS.find((t) => isTabActive(t, pathname)) || TABS[0];
 
@@ -204,37 +209,94 @@ export function BottomNav() {
     if (el) el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
   }, [pathname]);
 
+  // Show subs when active tab changes
+  useEffect(() => {
+    setSubsVisible(true);
+  }, [activeTab.href]);
+
+  // Update CSS variable + main element padding in real time
+  useEffect(() => {
+    const updateHeight = () => {
+      if (!navRef.current) return;
+      const h = navRef.current.offsetHeight;
+      document.documentElement.style.setProperty("--bottom-nav-h", `${h}px`);
+      // Also directly update all main elements (for chat pages with fixed inputs)
+      document.querySelectorAll("main").forEach((el) => {
+        (el as HTMLElement).style.paddingBottom = `${h + 8}px`;
+      });
+    };
+    updateHeight();
+    // Re-measure multiple times during transition
+    const t1 = setTimeout(updateHeight, 100);
+    const t2 = setTimeout(updateHeight, 200);
+    const t3 = setTimeout(updateHeight, 350);
+    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+  }, [subsVisible, activeTab.href]);
+
   return (
-    <div className="fixed bottom-0 inset-x-0 z-50 lg:hidden">
-      {/* ---- Top row: submodules of active tab (horizontal scroll) ---- */}
+    <div ref={navRef} className="fixed bottom-0 inset-x-0 z-50 lg:hidden">
+      {/* ---- Top row: submodules of active tab (slide-animated) ---- */}
       {activeTab.subs.length > 1 && (
-        <div className="bg-[#0c1527]/98 backdrop-blur-2xl border-t border-[#1e3054]">
-          <div
-            ref={subsRef}
-            className="overflow-x-auto no-scrollbar py-1.5 px-2"
-          >
-            <div className="flex items-center justify-center gap-1 w-max min-w-full">
-              {activeTab.subs.map((sub) => {
-                const SubIcon = sub.icon;
-                const active = isSubActive(sub, pathname);
-                return (
-                  <Link
-                    key={sub.href}
-                    href={sub.href}
-                    data-active={active}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-all text-[11px] font-semibold ${
-                      active
-                        ? "bg-cyan-500/20 text-cyan-400"
-                        : "text-slate-500 active:bg-white/5 active:text-slate-300"
-                    }`}
-                  >
-                    <SubIcon size={14} strokeWidth={active ? 2.5 : 1.8} />
-                    <span>{sub.label}</span>
-                  </Link>
-                );
-              })}
+        <div
+          className="bg-[#0c1527]/98 backdrop-blur-2xl border-t border-[#1e3054] overflow-hidden transition-all duration-300 ease-in-out"
+          style={{
+            maxHeight: subsVisible ? "3rem" : "0",
+            opacity: subsVisible ? 1 : 0,
+            borderTopWidth: subsVisible ? "1px" : "0",
+          }}
+        >
+          <div className="flex items-center">
+            <div
+              ref={subsRef}
+              className="flex-1 overflow-x-auto no-scrollbar py-1.5 px-2"
+            >
+              <div className="flex items-center justify-center gap-1 w-max min-w-full">
+                {activeTab.subs.map((sub) => {
+                  const SubIcon = sub.icon;
+                  const active = isSubActive(sub, pathname);
+                  return (
+                    <Link
+                      key={sub.href}
+                      href={sub.href}
+                      data-active={active}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-all text-[11px] font-semibold ${
+                        active
+                          ? "bg-cyan-500/20 text-cyan-400"
+                          : "text-slate-500 active:bg-white/5 active:text-slate-300"
+                      }`}
+                    >
+                      <SubIcon size={14} strokeWidth={active ? 2.5 : 1.8} />
+                      <span>{sub.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
             </div>
+            {/* Collapse button on right edge */}
+            <button
+              type="button"
+              onClick={() => setSubsVisible(false)}
+              className="shrink-0 flex items-center justify-center w-7 h-7 mr-1 rounded-full bg-slate-800/80 text-slate-400 active:bg-slate-700 active:text-white transition-colors"
+              aria-label="Ocultar submenu"
+            >
+              <ChevronDown size={14} />
+            </button>
           </div>
+        </div>
+      )}
+
+      {/* ---- Show subs button when hidden ---- */}
+      {activeTab.subs.length > 1 && !subsVisible && (
+        <div className="flex justify-end pr-2 pb-0.5 bg-[#0a1228]/95 border-t border-[#1e3054]/30">
+          <button
+            type="button"
+            onClick={() => setSubsVisible(true)}
+            className="flex items-center gap-1 px-2 py-0.5 text-[9px] text-slate-500 active:text-cyan-400 transition-colors"
+            aria-label="Mostrar submenu"
+          >
+            <span>{activeTab.label}</span>
+            <ChevronUp size={10} />
+          </button>
         </div>
       )}
 
@@ -248,34 +310,31 @@ export function BottomNav() {
             {TABS.map((tab) => {
               const active = isTabActive(tab, pathname);
               const Icon = tab.icon;
-              return (
+              return active ? (
+                <button
+                  key={tab.href}
+                  type="button"
+                  data-tab-active="true"
+                  onClick={() => setSubsVisible((v) => !v)}
+                  className="flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative text-cyan-400"
+                >
+                  <div className="flex items-center justify-center w-8 h-6 rounded-md bg-cyan-400/15">
+                    <Icon size={17} strokeWidth={2.5} />
+                  </div>
+                  <span className="text-[9px] font-semibold tracking-wide text-cyan-400">{tab.label}</span>
+                  <div className="absolute bottom-0 w-1 h-1 rounded-full bg-cyan-400" />
+                </button>
+              ) : (
                 <Link
                   key={tab.href}
                   href={tab.href}
-                  data-tab-active={active}
-                  className={`flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative ${
-                    active
-                      ? "text-cyan-400"
-                      : "text-slate-500 active:text-slate-300"
-                  }`}
+                  data-tab-active="false"
+                  className="flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative text-slate-500 active:text-slate-300"
                 >
-                  <div
-                    className={`flex items-center justify-center w-8 h-6 rounded-md transition-all duration-200 ${
-                      active ? "bg-cyan-400/15" : ""
-                    }`}
-                  >
-                    <Icon size={17} strokeWidth={active ? 2.5 : 1.8} />
+                  <div className="flex items-center justify-center w-8 h-6 rounded-md">
+                    <Icon size={17} strokeWidth={1.8} />
                   </div>
-                  <span
-                    className={`text-[9px] font-semibold tracking-wide ${
-                      active ? "text-cyan-400" : "text-slate-500"
-                    }`}
-                  >
-                    {tab.label}
-                  </span>
-                  {active && (
-                    <div className="absolute bottom-0 w-1 h-1 rounded-full bg-cyan-400" />
-                  )}
+                  <span className="text-[9px] font-semibold tracking-wide text-slate-500">{tab.label}</span>
                 </Link>
               );
             })}

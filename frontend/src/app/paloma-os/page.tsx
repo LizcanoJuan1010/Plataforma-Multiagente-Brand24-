@@ -9,7 +9,7 @@ function PalomaOSApp() {
   const messageParam = searchParams.get("message");
 
   return (
-    <div className="flex h-full bg-[#080E1A] overflow-hidden">
+    <div className="flex w-full h-full bg-[#080E1A] overflow-hidden">
       <OrchestratorChatView initialMessage={messageParam || undefined} />
     </div>
   );

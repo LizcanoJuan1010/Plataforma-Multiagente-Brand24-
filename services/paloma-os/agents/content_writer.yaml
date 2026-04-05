@@ -3,7 +3,7 @@ name: "Escritor Político"
 emoji: "\u270D\uFE0F"
 division: contexto_relaciones
 division_name: "Contexto y Relaciones Públicas"
-description: "Genera contenido diario adaptado a cada red social con el tono, formato y longitud correctos. Conoce tu voz, posiciones y agenda."
+description: "Genera contenido escrito y visual para redes sociales. Puede crear imagenes con generate_image para posts e infografias. Adapta tono, formato y longitud a cada plataforma."
 color: "#10B981"
 tools:
   - web_search
@@ -12,6 +12,7 @@ tools:
   - memory
   - content
   - strategy
+  - video
 temperature: 0.7
 agent_type: "creative"
 knowledge_files:

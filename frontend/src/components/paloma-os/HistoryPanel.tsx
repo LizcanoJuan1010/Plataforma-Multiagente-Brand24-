@@ -142,10 +142,13 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
                 </span>
               </div>
               {convs.map((conv) => (
-                <button
+                <div
                   key={conv.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onLoadConversation(conv.id)}
-                  className={`w-full text-left px-4 py-3 hover:bg-white/[0.03] transition-colors group ${
+                  onKeyDown={(e) => { if (e.key === "Enter") onLoadConversation(conv.id); }}
+                  className={`w-full text-left px-4 py-3 hover:bg-white/[0.03] transition-colors group cursor-pointer ${
                     activeConversationId === conv.id
                       ? "bg-cyan-500/[0.08] border-r-2 border-cyan-400"
                       : ""
@@ -178,7 +181,7 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
                       )}
                     </button>
                   </div>
-                </button>
+                </div>
               ))}
             </div>
           ))

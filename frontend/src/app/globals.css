@@ -170,6 +170,8 @@ body {
 .chat-message-content {
   overflow-wrap: anywhere;
   word-break: break-word;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 /* ================================================================== */

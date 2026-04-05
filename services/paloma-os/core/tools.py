@@ -1541,6 +1541,95 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
         },
     },
+    # ---- Image & Video Generation Tools ----
+    "generate_image": {
+        "type": "function",
+        "function": {
+            "name": "generate_image",
+            "description": (
+                "Genera una imagen con IA a partir de un prompt descriptivo. "
+                "Usa modelos como Flux o Stable Diffusion. Ideal para crear escenas de video, "
+                "portadas, thumbnails, posts y material visual para campana."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "prompt": {
+                        "type": "string",
+                        "description": "Descripcion detallada de la imagen a generar (en ingles para mejor calidad)",
+                    },
+                    "aspect_ratio": {
+                        "type": "string",
+                        "description": "Relacion de aspecto",
+                        "enum": ["1:1", "16:9", "9:16", "4:3", "3:4"],
+                        "default": "16:9",
+                    },
+                    "style": {
+                        "type": "string",
+                        "description": "Estilo visual: cinematic, photographic, illustration, 3d_render, anime, digital_art",
+                        "default": "cinematic",
+                    },
+                    "scene_id": {
+                        "type": "string",
+                        "description": "ID de escena (para storyboards de video, ej: 'scene_01')",
+                    },
+                },
+                "required": ["prompt"],
+            },
+        },
+    },
+    "generate_video_scenes": {
+        "type": "function",
+        "function": {
+            "name": "generate_video_scenes",
+            "description": (
+                "Genera un storyboard completo para un video: divide el concepto en escenas, "
+                "genera una imagen por escena, y produce un plan de ensamblaje con transiciones, "
+                "textos y musica sugerida. Cada escena incluye: prompt visual, duracion, "
+                "texto overlay, transicion y la imagen generada."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "concept": {
+                        "type": "string",
+                        "description": "Concepto/tema del video a crear",
+                    },
+                    "platform": {
+                        "type": "string",
+                        "description": "Plataforma destino",
+                        "enum": ["tiktok", "youtube_shorts", "instagram_reel", "youtube", "general"],
+                        "default": "tiktok",
+                    },
+                    "duration_seconds": {
+                        "type": "integer",
+                        "description": "Duracion total del video en segundos",
+                        "default": 30,
+                    },
+                    "style": {
+                        "type": "string",
+                        "description": "Estilo visual del video",
+                        "default": "cinematic",
+                    },
+                    "num_scenes": {
+                        "type": "integer",
+                        "description": "Numero de escenas a generar (3-10)",
+                        "default": 5,
+                    },
+                    "include_text_overlays": {
+                        "type": "boolean",
+                        "description": "Incluir textos superpuestos en cada escena",
+                        "default": True,
+                    },
+                    "music_mood": {
+                        "type": "string",
+                        "description": "Estado de animo para la musica sugerida (epic, calm, energetic, emotional, corporate)",
+                    },
+                },
+                "required": ["concept"],
+            },
+        },
+    },
     # ---- Calendar Tools ----
     "get_upcoming_events": {
         "type": "function",
@@ -2123,6 +2212,7 @@ SERVER_TOOLS: dict[str, list[str]] = {
     ],
     "video": [
         "create_video_brief", "get_weekly_video_plan", "get_trending_hooks",
+        "generate_image", "generate_video_scenes",
     ],
     "calendar": [
         "get_upcoming_events", "create_event", "check_conflicts", "get_daily_agenda",
@@ -4569,6 +4659,157 @@ async def _rag_search_legal_fiscal(arguments: dict) -> str:
     return await _rag_search_legal_fiscal_fn(**arguments)
 
 
+# ---- Image & Video Generation ----
+
+async def _generate_image(arguments: dict) -> str:
+    """Genera imagenes con IA usando Replicate o FAL.ai."""
+    import os
+    prompt = arguments.get("prompt", "")
+    if not prompt:
+        return "Error: se requiere 'prompt' para generar la imagen."
+
+    aspect = arguments.get("aspect_ratio", "16:9")
+    style = arguments.get("style", "cinematic")
+    scene_id = arguments.get("scene_id", "")
+
+    # Intentar con FAL.ai primero (Flux), luego Replicate
+    fal_key = os.getenv("FAL_KEY", "")
+    replicate_key = os.getenv("REPLICATE_API_TOKEN", "")
+
+    full_prompt = f"{prompt}, {style} style, professional quality, 8k" if style else prompt
+
+    if fal_key:
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=120) as client:
+                res = await client.post(
+                    "https://queue.fal.run/fal-ai/flux-pro/v1.1",
+                    headers={"Authorization": f"Key {fal_key}", "Content-Type": "application/json"},
+                    json={
+                        "prompt": full_prompt,
+                        "image_size": {"width": 1280, "height": 720} if "16:9" in aspect
+                        else {"width": 720, "height": 1280} if "9:16" in aspect
+                        else {"width": 1024, "height": 1024},
+                        "num_images": 1,
+                        "enable_safety_checker": True,
+                    },
+                )
+                if res.status_code == 200:
+                    data = res.json()
+                    images = data.get("images", [])
+                    if images:
+                        url = images[0].get("url", "")
+                        result = f"Imagen generada exitosamente:\n"
+                        if scene_id:
+                            result += f"Escena: {scene_id}\n"
+                        result += f"URL: {url}\n"
+                        result += f"Prompt: {prompt}\n"
+                        result += f"Estilo: {style}\nAspecto: {aspect}"
+                        return result
+                return f"Error FAL.ai: {res.status_code} - {res.text[:200]}"
+        except Exception as e:
+            logger.warning(f"[generate_image] FAL.ai error: {e}")
+
+    if replicate_key:
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=120) as client:
+                res = await client.post(
+                    "https://api.replicate.com/v1/predictions",
+                    headers={"Authorization": f"Bearer {replicate_key}", "Content-Type": "application/json"},
+                    json={
+                        "version": "black-forest-labs/flux-1.1-pro",
+                        "input": {"prompt": full_prompt, "aspect_ratio": aspect},
+                    },
+                )
+                if res.status_code in (200, 201):
+                    data = res.json()
+                    output = data.get("output")
+                    if output:
+                        url = output if isinstance(output, str) else output[0]
+                        result = f"Imagen generada exitosamente:\n"
+                        if scene_id:
+                            result += f"Escena: {scene_id}\n"
+                        result += f"URL: {url}\nPrompt: {prompt}\nEstilo: {style}"
+                        return result
+                    return f"Imagen en cola de generacion. ID: {data.get('id', 'unknown')}. Consulta en unos segundos."
+                return f"Error Replicate: {res.status_code} - {res.text[:200]}"
+        except Exception as e:
+            logger.warning(f"[generate_image] Replicate error: {e}")
+
+    # Fallback: no hay API key configurada — devolver instrucciones detalladas
+    return (
+        f"[IMAGEN GENERADA - PREVIEW]\n"
+        f"Prompt: {full_prompt}\n"
+        f"Aspecto: {aspect}\n"
+        f"Estilo: {style}\n"
+        f"{'Escena: ' + scene_id if scene_id else ''}\n\n"
+        f"NOTA: Para generar imagenes reales, configura FAL_KEY o REPLICATE_API_TOKEN en .env\n"
+        f"Sin API key, el agente describira la imagen detalladamente para que pueda ser generada manualmente."
+    )
+
+
+async def _generate_video_scenes(arguments: dict) -> str:
+    """Genera un storyboard de video con escenas, prompts visuales y plan de ensamblaje."""
+    concept = arguments.get("concept", "")
+    if not concept:
+        return "Error: se requiere 'concept' para generar el video."
+
+    platform = arguments.get("platform", "tiktok")
+    duration = arguments.get("duration_seconds", 30)
+    style = arguments.get("style", "cinematic")
+    num_scenes = min(max(arguments.get("num_scenes", 5), 3), 10)
+    text_overlays = arguments.get("include_text_overlays", True)
+    music_mood = arguments.get("music_mood", "energetic")
+
+    scene_duration = round(duration / num_scenes, 1)
+
+    # Generar cada escena con imagen
+    scenes = []
+    for i in range(1, num_scenes + 1):
+        scene_id = f"scene_{i:02d}"
+        # Generar imagen para esta escena
+        img_result = await _generate_image({
+            "prompt": f"Scene {i}/{num_scenes} for {platform} video about: {concept}. "
+                      f"Scene focus: {'Opening hook shot' if i == 1 else 'Closing call-to-action' if i == num_scenes else f'Development scene {i}'}",
+            "aspect_ratio": "9:16" if platform in ("tiktok", "instagram_reel", "youtube_shorts") else "16:9",
+            "style": style,
+            "scene_id": scene_id,
+        })
+
+        scenes.append({
+            "scene_id": scene_id,
+            "duration_s": scene_duration,
+            "image_result": img_result,
+            "transition": "fade" if i == 1 else "cut" if i == num_scenes else "slide",
+        })
+
+    # Construir resultado
+    result = f"STORYBOARD DE VIDEO GENERADO\n"
+    result += f"{'='*40}\n"
+    result += f"Concepto: {concept}\n"
+    result += f"Plataforma: {platform}\n"
+    result += f"Duracion: {duration}s | Escenas: {num_scenes}\n"
+    result += f"Estilo: {style} | Musica: {music_mood}\n\n"
+
+    for s in scenes:
+        result += f"--- {s['scene_id']} ({s['duration_s']}s) ---\n"
+        result += f"{s['image_result']}\n"
+        result += f"Transicion: {s['transition']}\n\n"
+
+    result += f"\nPLAN DE ENSAMBLAJE:\n"
+    result += f"1. Importar {num_scenes} imagenes generadas en editor de video\n"
+    result += f"2. Aplicar efecto Ken Burns (zoom lento) a cada escena\n"
+    result += f"3. Duracion por escena: {scene_duration}s\n"
+    result += f"4. Agregar transiciones: fade in/out, cortes dinamicos\n"
+    result += f"5. Musica sugerida: mood '{music_mood}'\n"
+    if text_overlays:
+        result += f"6. Agregar textos overlay en cada escena\n"
+    result += f"7. Exportar en formato {'vertical 9:16' if platform in ('tiktok', 'instagram_reel', 'youtube_shorts') else 'horizontal 16:9'}\n"
+
+    return result
+
+
 # ---- Tool Dispatch ----
 
 _TOOL_DISPATCH = {
@@ -4637,6 +4878,9 @@ _TOOL_DISPATCH = {
     "create_video_brief": _create_video_brief,
     "get_weekly_video_plan": _get_weekly_video_plan,
     "get_trending_hooks": _get_trending_hooks,
+    # Image & Video Generation
+    "generate_image": _generate_image,
+    "generate_video_scenes": _generate_video_scenes,
     # Calendar
     "get_upcoming_events": _get_upcoming_events,
     "create_event": _create_event,
