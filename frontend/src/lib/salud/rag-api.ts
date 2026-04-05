@@ -9,6 +9,7 @@ import type {
   RAGStats,
   RAGSource,
   AnalyzeResult,
+  AgenteIA,
 } from "./rag-types";
 
 const API_BASE =
@@ -56,6 +57,7 @@ export async function uploadDocument(
   descripcion?: string,
   categoria?: string,
   tags?: string,
+  agentes?: string[],
 ): Promise<RAGDocument> {
   const formData = new FormData();
   formData.append("file", file);
@@ -63,6 +65,7 @@ export async function uploadDocument(
   if (descripcion) formData.append("descripcion", descripcion);
   if (categoria) formData.append("categoria", categoria);
   if (tags) formData.append("tags", tags);
+  if (agentes && agentes.length > 0) formData.append("agentes", agentes.join(","));
 
   const res = await fetch(`${API_BASE}/rag/documentos/upload`, {
     method: "POST",
@@ -106,6 +109,7 @@ export async function confirmDocument(data: {
   descripcion: string;
   categoria: string;
   tags: string[];
+  agentes?: string[];
 }): Promise<RAGDocument> {
   const res = await request<any>("/rag/documentos/confirmar", {
     method: "POST",
@@ -119,10 +123,18 @@ export async function confirmDocument(data: {
 // ================================================================
 
 export async function fetchDocuments(
-  params?: { categoria?: string; search?: string; page?: number },
+  params?: { categoria?: string; search?: string; agente?: string; page?: number },
 ): Promise<{ items: RAGDocument[]; total: number; total_pages: number }> {
   const qs = buildQuery(params ?? {});
   return request(`/rag/documentos${qs}`);
+}
+
+// ================================================================
+//  GET DOCUMENT FILE URL (GridFS)
+// ================================================================
+
+export function getDocumentFileUrl(docId: string): string {
+  return `${API_BASE}/rag/documentos/${docId}/archivo`;
 }
 
 // ================================================================
@@ -140,7 +152,7 @@ export async function fetchDocument(id: string): Promise<RAGDocument> {
 
 export async function updateDocument(
   id: string,
-  data: { titulo?: string; descripcion?: string; categoria?: string; tags?: string[] },
+  data: { titulo?: string; descripcion?: string; categoria?: string; tags?: string[]; agentes?: string[] },
 ): Promise<RAGDocument> {
   const res = await request<any>(`/rag/documentos/${id}`, {
     method: "PUT",
@@ -170,7 +182,8 @@ export async function reprocessDocument(id: string): Promise<void> {
 // ================================================================
 
 export async function fetchDocumentChunks(docId: string): Promise<RAGChunk[]> {
-  return request<RAGChunk[]>(`/rag/documentos/${docId}/chunks`);
+  const res = await request<any>(`/rag/documentos/${docId}/chunks`);
+  return res?.chunks ?? res?.items ?? (Array.isArray(res) ? res : []);
 }
 
 // ================================================================
@@ -240,10 +253,20 @@ export async function syncSource(id: string): Promise<void> {
 export async function scrapeURL(
   url: string,
   categoria?: string,
+  agentes?: string[],
 ): Promise<RAGDocument> {
   const res = await request<any>("/rag/fuentes/scrape", {
     method: "POST",
-    body: JSON.stringify({ url, categoria }),
+    body: JSON.stringify({ url, categoria, agentes }),
   });
   return res?.documento ?? res;
+}
+
+// ================================================================
+//  AGENTES IA
+// ================================================================
+
+export async function fetchAgentes(): Promise<AgenteIA[]> {
+  const res = await request<any>("/rag/agentes");
+  return res?.agentes ?? res?.items ?? (Array.isArray(res) ? res : []);
 }

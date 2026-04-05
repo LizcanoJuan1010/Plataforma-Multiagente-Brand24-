@@ -18,10 +18,12 @@ import {
   Globe,
   ChevronDown,
   ChevronUp,
+  ExternalLink,
+  Eye,
 } from "lucide-react";
 import type { RAGDocument, RAGChunk } from "@/lib/salud/rag-types";
 import { RAG_CATEGORIAS } from "@/lib/salud/rag-types";
-import { fetchDocumentChunks, updateDocument, reprocessDocument } from "@/lib/salud/rag-api";
+import { fetchDocumentChunks, updateDocument, reprocessDocument, getDocumentFileUrl } from "@/lib/salud/rag-api";
 
 interface DocumentDetailModalProps {
   document: RAGDocument;
@@ -388,6 +390,16 @@ export default function DocumentDetailModal({ document: doc, onClose, onDelete, 
             {/* Action buttons */}
             {!editing && (
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                {doc.gridfs_file_id && (
+                  <button
+                    onClick={() => window.open(getDocumentFileUrl(doc.id), "_blank")}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-cyan-400 hover:bg-cyan-500/10 border border-cyan-500/30 hover:border-cyan-500/50 transition-all"
+                  >
+                    <Eye size={13} />
+                    Ver Documento
+                    <ExternalLink size={10} />
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     setEditing(true);

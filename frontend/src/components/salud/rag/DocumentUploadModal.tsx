@@ -18,7 +18,7 @@ import {
   Hash,
 } from "lucide-react";
 import type { RAGDocument, AnalyzeResult } from "@/lib/salud/rag-types";
-import { RAG_CATEGORIAS } from "@/lib/salud/rag-types";
+import { RAG_CATEGORIAS, RAG_AGENTES } from "@/lib/salud/rag-types";
 import { analyzeDocument, confirmDocument, uploadDocument } from "@/lib/salud/rag-api";
 
 interface DocumentUploadModalProps {
@@ -56,6 +56,7 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
   const [descripcion, setDescripcion] = useState("");
   const [categoria, setCategoria] = useState("general");
   const [tags, setTags] = useState("");
+  const [selectedAgentes, setSelectedAgentes] = useState<Set<string>>(new Set(["todos"]));
 
   // Result
   const [result, setResult] = useState<RAGDocument | null>(null);
@@ -135,6 +136,7 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
         descripcion: descripcion.trim(),
         categoria,
         tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
+        agentes: Array.from(selectedAgentes),
       });
       setResult(doc);
       setStep("success");
@@ -452,6 +454,75 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
                       ))}
                     </div>
                   )}
+                </div>
+
+                {/* Agent selector */}
+                <div>
+                  <label className="text-xs font-semibold text-slate-400 mb-2 block">
+                    Agentes asignados
+                  </label>
+                  <p className="text-[10px] text-slate-500 mb-2">
+                    Selecciona que agentes de IA pueden usar este documento
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {RAG_AGENTES.map((agente) => {
+                      const isSelected = selectedAgentes.has(agente.codigo);
+                      const isTodos = agente.codigo === "todos";
+                      return (
+                        <button
+                          key={agente.codigo}
+                          type="button"
+                          onClick={() => {
+                            setSelectedAgentes((prev) => {
+                              const next = new Set(prev);
+                              if (isTodos) {
+                                // Toggle "todos" — if selecting todos, clear others
+                                if (isSelected) {
+                                  next.delete("todos");
+                                } else {
+                                  next.clear();
+                                  next.add("todos");
+                                }
+                              } else {
+                                // Toggle specific agent
+                                next.delete("todos");
+                                if (isSelected) {
+                                  next.delete(agente.codigo);
+                                } else {
+                                  next.add(agente.codigo);
+                                }
+                                // If nothing selected, default back to todos
+                                if (next.size === 0) {
+                                  next.add("todos");
+                                }
+                              }
+                              return next;
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border transition-all ${
+                            isSelected
+                              ? "border-opacity-60"
+                              : "bg-slate-950 text-slate-400 border-slate-700 hover:border-slate-600 hover:text-slate-300"
+                          }`}
+                          style={
+                            isSelected
+                              ? {
+                                  backgroundColor: agente.color + "20",
+                                  borderColor: agente.color + "50",
+                                  color: agente.color,
+                                }
+                              : undefined
+                          }
+                        >
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: agente.color }}
+                          />
+                          {agente.nombre}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Error */}

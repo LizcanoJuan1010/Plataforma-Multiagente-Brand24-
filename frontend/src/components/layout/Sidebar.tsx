@@ -140,6 +140,7 @@ const NAV_CONFIG: NavSection[] = [
     title: "INTELIGENCIA",
     items: [
       { href: "/paloma-os/neural-center", icon: Brain, label: "Centro Neural" },
+      { href: "/inteligencia/base-conocimiento", icon: BookOpen, label: "Base de Conocimiento" },
       { href: "/mapa-politico", icon: Globe, label: "Mapa Politico" },
       { href: "/predictor-crisis", icon: Radar, label: "Predictor de Crisis" },
       { href: "/agentes-control", icon: Landmark, label: "Control Fiscal" },
@@ -163,7 +164,6 @@ const NAV_CONFIG: NavSection[] = [
       { href: "/salud/examenes", icon: Activity, label: "Exámenes" },
       { href: "/salud/medicamentos", icon: Pill, label: "Medicamentos" },
       { href: "/salud/citas", icon: CalendarDays, label: "Citas Médicas" },
-      { href: "/salud/base-conocimiento", icon: BookOpen, label: "Base de Conocimiento" },
       { href: "/salud/asistente", icon: MessageSquareText, label: "Asistente Médico IA" },
     ],
   },

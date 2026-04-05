@@ -3,10 +3,10 @@ RAG - Router FastAPI para el subsistema de Retrieval-Augmented Generation.
 Prefijo esperado: /rag  (montado desde el router padre de salud)
 """
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from typing import Optional
 
-from .service import RAGService, CATEGORIAS
+from .service import RAGService, CATEGORIAS, AGENTES_IA, _get_file_gridfs
 
 router = APIRouter(prefix="/rag", tags=["Salud RAG"])
 
@@ -22,6 +22,7 @@ async def upload_document(
     descripcion: str = Form(""),
     categoria: str = Form("general"),
     tags: str = Form(""),
+    agentes: str = Form("todos"),
 ):
     """
     Sube un documento, extrae texto, lo divide en chunks y lo almacena
@@ -32,6 +33,7 @@ async def upload_document(
     - **descripcion**: descripcion opcional
     - **categoria**: categoria (general, guias_clinicas, protocolos, etc.)
     - **tags**: etiquetas separadas por coma
+    - **agentes**: agentes asignados separados por coma (default: todos)
     """
     try:
         file_bytes = await file.read()
@@ -41,6 +43,9 @@ async def upload_document(
         # Parse comma-separated tags
         tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
 
+        # Parse comma-separated agentes
+        agentes_list = [a.strip() for a in agentes.split(",") if a.strip()] if agentes else ["todos"]
+
         result = await RAGService.upload_document(
             file_bytes=file_bytes,
             filename=file.filename or "unknown",
@@ -49,6 +54,7 @@ async def upload_document(
             descripcion=descripcion,
             categoria=categoria,
             tags=tag_list,
+            agentes=agentes_list,
         )
         return JSONResponse(content={"ok": True, "documento": result}, status_code=201)
     except ValueError as exc:
@@ -122,6 +128,9 @@ async def confirm_document(body: dict):
     tags = body.get("tags", [])
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
+    agentes = body.get("agentes", ["todos"])
+    if isinstance(agentes, str):
+        agentes = [a.strip() for a in agentes.split(",") if a.strip()]
 
     try:
         result = await RAGService.confirm_document(
@@ -130,6 +139,7 @@ async def confirm_document(body: dict):
             descripcion=descripcion,
             categoria=categoria,
             tags=tags,
+            agentes=agentes,
         )
         return JSONResponse(content={"ok": True, "documento": result}, status_code=201)
     except ValueError as exc:
@@ -148,12 +158,13 @@ async def confirm_document(body: dict):
 async def list_documents(
     categoria: Optional[str] = Query(None, description="Filtrar por categoria"),
     search: Optional[str] = Query(None, description="Busqueda por texto en titulo/descripcion"),
+    agente: Optional[str] = Query(None, description="Filtrar por agente asignado"),
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
 ):
     try:
         result = await RAGService.list_documents(
-            categoria=categoria, search=search, page=page, limit=limit
+            categoria=categoria, search=search, agente=agente, page=page, limit=limit
         )
         return JSONResponse(content={"ok": True, **result})
     except RuntimeError as exc:
@@ -178,6 +189,74 @@ async def get_document(doc_id: str):
 
 
 # ---------------------------------------------------------------------------
+# Download original file from GridFS
+# ---------------------------------------------------------------------------
+
+@router.get("/documentos/{doc_id}/chunks", summary="Listar chunks de un documento")
+async def list_document_chunks(
+    doc_id: str,
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+):
+    """Lista los chunks (fragmentos de texto) de un documento."""
+    try:
+        from db import get_db
+        db = get_db()
+        if db is None:
+            raise HTTPException(status_code=503, detail="No database connection")
+
+        total = await db["salud_rag_chunks"].count_documents({"document_id": doc_id})
+        skip = (page - 1) * limit
+        cursor = db["salud_rag_chunks"].find({"document_id": doc_id}).sort("indice", 1).skip(skip).limit(limit)
+        chunks = []
+        async for c in cursor:
+            c["id"] = str(c.pop("_id"))
+            chunks.append(c)
+
+        return JSONResponse(content={
+            "ok": True,
+            "chunks": chunks,
+            "total": total,
+            "page": page,
+            "total_pages": max(1, (total + limit - 1) // limit),
+        })
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/documentos/{doc_id}/archivo", summary="Descargar archivo original del documento")
+async def download_document_file(doc_id: str):
+    """Descarga el archivo original (PDF, imagen, etc.) almacenado en GridFS."""
+    try:
+        doc = await RAGService.get_document(doc_id)
+        if not doc:
+            raise HTTPException(status_code=404, detail="Documento no encontrado")
+
+        gridfs_id = doc.get("gridfs_file_id")
+        if not gridfs_id:
+            raise HTTPException(status_code=404, detail="Este documento no tiene archivo original almacenado")
+
+        file_bytes, filename, content_type = await _get_file_gridfs(gridfs_id)
+        if file_bytes is None:
+            raise HTTPException(status_code=404, detail="Archivo no encontrado en almacenamiento")
+
+        return Response(
+            content=file_bytes,
+            media_type=content_type,
+            headers={
+                "Content-Disposition": f'inline; filename="{filename}"',
+                "Content-Length": str(len(file_bytes)),
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al descargar archivo: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
 # Update document metadata
 # ---------------------------------------------------------------------------
 
@@ -198,6 +277,9 @@ async def update_document(doc_id: str, body: dict):
     tags = body.get("tags")
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
+    agentes = body.get("agentes")
+    if isinstance(agentes, str):
+        agentes = [a.strip() for a in agentes.split(",") if a.strip()]
 
     try:
         result = await RAGService.update_document(
@@ -206,6 +288,7 @@ async def update_document(doc_id: str, body: dict):
             descripcion=descripcion,
             categoria=categoria,
             tags=tags,
+            agentes=agentes,
         )
         if not result:
             raise HTTPException(status_code=404, detail="Documento no encontrado")
@@ -275,11 +358,12 @@ async def reprocess_document(doc_id: str, body: Optional[dict] = None):
 async def search_chunks(
     q: str = Query(..., description="Texto de busqueda"),
     categoria: Optional[str] = Query(None, description="Filtrar por categoria"),
+    agente: Optional[str] = Query(None, description="Filtrar por agente"),
     limit: int = Query(10, ge=1, le=50),
 ):
     try:
         results = await RAGService.search_chunks(
-            query=q, categoria=categoria, limit=limit
+            query=q, categoria=categoria, agente=agente, limit=limit
         )
         return JSONResponse(content={"ok": True, "resultados": results, "total": len(results)})
     except RuntimeError as exc:
@@ -306,6 +390,7 @@ async def query_rag(body: dict):
         raise HTTPException(status_code=400, detail="La pregunta es requerida")
 
     categoria = body.get("categoria")
+    agente = body.get("agente")
     max_chunks = body.get("max_chunks", 8)
 
     try:
@@ -341,6 +426,7 @@ async def get_context_for_chat(body: dict):
         raise HTTPException(status_code=400, detail="El mensaje es requerido")
 
     paciente_id = body.get("paciente_id")
+    agente = body.get("agente")
     max_chunks = body.get("max_chunks", 10)
 
     try:
@@ -348,6 +434,7 @@ async def get_context_for_chat(body: dict):
             mensaje=mensaje,
             paciente_id=paciente_id,
             max_chunks=max_chunks,
+            agente=agente,
         )
         return JSONResponse(content={"ok": True, **result})
     except RuntimeError as exc:
@@ -377,12 +464,16 @@ async def scrape_url(body: dict):
 
     titulo_override = body.get("titulo_override")
     categoria = body.get("categoria", "general")
+    agentes = body.get("agentes", ["todos"])
+    if isinstance(agentes, str):
+        agentes = [a.strip() for a in agentes.split(",") if a.strip()]
 
     try:
         result = await RAGService.scrape_url(
             url=url,
             titulo_override=titulo_override,
             categoria=categoria,
+            agentes=agentes,
         )
         return JSONResponse(content={"ok": True, "documento": result}, status_code=201)
     except ValueError as exc:
@@ -484,6 +575,16 @@ async def get_stats():
 async def get_stats_alias():
     """Alias endpoint: the frontend calls /stats instead of /estadisticas."""
     return await get_stats()
+
+
+# ---------------------------------------------------------------------------
+# Agentes IA
+# ---------------------------------------------------------------------------
+
+@router.get("/agentes", summary="Listar agentes IA disponibles para asignacion de documentos")
+async def list_agentes():
+    """Devuelve la lista de agentes IA a los que se pueden asignar documentos."""
+    return JSONResponse(content={"ok": True, "agentes": AGENTES_IA})
 
 
 # ---------------------------------------------------------------------------

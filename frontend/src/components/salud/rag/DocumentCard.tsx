@@ -21,8 +21,8 @@ import {
   Loader2,
 } from "lucide-react";
 import type { RAGDocument } from "@/lib/salud/rag-types";
-import { RAG_CATEGORIAS } from "@/lib/salud/rag-types";
-import { updateDocument, reprocessDocument } from "@/lib/salud/rag-api";
+import { RAG_CATEGORIAS, RAG_AGENTES } from "@/lib/salud/rag-types";
+import { updateDocument, reprocessDocument, getDocumentFileUrl } from "@/lib/salud/rag-api";
 
 interface DocumentCardProps {
   document: RAGDocument;
@@ -219,6 +219,33 @@ export default function DocumentCard({ document: doc, onDelete, onSelect, onUpda
           )
         )}
 
+        {/* Agent badges */}
+        {doc.agentes && doc.agentes.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {doc.agentes.map((codigo) => {
+              const agInfo = RAG_AGENTES.find((a) => a.codigo === codigo);
+              if (!agInfo) return null;
+              return (
+                <span
+                  key={codigo}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full border"
+                  style={{
+                    color: agInfo.color,
+                    borderColor: agInfo.color + "40",
+                    backgroundColor: agInfo.color + "15",
+                  }}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: agInfo.color }}
+                  />
+                  {agInfo.nombre}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
         {/* File info row */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
           <span className="flex items-center gap-1">
@@ -327,6 +354,15 @@ export default function DocumentCard({ document: doc, onDelete, onSelect, onUpda
             </>
           ) : (
             <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+              {doc.gridfs_file_id && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); window.open(getDocumentFileUrl(doc.id), "_blank"); }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-cyan-400 hover:bg-cyan-500/10 border border-transparent hover:border-cyan-500/30 transition-all"
+                >
+                  <FileText size={13} />
+                  Ver Doc
+                </button>
+              )}
               <button
                 onClick={handleStartEdit}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-blue-400 hover:bg-blue-500/10 border border-transparent hover:border-blue-500/30 transition-all"

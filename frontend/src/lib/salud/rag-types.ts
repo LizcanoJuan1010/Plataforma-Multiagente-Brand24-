@@ -7,12 +7,14 @@ export interface RAGDocument {
   tamano_bytes: number;
   categoria: string;
   tags: string[];
+  agentes: string[];
   total_chunks: number;
   total_caracteres: number;
   estado: string; // procesado | pendiente_ocr | error
   subido_por: string;
   creado_en: string;
   texto_preview?: string;
+  gridfs_file_id?: string;
   fuente_externa_id?: string;
   ultima_sincronizacion?: string | null;
 }
@@ -46,6 +48,7 @@ export interface RAGStats {
   total_chunks: number;
   por_categoria: Record<string, number>;
   por_estado: Record<string, number>;
+  por_agente?: Record<string, number>;
   total_caracteres: number;
   documentos_recientes?: RAGDocumentRecent[];
   total_fuentes_externas?: number;
@@ -81,6 +84,27 @@ export interface AnalyzeResult {
   suggested_categoria: string;
   suggested_tags: string[];
 }
+
+export interface AgenteIA {
+  codigo: string;
+  nombre: string;
+  icono: string;
+  color: string;
+}
+
+export const RAG_AGENTES: AgenteIA[] = [
+  { codigo: "todos", nombre: "Todos los Agentes", icono: "globe", color: "#6366F1" },
+  { codigo: "salud_360", nombre: "Salud 360", icono: "heart-pulse", color: "#EF4444" },
+  { codigo: "cerebro_central", nombre: "Cerebro Central", icono: "brain", color: "#8B5CF6" },
+  { codigo: "fiscal_control", nombre: "Control Fiscal", icono: "landmark", color: "#F59E0B" },
+  { codigo: "legal_agent", nombre: "Agente Legal", icono: "scale", color: "#3B82F6" },
+  { codigo: "political_profiler", nombre: "Perfil Politico", icono: "users", color: "#10B981" },
+  { codigo: "crisis_predictor", nombre: "Predictor de Crisis", icono: "radar", color: "#EC4899" },
+  { codigo: "deep_researcher", nombre: "Investigador", icono: "search", color: "#06B6D4" },
+  { codigo: "content_writer", nombre: "Redactor de Contenido", icono: "pen-tool", color: "#F97316" },
+  { codigo: "social_media_radar", nombre: "Radar Social", icono: "radio", color: "#14B8A6" },
+  { codigo: "whatsapp_chatbot", nombre: "WhatsApp Bot", icono: "message-circle", color: "#22C55E" },
+];
 
 export const RAG_CATEGORIAS = [
   { codigo: "general", nombre: "General", icono: "file-text", color: "#6B7280" },

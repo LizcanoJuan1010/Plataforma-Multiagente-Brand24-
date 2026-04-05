@@ -17,7 +17,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { RAGSource } from "@/lib/salud/rag-types";
-import { RAG_CATEGORIAS, FRECUENCIAS_SYNC } from "@/lib/salud/rag-types";
+import { RAG_CATEGORIAS, RAG_AGENTES, FRECUENCIAS_SYNC } from "@/lib/salud/rag-types";
 import { fetchSources, addSource, deleteSource, syncSource, scrapeURL } from "@/lib/salud/rag-api";
 
 function formatDate(dateStr: string): string {
@@ -58,6 +58,7 @@ export default function SourcesPanel() {
   const [showScrapeInput, setShowScrapeInput] = useState(false);
   const [scrapeUrl, setScrapeUrl] = useState("");
   const [scrapeCategoria, setScrapeCategoria] = useState("general");
+  const [scrapeAgentes, setScrapeAgentes] = useState<Set<string>>(new Set(["todos"]));
   const [scraping, setScraping] = useState(false);
   const [scrapeSuccess, setScrapeSuccess] = useState(false);
   const [syncingIds, setSyncingIds] = useState<Set<string>>(new Set());
@@ -110,7 +111,7 @@ export default function SourcesPanel() {
     setScraping(true);
     setScrapeSuccess(false);
     try {
-      await scrapeURL(scrapeUrl.trim(), scrapeCategoria);
+      await scrapeURL(scrapeUrl.trim(), scrapeCategoria, Array.from(scrapeAgentes));
       setScrapeSuccess(true);
       setScrapeUrl("");
       setTimeout(() => {
@@ -184,6 +185,48 @@ export default function SourcesPanel() {
               )}
               {scraping ? "Procesando..." : scrapeSuccess ? "Listo" : "Procesar"}
             </button>
+          </div>
+          {/* Agent selector for scrape */}
+          <div>
+            <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">Agentes asignados</p>
+            <div className="flex flex-wrap gap-1.5">
+              {RAG_AGENTES.map((agente) => {
+                const isSelected = scrapeAgentes.has(agente.codigo);
+                const isTodos = agente.codigo === "todos";
+                return (
+                  <button
+                    key={agente.codigo}
+                    type="button"
+                    onClick={() => {
+                      setScrapeAgentes((prev) => {
+                        const next = new Set(prev);
+                        if (isTodos) {
+                          if (isSelected) { next.delete("todos"); } else { next.clear(); next.add("todos"); }
+                        } else {
+                          next.delete("todos");
+                          if (isSelected) { next.delete(agente.codigo); } else { next.add(agente.codigo); }
+                          if (next.size === 0) next.add("todos");
+                        }
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-1 rounded-lg border transition-all ${
+                      isSelected
+                        ? "border-opacity-60"
+                        : "bg-slate-950 text-slate-400 border-slate-700 hover:border-slate-600"
+                    }`}
+                    style={
+                      isSelected
+                        ? { backgroundColor: agente.color + "20", borderColor: agente.color + "50", color: agente.color }
+                        : undefined
+                    }
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: agente.color }} />
+                    {agente.nombre}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </motion.div>
       )}

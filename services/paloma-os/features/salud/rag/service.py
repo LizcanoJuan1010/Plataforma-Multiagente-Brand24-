@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
 try:
     from db import get_db
@@ -19,6 +20,79 @@ except ImportError:
 
 from .text_extractor import extract_text
 from .chunker import chunk_text
+
+
+# ---------------------------------------------------------------------------
+# GridFS helper — stores files without 16MB BSON limit
+# ---------------------------------------------------------------------------
+
+async def _get_gridfs() -> AsyncIOMotorGridFSBucket:
+    """Get GridFS bucket for RAG file storage."""
+    db = get_db()
+    if db is None:
+        raise RuntimeError("No database connection")
+    return AsyncIOMotorGridFSBucket(db, bucket_name="rag_files")
+
+
+async def _store_file_gridfs(file_bytes: bytes, filename: str, content_type: str, metadata: dict = None) -> str:
+    """Store a file in GridFS. Returns the GridFS file_id as string."""
+    bucket = await _get_gridfs()
+    grid_in = bucket.open_upload_stream(
+        filename,
+        metadata={
+            "content_type": content_type,
+            "tamano_bytes": len(file_bytes),
+            **(metadata or {}),
+        },
+    )
+    await grid_in.write(file_bytes)
+    await grid_in.close()
+    return str(grid_in._id)
+
+
+async def _get_file_gridfs(file_id: str) -> tuple:
+    """Retrieve file from GridFS. Returns (bytes, filename, content_type)."""
+    bucket = await _get_gridfs()
+    try:
+        oid = ObjectId(file_id)
+    except Exception:
+        return None, None, None
+
+    grid_out = await bucket.open_download_stream(oid)
+    data = await grid_out.read()
+    filename = grid_out.filename
+    content_type = (grid_out.metadata or {}).get("content_type", "application/octet-stream")
+    return data, filename, content_type
+
+
+async def _delete_file_gridfs(file_id: str):
+    """Delete file from GridFS."""
+    bucket = await _get_gridfs()
+    try:
+        await bucket.delete(ObjectId(file_id))
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Agentes IA disponibles (universal)
+# ---------------------------------------------------------------------------
+
+AGENTES_IA = [
+    {"codigo": "todos", "nombre": "Todos los Agentes", "icono": "globe", "color": "#6366F1"},
+    {"codigo": "salud_360", "nombre": "Salud 360", "icono": "heart-pulse", "color": "#EF4444"},
+    {"codigo": "cerebro_central", "nombre": "Cerebro Central", "icono": "brain", "color": "#8B5CF6"},
+    {"codigo": "fiscal_control", "nombre": "Control Fiscal", "icono": "landmark", "color": "#F59E0B"},
+    {"codigo": "legal_agent", "nombre": "Agente Legal", "icono": "scale", "color": "#3B82F6"},
+    {"codigo": "political_profiler", "nombre": "Perfil Politico", "icono": "users", "color": "#10B981"},
+    {"codigo": "crisis_predictor", "nombre": "Predictor de Crisis", "icono": "radar", "color": "#EC4899"},
+    {"codigo": "deep_researcher", "nombre": "Investigador", "icono": "search", "color": "#06B6D4"},
+    {"codigo": "content_writer", "nombre": "Redactor de Contenido", "icono": "pen-tool", "color": "#F97316"},
+    {"codigo": "social_media_radar", "nombre": "Radar Social", "icono": "radio", "color": "#14B8A6"},
+    {"codigo": "whatsapp_chatbot", "nombre": "WhatsApp Bot", "icono": "message-circle", "color": "#22C55E"},
+]
+
+AGENTES_CODIGOS = [a["codigo"] for a in AGENTES_IA]
 
 
 # ---------------------------------------------------------------------------
@@ -88,12 +162,14 @@ class RAGService:
         await docs_col.create_index("categoria")
         await docs_col.create_index("creado_en")
         await docs_col.create_index("eliminado")
+        await docs_col.create_index("agentes")
 
         # Chunks collection
         chunks_col = db[RAGService.CHUNKS_COL]
         await chunks_col.create_index([("texto", "text")])
         await chunks_col.create_index("document_id")
         await chunks_col.create_index("categoria")
+        await chunks_col.create_index("agentes")
 
         # Pending collection
         pending_col = db[RAGService.PENDING_COL]
@@ -118,6 +194,7 @@ class RAGService:
         descripcion: str = "",
         categoria: str = "general",
         tags: Optional[List[str]] = None,
+        agentes: Optional[List[str]] = None,
         subido_por: str = "sistema",
     ) -> dict:
         """
@@ -140,6 +217,12 @@ class RAGService:
             file_bytes, filename, content_type
         )
 
+        # Store original file in GridFS (no 16MB limit)
+        gridfs_file_id = await _store_file_gridfs(
+            file_bytes, filename, content_type,
+            metadata={"origen": "rag_upload"},
+        )
+
         # Store document metadata
         doc: Dict[str, Any] = {
             "titulo": titulo,
@@ -149,6 +232,8 @@ class RAGService:
             "tamano_bytes": len(file_bytes),
             "categoria": categoria,
             "tags": tags or [],
+            "agentes": agentes or ["todos"],
+            "gridfs_file_id": gridfs_file_id,
             "texto_completo": texto_completo,
             "metadata_extraccion": metadata_extraccion,
             "total_chunks": 0,
@@ -181,6 +266,7 @@ class RAGService:
                         "document_titulo": titulo,
                         "categoria": categoria,
                         "tags": tags or [],
+                        "agentes": agentes or ["todos"],
                         "texto": chunk["text"],
                         "indice": chunk["index"],
                         "start_char": chunk["start_char"],
@@ -210,6 +296,7 @@ class RAGService:
     async def list_documents(
         categoria: Optional[str] = None,
         search: Optional[str] = None,
+        agente: Optional[str] = None,
         page: int = 1,
         limit: int = 20,
     ) -> dict:
@@ -221,6 +308,11 @@ class RAGService:
         query: Dict[str, Any] = {"eliminado": False}
         if categoria:
             query["categoria"] = categoria
+        if agente:
+            query["$or"] = [
+                {"agentes": agente},
+                {"agentes": "todos"},
+            ]
         if search:
             query["$text"] = {"$search": search}
 
@@ -306,6 +398,7 @@ class RAGService:
         descripcion: Optional[str] = None,
         categoria: Optional[str] = None,
         tags: Optional[List[str]] = None,
+        agentes: Optional[List[str]] = None,
     ) -> Optional[dict]:
         """Actualiza metadata de un documento existente."""
         db = get_db()
@@ -328,6 +421,8 @@ class RAGService:
             update_fields["categoria"] = categoria
         if tags is not None:
             update_fields["tags"] = tags
+        if agentes is not None:
+            update_fields["agentes"] = agentes
 
         result = await db[RAGService.DOCUMENTS_COL].update_one(
             {"_id": oid, "eliminado": False},
@@ -340,7 +435,7 @@ class RAGService:
             if not existing:
                 return None
 
-        # Also update chunks if titulo or categoria changed
+        # Also update chunks if titulo, categoria or agentes changed
         chunk_updates: Dict[str, Any] = {}
         if titulo is not None:
             chunk_updates["document_titulo"] = titulo
@@ -348,6 +443,8 @@ class RAGService:
             chunk_updates["categoria"] = categoria
         if tags is not None:
             chunk_updates["tags"] = tags
+        if agentes is not None:
+            chunk_updates["agentes"] = agentes
 
         if chunk_updates:
             await db[RAGService.CHUNKS_COL].update_many(
@@ -422,6 +519,7 @@ class RAGService:
         titulo = doc.get("titulo", "")
         categoria = doc.get("categoria", "general")
         tags = doc.get("tags", [])
+        agentes = doc.get("agentes", ["todos"])
         now = _now_iso()
 
         chunks = chunk_text(
@@ -440,6 +538,7 @@ class RAGService:
                     "document_titulo": titulo,
                     "categoria": categoria,
                     "tags": tags,
+                    "agentes": agentes,
                     "texto": chunk["text"],
                     "indice": chunk["index"],
                     "start_char": chunk["start_char"],
@@ -468,6 +567,7 @@ class RAGService:
     async def search_chunks(
         query: str,
         categoria: Optional[str] = None,
+        agente: Optional[str] = None,
         limit: int = 10,
     ) -> list:
         """
@@ -481,6 +581,11 @@ class RAGService:
         search_filter: Dict[str, Any] = {"$text": {"$search": query}}
         if categoria:
             search_filter["categoria"] = categoria
+        if agente:
+            search_filter["$or"] = [
+                {"agentes": agente},
+                {"agentes": "todos"},
+            ]
 
         cursor = (
             db[RAGService.CHUNKS_COL]
@@ -601,6 +706,7 @@ class RAGService:
         file_bytes: bytes,
         filename: str,
         content_type: str,
+        agentes: Optional[List[str]] = None,
     ) -> dict:
         """
         Analiza un documento subido y genera metadata sugerida via DeepSeek.
@@ -675,13 +781,18 @@ class RAGService:
             # If AI fails, use defaults - user can still edit
             pass
 
-        # Store file temporarily in pending collection
+        # Store file in GridFS (no 16MB limit) and text in pending
+        gridfs_id = await _store_file_gridfs(
+            file_bytes, filename, content_type,
+            metadata={"origen": "rag_upload"},
+        )
+
         now = _now_iso()
         pending_doc = {
             "nombre_archivo": filename,
             "mime_type": content_type,
             "tamano_bytes": len(file_bytes),
-            "archivo_b64": base64.b64encode(file_bytes).decode("utf-8"),
+            "gridfs_file_id": gridfs_id,
             "texto_extraido": texto_completo,
             "metadata_extraccion": metadata_extraccion,
             "suggested_titulo": suggested["titulo"],
@@ -715,6 +826,7 @@ class RAGService:
         descripcion: str = "",
         categoria: str = "general",
         tags: Optional[List[str]] = None,
+        agentes: Optional[List[str]] = None,
     ) -> dict:
         """
         Confirma un documento pendiente: lo procesa (chunk) y almacena
@@ -733,26 +845,83 @@ class RAGService:
         if not pending:
             raise ValueError("Documento pendiente no encontrado. Puede haber expirado.")
 
-        # Recover original file bytes
-        file_bytes = base64.b64decode(pending["archivo_b64"])
-        filename = pending["nombre_archivo"]
-        content_type = pending["mime_type"]
+        # Use the pre-extracted text (no need to re-process the file)
+        texto_completo = pending.get("texto_extraido", "")
+        if not texto_completo.strip():
+            raise ValueError("No hay texto extraido en el documento pendiente")
 
-        # Process via the standard upload pipeline
-        result = await RAGService.upload_document(
-            file_bytes=file_bytes,
-            filename=filename,
-            content_type=content_type,
-            titulo=titulo,
-            descripcion=descripcion,
-            categoria=categoria,
-            tags=tags,
+        filename = pending.get("nombre_archivo", "unknown")
+        agentes_final = agentes or ["todos"]
+        gridfs_file_id = pending.get("gridfs_file_id")  # original file in GridFS
+
+        now = _now_iso()
+
+        # Create the document record
+        doc = {
+            "titulo": titulo,
+            "descripcion": descripcion,
+            "nombre_archivo": filename,
+            "mime_type": pending.get("mime_type", "application/octet-stream"),
+            "tamano_bytes": pending.get("tamano_bytes", 0),
+            "categoria": categoria if categoria in CATEGORIAS_VALORES else "general",
+            "tags": tags or [],
+            "agentes": agentes_final,
+            "gridfs_file_id": gridfs_file_id,  # reference to original file in GridFS
+            "texto_completo": texto_completo,
+            "metadata_extraccion": pending.get("metadata_extraccion", {}),
+            "total_chunks": 0,
+            "total_caracteres": len(texto_completo),
+            "estado": "procesado",
+            "subido_por": "sistema",
+            "creado_en": now,
+            "actualizado_en": now,
+            "eliminado": False,
+        }
+
+        insert_result = await db[RAGService.DOCUMENTS_COL].insert_one(doc)
+        doc_id = str(insert_result.inserted_id)
+
+        # Chunk the text
+        chunks = chunk_text(
+            texto_completo,
+            chunk_size=800,
+            overlap=150,
+            document_id=doc_id,
+            document_title=titulo,
         )
+
+        if chunks:
+            chunk_docs = []
+            for ch in chunks:
+                chunk_docs.append({
+                    "document_id": doc_id,
+                    "document_titulo": titulo,
+                    "categoria": doc["categoria"],
+                    "tags": doc["tags"],
+                    "agentes": agentes_final,
+                    "texto": ch["text"],
+                    "indice": ch["index"],
+                    "start_char": ch["start_char"],
+                    "creado_en": now,
+                })
+            await db[RAGService.CHUNKS_COL].insert_many(chunk_docs)
+            await db[RAGService.DOCUMENTS_COL].update_one(
+                {"_id": insert_result.inserted_id},
+                {"$set": {"total_chunks": len(chunks)}},
+            )
+            doc["total_chunks"] = len(chunks)
 
         # Delete from pending
         await db[RAGService.PENDING_COL].delete_one({"_id": oid})
 
-        return result
+        # Serialize for JSON response
+        doc.pop("_id", None)
+        doc.pop("texto_completo", None)  # Don't send full text in response
+        doc["id"] = doc_id
+        # Ensure all ObjectId fields are strings
+        if doc.get("gridfs_file_id") and not isinstance(doc["gridfs_file_id"], str):
+            doc["gridfs_file_id"] = str(doc["gridfs_file_id"])
+        return doc
 
     # ------------------------------------------------------------------
     # Web scraping
@@ -763,6 +932,7 @@ class RAGService:
         url: str,
         titulo_override: Optional[str] = None,
         categoria: str = "general",
+        agentes: Optional[List[str]] = None,
     ) -> dict:
         """
         Scrape a URL, extract and clean text, summarize with DeepSeek,
@@ -871,6 +1041,7 @@ class RAGService:
             descripcion=descripcion,
             categoria=categoria,
             tags=tags,
+            agentes=agentes,
             subido_por="scraper",
         )
 
@@ -1011,6 +1182,7 @@ class RAGService:
         mensaje: str,
         paciente_id: Optional[str] = None,
         max_chunks: int = 10,
+        agente: Optional[str] = None,
     ) -> dict:
         """
         Get relevant RAG context for a chat message.
@@ -1023,7 +1195,7 @@ class RAGService:
         # Search RAG chunks
         try:
             chunks = await RAGService.search_chunks(
-                query=mensaje, limit=max_chunks
+                query=mensaje, agente=agente, limit=max_chunks
             )
         except Exception:
             chunks = []
@@ -1138,6 +1310,17 @@ class RAGService:
             "pendiente": docs_pendientes,
         }
 
+        # Count by agent
+        pipeline_agentes = [
+            {"$match": {"eliminado": False}},
+            {"$unwind": "$agentes"},
+            {"$group": {"_id": "$agentes", "count": {"$sum": 1}}},
+            {"$sort": {"count": -1}},
+        ]
+        por_agente = {}
+        async for item in docs_col.aggregate(pipeline_agentes):
+            por_agente[item["_id"] or "todos"] = item["count"]
+
         # Recent documents (last 5)
         recent_cursor = (
             docs_col.find(
@@ -1158,6 +1341,7 @@ class RAGService:
             "total_caracteres": total_caracteres,
             "por_categoria": por_categoria,
             "por_estado": por_estado,
+            "por_agente": por_agente,
             "documentos_recientes": documentos_recientes,
             "fuentes_externas": fuentes_externas,
             "ultima_actualizacion": _now_iso(),
