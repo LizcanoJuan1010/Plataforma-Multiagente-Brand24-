@@ -243,12 +243,28 @@ class ExamService:
         exam["resultados"] = [_serialize_doc(r) async for r in cursor]
 
         # Archivos
-        cursor = db["salud_exam_files"].find({"examen_id": exam_id}).sort("creado_en", 1)
-        exam["archivos"] = [_serialize_doc(f) async for f in cursor]
+        cursor = db["salud_exam_files"].find(
+            {"examen_id": exam_id},
+            {"data_b64": 0}  # Exclude heavy binary data
+        ).sort("creado_en", 1)
+        archivos = []
+        async for f in cursor:
+            af = _serialize_doc(f)
+            # Check if original file exists (data_b64 was stored)
+            has_original = await db["salud_exam_files"].count_documents(
+                {"_id": ObjectId(af["id"]), "data_b64": {"$exists": True, "$ne": None}}
+            ) > 0
+            af["tiene_archivo_original"] = has_original
+            archivos.append(af)
+        exam["archivos"] = archivos
 
         # Alertas
         cursor = db["salud_exam_alerts"].find({"examen_id": exam_id}).sort("creado_en", -1)
         exam["alertas"] = [_serialize_doc(a) async for a in cursor]
+
+        # AI Extractions
+        cursor = db["salud_exam_ai_extractions"].find({"examen_id": exam_id}).sort("creado_en", -1)
+        exam["ai_extractions"] = [_serialize_doc(e) async for e in cursor]
 
         return exam
 
@@ -315,7 +331,7 @@ class ExamService:
 
     @staticmethod
     async def list_exams(
-        paciente_id: str,
+        paciente_id: Optional[str] = None,
         categoria: Optional[str] = None,
         estado: Optional[str] = None,
         page: int = 1,
@@ -325,7 +341,9 @@ class ExamService:
         if db is None:
             return {"items": [], "total": 0, "page": 1, "pages": 0}
 
-        query: dict = {"paciente_id": paciente_id, "eliminado": False}
+        query: dict = {"eliminado": False}
+        if paciente_id:
+            query["paciente_id"] = paciente_id
         if categoria:
             query["categoria_codigo"] = categoria
         if estado:
@@ -885,6 +903,237 @@ class ExamService:
 
         return timeline
 
+    # ==================================================================
+    # Phase 4: AI Data Gathering Methods
+    # ==================================================================
+
+    @staticmethod
+    async def get_patient_consolidated_data(paciente_id: str) -> list:
+        """Gather all exam data with results for consolidated AI analysis."""
+        db = get_db()
+        if db is None:
+            return []
+
+        exams = await db["salud_medical_exams"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).sort("fecha_realizacion", -1).limit(20).to_list(20)
+
+        result = []
+        for e in exams:
+            exam = _serialize_doc(e)
+            results = await db["salud_exam_results"].find(
+                {"examen_id": exam["id"]}
+            ).to_list(100)
+            exam["resultados"] = [_serialize_doc(r) for r in results]
+            result.append(exam)
+        return result
+
+    @staticmethod
+    async def get_existing_exam_summary(paciente_id: str) -> dict:
+        """Get summary of existing exams for AI suggestion engine."""
+        db = get_db()
+        if db is None:
+            return {"existing_types": [], "last_dates": {}, "exam_counts": {}}
+
+        pipeline = [
+            {"$match": {"paciente_id": paciente_id, "eliminado": {"$ne": True}}},
+            {"$group": {
+                "_id": "$tipo_examen_codigo",
+                "count": {"$sum": 1},
+                "last_date": {"$max": "$fecha_realizacion"},
+                "nombre": {"$first": "$nombre_examen"},
+            }},
+        ]
+        types = await db["salud_medical_exams"].aggregate(pipeline).to_list(100)
+        return {
+            "existing_types": [t["_id"] for t in types if t["_id"]],
+            "last_dates": {t["_id"]: t["last_date"] for t in types if t["_id"]},
+            "exam_counts": {t["_id"]: t["count"] for t in types if t["_id"]},
+        }
+
+    @staticmethod
+    async def get_patient_context_for_ai(paciente_id: str) -> dict:
+        """Get comprehensive patient context for AI analysis."""
+        db = get_db()
+        if db is None:
+            return {}
+
+        paciente = await db["salud_pacientes"].find_one({"_id": ObjectId(paciente_id)})
+        if not paciente:
+            return {}
+
+        from datetime import date
+
+        edad = None
+        fn = paciente.get("fecha_nacimiento")
+        if fn:
+            try:
+                born = date.fromisoformat(fn) if isinstance(fn, str) else fn
+                today = date.today()
+                edad = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+            except Exception:
+                pass
+
+        conds = await db["salud_condiciones"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(50)
+        meds = await db["salud_medicamentos"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(50)
+        alergias = await db["salud_alergias"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(50)
+
+        return {
+            "sexo_biologico": paciente.get("sexo_biologico", ""),
+            "edad": edad,
+            "condiciones": [c.get("nombre_condicion", c.get("nombre", "")) for c in conds],
+            "medicamentos": [m.get("nombre_medicamento", m.get("nombre", "")) for m in meds],
+            "alergias": [a.get("sustancia", "") for a in alergias],
+        }
+
+    # ==================================================================
+    # Phase 4: Analytics
+    # ==================================================================
+
+    @staticmethod
+    async def get_global_analytics() -> dict:
+        """Global exam analytics for dashboard."""
+        db = get_db()
+        if db is None:
+            return {}
+
+        total = await db["salud_medical_exams"].count_documents({"eliminado": {"$ne": True}})
+
+        # By category
+        cat_pipeline = [
+            {"$match": {"eliminado": {"$ne": True}}},
+            {"$group": {"_id": "$categoria_codigo", "count": {"$sum": 1}}},
+            {"$sort": {"count": -1}},
+        ]
+        by_category = {}
+        async for item in db["salud_medical_exams"].aggregate(cat_pipeline):
+            by_category[item["_id"] or "sin_categoria"] = item["count"]
+
+        # By status
+        status_pipeline = [
+            {"$match": {"eliminado": {"$ne": True}}},
+            {"$group": {"_id": "$estado", "count": {"$sum": 1}}},
+        ]
+        by_status = {}
+        async for item in db["salud_medical_exams"].aggregate(status_pipeline):
+            by_status[item["_id"] or "sin_estado"] = item["count"]
+
+        # Active alerts
+        alertas_activas = await db["salud_exam_alerts"].count_documents({"resuelta": False})
+
+        # Recent activity (last 10 exams)
+        recent = await db["salud_medical_exams"].find(
+            {"eliminado": {"$ne": True}}
+        ).sort("creado_en", -1).limit(10).to_list(10)
+        recent_items = []
+        for e in recent:
+            ex = _serialize_doc(e)
+            recent_items.append({
+                "id": ex["id"],
+                "nombre": ex.get("nombre_examen", ""),
+                "categoria": ex.get("categoria_codigo", ""),
+                "estado": ex.get("estado", ""),
+                "fecha": ex.get("fecha_realizacion", ex.get("creado_en", "")),
+                "paciente_id": ex.get("paciente_id", ""),
+            })
+
+        # AI-processed count
+        ai_processed = await db["salud_medical_exams"].count_documents(
+            {"eliminado": {"$ne": True}, "procesado_por_ia": True}
+        )
+
+        return {
+            "total_examenes": total,
+            "por_categoria": by_category,
+            "por_estado": by_status,
+            "alertas_activas": alertas_activas,
+            "procesados_por_ia": ai_processed,
+            "actividad_reciente": recent_items,
+        }
+
+    @staticmethod
+    async def get_patient_analytics(paciente_id: str) -> dict:
+        """Detailed exam analytics for a specific patient."""
+        db = get_db()
+        if db is None:
+            return {}
+
+        base_query = {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+
+        total = await db["salud_medical_exams"].count_documents(base_query)
+        completados = await db["salud_medical_exams"].count_documents({**base_query, "estado": "completado"})
+        validados = await db["salud_medical_exams"].count_documents({**base_query, "estado": "validado"})
+        pendientes = await db["salud_medical_exams"].count_documents(
+            {**base_query, "estado": {"$in": ["solicitado", "programado", "en_proceso"]}}
+        )
+
+        # By category
+        cat_pipeline = [
+            {"$match": base_query},
+            {"$group": {"_id": "$categoria_codigo", "count": {"$sum": 1}}},
+        ]
+        by_category = {}
+        async for item in db["salud_medical_exams"].aggregate(cat_pipeline):
+            by_category[item["_id"] or "sin_categoria"] = item["count"]
+
+        # Alert stats
+        alertas_activas = await db["salud_exam_alerts"].count_documents(
+            {"paciente_id": paciente_id, "resuelta": False}
+        )
+        alertas_criticas = await db["salud_exam_alerts"].count_documents(
+            {"paciente_id": paciente_id, "resuelta": False, "severidad": "critica"}
+        )
+
+        # Total results
+        total_resultados = await db["salud_exam_results"].count_documents({"paciente_id": paciente_id})
+
+        # Abnormal results
+        abnormal_count = await db["salud_exam_results"].count_documents(
+            {"paciente_id": paciente_id, "estado_valor": {"$in": ["alto", "bajo", "critico_alto", "critico_bajo"]}}
+        )
+
+        # Parameters with multiple measurements (trending)
+        trend_pipeline = [
+            {"$match": {"paciente_id": paciente_id}},
+            {"$group": {"_id": "$parametro_codigo", "count": {"$sum": 1}, "nombre": {"$first": "$parametro_nombre"}}},
+            {"$match": {"count": {"$gt": 1}}},
+            {"$sort": {"count": -1}},
+            {"$limit": 10},
+        ]
+        trending_params = []
+        async for item in db["salud_exam_results"].aggregate(trend_pipeline):
+            trending_params.append({
+                "parametro": item["_id"],
+                "nombre": item["nombre"],
+                "mediciones": item["count"],
+            })
+
+        # Last exam date
+        ultimo = await db["salud_medical_exams"].find_one(base_query, sort=[("fecha_realizacion", -1)])
+        ultima_fecha = None
+        if ultimo:
+            ultima_fecha = ultimo.get("fecha_realizacion", ultimo.get("creado_en"))
+
+        return {
+            "total_examenes": total,
+            "completados": completados,
+            "validados": validados,
+            "pendientes": pendientes,
+            "por_categoria": by_category,
+            "alertas_activas": alertas_activas,
+            "alertas_criticas": alertas_criticas,
+            "total_resultados": total_resultados,
+            "resultados_anormales": abnormal_count,
+            "parametros_con_tendencia": trending_params,
+            "ultima_fecha_examen": ultima_fecha,
+        }
+
 
 # ===========================================================================
 # AlertEngine
@@ -1065,3 +1314,175 @@ class AlertEngine:
             await db["salud_exam_alerts"].insert_one(alert_doc)
 
         return interaction_alerts
+
+
+# ===========================================================================
+# Patient-level Exam Files & Multi-Exam AI Analysis
+# ===========================================================================
+
+class PatientExamService:
+    """Operations across multiple exams for a patient."""
+
+    @staticmethod
+    async def get_patient_exam_files(paciente_id: str) -> List[dict]:
+        """Return all exam files for a patient, enriched with exam metadata."""
+        db = get_db()
+        if db is None:
+            return []
+
+        # Get all exam IDs for this patient
+        exams = await db["salud_medical_exams"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}},
+            {"_id": 1, "nombre_examen": 1, "fecha_realizacion": 1}
+        ).to_list(100)
+
+        exam_map = {}
+        exam_ids = []
+        for e in exams:
+            eid = str(e["_id"])
+            exam_ids.append(eid)
+            exam_map[eid] = {
+                "nombre_examen": e.get("nombre_examen", ""),
+                "fecha": e.get("fecha_realizacion", ""),
+            }
+
+        if not exam_ids:
+            return []
+
+        files = await db["salud_exam_files"].find(
+            {"examen_id": {"$in": exam_ids}}
+        ).sort("creado_en", -1).to_list(200)
+
+        result = []
+        for f in files:
+            doc = _serialize_doc(f)
+            exam_info = exam_map.get(doc.get("examen_id", ""), {})
+            doc["nombre_examen"] = exam_info.get("nombre_examen", "")
+            doc["fecha_examen"] = exam_info.get("fecha", "")
+            # Don't include heavy fields in listing
+            doc.pop("texto_extraido", None)
+            doc.pop("data_b64", None)
+            result.append(doc)
+
+        return result
+
+    @staticmethod
+    async def analyze_multiple_exams(paciente_id: str, exam_ids: list, pregunta: str = "") -> dict:
+        """Analyze multiple exams with AI, including RAG context."""
+        db = get_db()
+        if db is None:
+            return {"error": "No database"}
+
+        # Get patient info
+        paciente = await db["salud_pacientes"].find_one({"_id": ObjectId(paciente_id)})
+        paciente_info = ""
+        if paciente:
+            paciente_info = f"Paciente: {paciente.get('primer_nombre', '')} {paciente.get('primer_apellido', '')}, "
+            paciente_info += f"Edad: {paciente.get('edad_calculada', '?')}, Sexo: {paciente.get('sexo_biologico', '?')}"
+
+        # Get all results for selected exams
+        all_results = []
+        exam_summaries = []
+        for eid in exam_ids:
+            try:
+                exam = await db["salud_medical_exams"].find_one({"_id": ObjectId(eid)})
+            except Exception:
+                continue
+            if not exam:
+                continue
+
+            results = await db["salud_exam_results"].find({"examen_id": eid}).to_list(100)
+
+            exam_text = f"\n--- {exam.get('nombre_examen', 'Examen')} ({exam.get('fecha_realizacion', '')}) ---\n"
+            for r in results:
+                estado = r.get("estado_valor", "")
+                flag = " ⚠" if estado in ("alto", "critico_alto", "bajo", "critico_bajo") else ""
+                exam_text += f"  {r.get('parametro_nombre', '')}: {r.get('valor', '')} {r.get('unidad', '')} (ref: {r.get('rango_min', '')}-{r.get('rango_max', '')}) [{estado}]{flag}\n"
+
+            if exam.get("resumen_ia"):
+                exam_text += f"  Resumen IA: {exam['resumen_ia']}\n"
+
+            exam_summaries.append(exam_text)
+            all_results.extend(results)
+
+        # Get medications and allergies
+        meds = await db["salud_medicamentos"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(20)
+        alergias = await db["salud_alergias"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(20)
+
+        meds_text = ", ".join(
+            [m.get("nombre_medicamento", m.get("nombre", "")) for m in meds]
+        ) if meds else "Ninguno"
+        alergias_text = ", ".join(
+            [a.get("sustancia", a.get("sustancia_texto_libre", "")) for a in alergias]
+        ) if alergias else "Ninguna"
+
+        # Also get RAG context
+        rag_text = ""
+        try:
+            from features.salud.rag.service import RAGService
+            rag_context = await RAGService.get_context_for_chat(
+                pregunta or "analisis de examenes medicos del paciente",
+                paciente_id=paciente_id,
+                max_chunks=5,
+            )
+            rag_text = rag_context.get("contexto", "")
+        except Exception:
+            rag_text = ""
+
+        # Build prompt
+        context = f"""{paciente_info}
+Medicamentos actuales: {meds_text}
+Alergias: {alergias_text}
+
+EXAMENES SELECCIONADOS:
+{"".join(exam_summaries)}
+"""
+
+        if rag_text:
+            context += f"\nCONTEXTO DE BASE DE CONOCIMIENTO:\n{rag_text}\n"
+
+        pregunta_final = pregunta or (
+            "Realiza un analisis clinico integral de todos los examenes del paciente. "
+            "Identifica: 1) Hallazgos relevantes, 2) Posibles diagnosticos, "
+            "3) Valores de alerta, 4) Tendencias preocupantes, "
+            "5) Recomendaciones de seguimiento. "
+            "Se especifico y usa los datos proporcionados."
+        )
+
+        prompt = f"""Eres un medico especialista analizando examenes de laboratorio.
+
+{context}
+
+PREGUNTA/SOLICITUD: {pregunta_final}
+
+Responde de forma clara, estructurada y profesional. Usa viñetas y secciones. Incluye valores especificos cuando sea relevante."""
+
+        # Call DeepSeek
+        from openai import AsyncOpenAI
+        from config import OPENAI_API_KEY, OPENAI_API_BASE, MODEL_NAME
+
+        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        response = await client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": "Eres un medico especialista en medicina interna con experiencia en interpretacion de examenes de laboratorio."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.3,
+            max_tokens=3000,
+        )
+
+        analysis = response.choices[0].message.content
+
+        return {
+            "analisis": analysis,
+            "examenes_analizados": len(exam_ids),
+            "total_parametros": len(all_results),
+            "contexto_paciente": paciente_info,
+            "contexto_rag_usado": bool(rag_text),
+            "prompt_usado": prompt,
+        }

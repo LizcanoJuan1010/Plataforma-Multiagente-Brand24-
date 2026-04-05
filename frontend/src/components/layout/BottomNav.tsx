@@ -35,6 +35,8 @@ import {
   ShieldAlert,
   Link2,
   Database,
+  DollarSign,
+  ShoppingCart,
   type LucideIcon,
 } from "lucide-react";
 
@@ -140,6 +142,16 @@ const TABS: NavTab[] = [
       { href: "/salud/citas", icon: CalendarDays, label: "Citas" },
       { href: "/salud/base-conocimiento", icon: BookOpen, label: "Base C." },
       { href: "/salud/asistente", icon: MessageSquareText, label: "IA Med." },
+    ],
+  },
+  {
+    href: "/financiero",
+    icon: DollarSign,
+    label: "Finanzas",
+    activePrefixes: ["/financiero"],
+    subs: [
+      { href: "/financiero", icon: DollarSign, label: "Control" },
+      { href: "/financiero/plan-compras", icon: ShoppingCart, label: "Compras" },
     ],
   },
   {

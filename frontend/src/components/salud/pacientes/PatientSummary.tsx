@@ -17,8 +17,7 @@ import {
 } from "lucide-react";
 import type { Paciente } from "@/lib/salud/types";
 import AllergyDashboard from "@/components/salud/alergias/AllergyDashboard";
-import ExamDashboard from "@/components/salud/examenes/ExamDashboard";
-import ExamTrendsPanel from "@/components/salud/examenes/ExamTrendsPanel";
+import PatientExamsView from "@/components/salud/examenes/PatientExamsView";
 import PatientEditModal from "./PatientEditModal";
 import type { MedicalExam, ExamAlert as ExamAlertType } from "@/lib/salud/exam-types";
 import { fetchPatientExams, fetchPatientExamAlerts } from "@/lib/salud/exam-api";
@@ -440,17 +439,7 @@ export default function PatientSummary({ paciente, onPatientUpdated }: PatientSu
       )}
 
       {activeTab === "examenes" && (
-        <div className="space-y-6">
-          {/* Key Trends section at top */}
-          <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-            <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-3">
-              Tendencias Clave
-            </h3>
-            <ExamTrendsPanel pacienteId={paciente.id} />
-          </div>
-          {/* Full exam dashboard */}
-          <ExamDashboard pacienteId={paciente.id} />
-        </div>
+        <PatientExamsView pacienteId={paciente.id} />
       )}
 
       {activeTab === "documentos" && (

@@ -41,6 +41,10 @@ import {
   MessageSquareText,
   BookOpen,
   Bug,
+  DollarSign,
+  TrendingUp,
+  TrendingDown,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import { CondorIcon } from "@/components/icons/CondorIcon";
@@ -164,6 +168,14 @@ const NAV_CONFIG: NavSection[] = [
     ],
   },
   {
+    id: "financiero",
+    title: "FINANCIERO",
+    items: [
+      { href: "/financiero", icon: DollarSign, label: "Control Financiero" },
+      { href: "/financiero/plan-compras", icon: Receipt, label: "Plan de Compras" },
+    ],
+  },
+  {
     id: "admin",
     title: "ADMIN",
     adminOnly: true,
@@ -190,7 +202,7 @@ function sectionHrefs(section: NavSection): string[] {
 
 function isRouteActive(href: string, pathname: string): boolean {
   // Exact matches for root-level pages that have sub-routes we don't want to highlight
-  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad"];
+  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad", "/financiero"];
   if (exactMatchRoutes.includes(href)) {
     return pathname === href;
   }
@@ -208,9 +220,10 @@ function isSectionActive(section: NavSection, pathname: string): boolean {
 interface SidebarProps {
   isOpen: boolean;
   setIsOpen: (val: boolean) => void;
+  collapsed?: boolean;
 }
 
-export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
+export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
 
@@ -336,8 +349,8 @@ export function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
       ></div>
 
       <aside className={`
-        fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#0a1228] to-[#0f1729] text-white flex flex-col h-screen z-50 shadow-2xl overflow-hidden font-sans border-r border-[#1e3054] transition-transform duration-300 ease-in-out
-        lg:translate-x-0 ${isOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}
+        fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#0a1228] to-[#0f1729] text-white flex flex-col h-screen z-50 shadow-2xl overflow-hidden font-sans border-r border-[#1e3054] transition-all duration-300 ease-in-out
+        ${collapsed ? "lg:-translate-x-full" : "lg:translate-x-0"} ${isOpen ? "translate-x-0" : "-translate-x-full"}
       `}>
 
         {/* Decorative Gradients */}

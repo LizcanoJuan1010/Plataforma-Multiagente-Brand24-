@@ -12,20 +12,24 @@ import {
   ChevronLeft,
   ChevronRight,
   Database,
+  Globe,
 } from "lucide-react";
 import type { RAGDocument, RAGStats } from "@/lib/salud/rag-types";
 import { RAG_CATEGORIAS } from "@/lib/salud/rag-types";
 import { fetchDocuments, deleteDocument, fetchRAGStats } from "@/lib/salud/rag-api";
 import DocumentCard from "@/components/salud/rag/DocumentCard";
 import DocumentUploadModal from "@/components/salud/rag/DocumentUploadModal";
+import DocumentDetailModal from "@/components/salud/rag/DocumentDetailModal";
 import RAGQueryPanel from "@/components/salud/rag/RAGQueryPanel";
 import KnowledgeBaseStats from "@/components/salud/rag/KnowledgeBaseStats";
+import SourcesPanel from "@/components/salud/rag/SourcesPanel";
 
-type TabKey = "documentos" | "consultar";
+type TabKey = "documentos" | "consultar" | "fuentes";
 
 export default function BaseConocimientoPage() {
   const [tab, setTab] = useState<TabKey>("documentos");
   const [showUpload, setShowUpload] = useState(false);
+  const [selectedDoc, setSelectedDoc] = useState<RAGDocument | null>(null);
 
   // Documents state
   const [documents, setDocuments] = useState<RAGDocument[]>([]);
@@ -67,7 +71,8 @@ export default function BaseConocimientoPage() {
       const s = await fetchRAGStats();
       setStats(s);
     } catch {
-      // Stats are non-critical, fail silently
+      // Stats are non-critical
+      setStats(null);
     } finally {
       setStatsLoading(false);
     }
@@ -103,17 +108,23 @@ export default function BaseConocimientoPage() {
     loadStats();
   };
 
+  const handleDocUpdated = () => {
+    loadDocuments();
+    loadStats();
+  };
+
   const tabs: { key: TabKey; label: string; icon: React.ElementType }[] = [
     { key: "documentos", label: "Documentos", icon: BookOpen },
     { key: "consultar", label: "Consultar IA", icon: Bot },
+    { key: "fuentes", label: "Fuentes", icon: Globe },
   ];
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-cyan-400">
+          <h1 className="text-2xl sm:text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-cyan-400">
             Base de Conocimiento
           </h1>
           <p className="text-slate-400 mt-1 text-sm">
@@ -155,13 +166,13 @@ export default function BaseConocimientoPage() {
 
         {/* Right content area */}
         <div className="flex-1 min-w-0 space-y-4">
-          {/* Tabs */}
-          <div className="flex items-center gap-1 border-b border-slate-800 pb-0">
+          {/* Tabs — scrollable on mobile */}
+          <div className="flex items-center gap-1 border-b border-slate-800 pb-0 overflow-x-auto">
             {tabs.map(({ key, label, icon: Icon }) => (
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all -mb-px ${
+                className={`flex items-center gap-2 px-4 py-2.5 text-sm font-semibold border-b-2 transition-all -mb-px whitespace-nowrap shrink-0 ${
                   tab === key
                     ? "text-blue-400 border-blue-400"
                     : "text-slate-500 border-transparent hover:text-slate-300 hover:border-slate-700"
@@ -193,11 +204,11 @@ export default function BaseConocimientoPage() {
                 </div>
               </div>
 
-              {/* Category filter chips */}
-              <div className="flex flex-wrap gap-2">
+              {/* Category filter chips — scrollable on mobile */}
+              <div className="flex flex-wrap gap-2 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-2">
                 <button
                   onClick={() => setCatFilter("")}
-                  className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all ${
+                  className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all shrink-0 ${
                     catFilter === ""
                       ? "bg-blue-600 text-white border-blue-500"
                       : "bg-slate-950 text-slate-400 border-slate-700 hover:border-slate-600 hover:text-slate-300"
@@ -209,7 +220,7 @@ export default function BaseConocimientoPage() {
                   <button
                     key={cat.codigo}
                     onClick={() => setCatFilter(cat.codigo)}
-                    className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all ${
+                    className={`text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all shrink-0 ${
                       catFilter === cat.codigo
                         ? "text-white border-opacity-60"
                         : "bg-slate-950 text-slate-400 border-slate-700 hover:border-slate-600 hover:text-slate-300"
@@ -277,6 +288,8 @@ export default function BaseConocimientoPage() {
                           key={doc.id}
                           document={doc}
                           onDelete={handleDelete}
+                          onSelect={setSelectedDoc}
+                          onUpdated={handleDocUpdated}
                         />
                       ))}
                     </motion.div>
@@ -331,9 +344,11 @@ export default function BaseConocimientoPage() {
                 </>
               )}
             </div>
-          ) : (
-            /* Consultar IA tab */
+          ) : tab === "consultar" ? (
             <RAGQueryPanel />
+          ) : (
+            /* Fuentes tab */
+            <SourcesPanel />
           )}
         </div>
       </div>
@@ -343,6 +358,19 @@ export default function BaseConocimientoPage() {
         <DocumentUploadModal
           onClose={() => setShowUpload(false)}
           onUploaded={handleUploaded}
+        />
+      )}
+
+      {/* Document detail modal */}
+      {selectedDoc && (
+        <DocumentDetailModal
+          document={selectedDoc}
+          onClose={() => setSelectedDoc(null)}
+          onDelete={(id) => {
+            handleDelete(id);
+            setSelectedDoc(null);
+          }}
+          onUpdated={handleDocUpdated}
         />
       )}
     </div>

@@ -497,4 +497,12 @@ async def ensure_indexes() -> None:
     await col.create_index([("severity", ASCENDING), ("created_at", DESCENDING)], name="ticket_severity_created")
     await col.create_index([("created_by", ASCENDING)], name="ticket_created_by")
 
+    # --- Financiero ---
+    col = _db["financiero_registros"]
+    await col.create_index([("fecha", DESCENDING)], name="fin_fecha_desc")
+    await col.create_index([("tipo", ASCENDING), ("fecha", DESCENDING)], name="fin_tipo_fecha")
+    await col.create_index([("estado", ASCENDING), ("fecha", DESCENDING)], name="fin_estado_fecha")
+    await col.create_index([("categoria", ASCENDING), ("fecha", DESCENDING)], name="fin_categoria_fecha")
+    await col.create_index([("created_by", ASCENDING)], name="fin_created_by")
+
     print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG)")

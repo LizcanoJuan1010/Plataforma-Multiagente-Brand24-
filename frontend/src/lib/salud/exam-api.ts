@@ -20,6 +20,11 @@ import type {
   ExamAppointmentRelation,
   ExamTimelineItem,
   ParameterTrendData,
+  ConsolidatedSummary,
+  ExamSuggestion,
+  PatternAnalysis,
+  ExamComparison,
+  ExamAnalytics,
 } from "./exam-types";
 
 const API_BASE =
@@ -120,24 +125,27 @@ export async function fetchExams(
 export async function createExam(
   data: ExamCreateForm
 ): Promise<MedicalExam> {
-  return request<MedicalExam>("/examenes", {
+  const res = await request<{ ok: boolean; examen: MedicalExam } | MedicalExam>("/examenes", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  return (res as any).examen || res;
 }
 
 export async function fetchExam(id: string): Promise<MedicalExam> {
-  return request<MedicalExam>(`/examenes/${id}`);
+  const res = await request<{ ok: boolean; examen: MedicalExam } | MedicalExam>(`/examenes/${id}`);
+  return (res as any).examen || res;
 }
 
 export async function updateExam(
   id: string,
   data: Partial<ExamCreateForm>
 ): Promise<MedicalExam> {
-  return request<MedicalExam>(`/examenes/${id}`, {
+  const res = await request<{ ok: boolean; examen: MedicalExam } | MedicalExam>(`/examenes/${id}`, {
     method: "PATCH",
     body: JSON.stringify(data),
   });
+  return (res as any).examen || res;
 }
 
 export async function deleteExam(id: string): Promise<void> {
@@ -200,7 +208,7 @@ export async function uploadExamFile(
   const formData = new FormData();
   formData.append("file", file);
 
-  const url = `${API_BASE}/examenes/${examId}/archivos`;
+  const url = `${API_BASE}/examenes/${examId}/archivos/upload`;
   const res = await fetch(url, {
     method: "POST",
     body: formData,
@@ -379,4 +387,100 @@ export async function checkMedicationInteractions(
     `/examenes/${examId}/interacciones`
   );
   return unwrapItems(res);
+}
+
+// ================================================================
+//  AI ADVANCED (Phase 4)
+// ================================================================
+
+export async function generateConsolidatedSummary(
+  pacienteId: string
+): Promise<ConsolidatedSummary> {
+  return request<ConsolidatedSummary>(
+    `/pacientes/${pacienteId}/examenes/resumen-consolidado`,
+    { method: "POST" }
+  );
+}
+
+export async function suggestExams(
+  pacienteId: string
+): Promise<ExamSuggestion[]> {
+  const res = await request<{ items: ExamSuggestion[] } | ExamSuggestion[]>(
+    `/pacientes/${pacienteId}/examenes/sugerencias`,
+    { method: "POST" }
+  );
+  return unwrapItems(res);
+}
+
+export async function detectPatterns(
+  pacienteId: string
+): Promise<PatternAnalysis> {
+  return request<PatternAnalysis>(
+    `/pacientes/${pacienteId}/examenes/patrones`,
+    { method: "POST" }
+  );
+}
+
+export async function compareExams(
+  examIdCurrent: string,
+  examIdPrevious: string
+): Promise<ExamComparison> {
+  return request<ExamComparison>(
+    `/examenes/comparar`,
+    {
+      method: "POST",
+      body: JSON.stringify({ examen_actual: examIdCurrent, examen_anterior: examIdPrevious }),
+    }
+  );
+}
+
+export async function interpretExamResults(
+  examId: string
+): Promise<{ interpretacion: string }> {
+  return request<{ interpretacion: string }>(
+    `/examenes/${examId}/interpretar`,
+    { method: "POST" }
+  );
+}
+
+// ================================================================
+//  ANALYTICS
+// ================================================================
+
+export async function fetchExamAnalytics(): Promise<ExamAnalytics> {
+  return request<ExamAnalytics>("/examenes/analytics");
+}
+
+export async function fetchPatientExamAnalytics(
+  pacienteId: string
+): Promise<ExamAnalytics> {
+  return request<ExamAnalytics>(
+    `/pacientes/${pacienteId}/examenes/analytics`
+  );
+}
+
+// ================================================================
+//  PATIENT EXAM FILES
+// ================================================================
+
+export async function fetchPatientExamFiles(
+  pacienteId: string
+): Promise<any[]> {
+  const res = await request<any>(`/pacientes/${pacienteId}/examenes/archivos`);
+  return res?.archivos ?? [];
+}
+
+// ================================================================
+//  MULTI-EXAM AI ANALYSIS
+// ================================================================
+
+export async function analyzeMultipleExams(
+  pacienteId: string,
+  examIds: string[],
+  pregunta?: string
+): Promise<any> {
+  return request<any>(`/pacientes/${pacienteId}/examenes/analizar-ia`, {
+    method: "POST",
+    body: JSON.stringify({ exam_ids: examIds, pregunta }),
+  });
 }

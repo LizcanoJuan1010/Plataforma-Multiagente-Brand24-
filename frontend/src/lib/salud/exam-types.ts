@@ -38,7 +38,14 @@ export interface MedicalExam {
   alertas_count: number;
   alerta_maxima: string;
   origen_dato: string;
+  resumen_ia?: string;
+  interpretacion_ia?: string;
   created_at: string;
+  // Enriched fields from get_exam detail endpoint
+  archivos?: ExamFile[];
+  ai_extractions?: any[];
+  resultados?: ExamResult[];
+  alertas?: ExamAlert[];
 }
 
 export interface ExamResult {
@@ -217,4 +224,56 @@ export interface ParameterTrendData {
   parametro: string;
   total_mediciones: number;
   puntos: TrendPoint[];
+}
+
+// ---- Phase 4: Advanced AI Types ----
+
+export interface ConsolidatedSummary {
+  resumen_general: string;
+  hallazgos_clave: string[];
+  factores_riesgo: string[];
+  areas_mejora: string[];
+  seguimiento_recomendado: string[];
+  examenes_prioritarios: string[];
+}
+
+export interface ExamSuggestion {
+  tipo_examen: string;
+  nombre: string;
+  razon: string;
+  prioridad: "alta" | "media" | "baja";
+  frecuencia_recomendada: string;
+  ultima_fecha?: string;
+}
+
+export interface LongitudinalPattern {
+  parametro: string;
+  patron: string;
+  severidad: string;
+  descripcion: string;
+  recomendacion: string;
+}
+
+export interface PatternAnalysis {
+  patrones: LongitudinalPattern[];
+  correlaciones: string[];
+  advertencias: string[];
+  recomendaciones: string[];
+}
+
+export interface ExamComparison {
+  resumen: string;
+  cambios: { parametro: string; antes: string; despues: string; cambio: string; significancia: string }[];
+  mejoras: string[];
+  deterioros: string[];
+  recomendaciones: string[];
+}
+
+export interface ExamAnalytics {
+  total_examenes: number;
+  por_categoria: Record<string, number>;
+  por_estado: Record<string, number>;
+  alertas_activas: number;
+  ultimo_examen: string;
+  examenes_este_mes: number;
 }
