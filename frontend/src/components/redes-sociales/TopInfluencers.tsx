@@ -88,12 +88,12 @@ export function TopInfluencers({
             </span>
           </div>
 
-          {influencers.map((inf) => {
+          {influencers.map((inf, idx) => {
             const platLabel = platformLabels[inf.platform] || inf.platform;
             const platColor = platformColors[inf.platform] || "#6B7280";
             return (
               <div
-                key={`${inf.author}-${inf.platform}`}
+                key={`${inf.author}-${inf.platform}-${idx}`}
                 className="grid grid-cols-[1fr_80px_80px_90px] gap-2 px-2 py-3 border-b border-gray-50 dark:border-[#1e3054]/50 hover:bg-gray-50 dark:hover:bg-[#0f1729] transition-colors items-center"
               >
                 <div className="flex items-center gap-2 min-w-0">

@@ -1,676 +1,597 @@
-import {
-  AlertCircle, Calendar, Landmark, Scale, Send, MessageCircle,
-  Bot, Siren, BarChart3, Globe, Zap, ArrowRight, Activity, Shield,
-  Users, Map, Radio,
-} from "lucide-react";
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { PageTransition } from "@/components/motion/PageTransition";
-import { AnimatedCard } from "@/components/motion/AnimatedCard";
-import { SentimentCard } from "@/components/dashboard/SentimentCard";
-import { SocialOverviewCard } from "@/components/dashboard/SocialOverviewCard";
+import {
+  Activity, ArrowRight, Calendar, Siren, TrendingUp, TrendingDown,
+  BarChart3, Globe, Users, Hash, MessageCircle, Radio, ChevronDown,
+} from "lucide-react";
 
-export const dynamic = "force-dynamic";
-export const revalidate = 0;
+import { CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
+import { SentimentDonut, PlatformBar } from "@/components/redes-sociales/SentimentChart";
+import { SentimentGauge } from "@/components/redes-sociales/SentimentGauge";
+import { MentionsReachChart } from "@/components/redes-sociales/MentionsReachChart";
+import { PopularMentions } from "@/components/redes-sociales/PopularMentions";
+import { TrendingHashtags } from "@/components/redes-sociales/TrendingHashtags";
+import { WordCloud } from "@/components/redes-sociales/WordCloud";
+import { TopInfluencers } from "@/components/redes-sociales/TopInfluencers";
+import { OverviewMetricsPanel } from "@/components/redes-sociales/OverviewMetricsPanel";
+import { PresenceScoreGauge } from "@/components/redes-sociales/PresenceScoreGauge";
+
+import type {
+  SocialComment,
+  MentionsReachPoint, WordCloudItem, HashtagTrend,
+  OverviewMetrics, PresenceScorePoint, TopInfluencer,
+} from "@/types/social-media";
+
+const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
 /* ------------------------------------------------------------------ */
-/*  Types for API responses                                            */
+/*  Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-interface AlertData {
-  total: number;
-  critical: number;
-  unread: number;
-  recentCritical: { title?: string; message?: string; severity?: number; category?: string }[];
+function fmt(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
 }
 
-interface SocialData {
-  totalMentions: number;
-  positive: number;
-  negative: number;
-  neutral: number;
-  platforms: Record<string, number>;
-}
-
-interface BriefData {
-  semaforo: string;
-  summary: string;
-  date: string;
-}
-
-interface CalendarData {
-  daysToElection: number;
-  currentPhase: string;
-  nextMilestones: { name: string; date: string; severity?: string }[];
-  electionDate: string;
-  progress: number;
-}
-
-interface FiscalData {
-  contractsAnalyzed: number;
-  anomaliesCount: number;
-  alertsCount: number;
-}
-
-interface LegalData {
-  activeAlerts: number;
-  activeCases: number;
-  riskLevel: string;
-}
-
-interface TelegramData {
-  isOnline: boolean;
-  subscribers: number;
-  botName: string;
+function ChangeBadge({ value }: { value: number }) {
+  if (value === 0) return null;
+  const positive = value > 0;
+  return (
+    <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${positive ? "bg-emerald-500/10 text-emerald-400" : "bg-red-500/10 text-red-400"}`}>
+      {positive ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
+      {positive ? "+" : ""}{Math.round(value)}%
+    </span>
+  );
 }
 
 /* ------------------------------------------------------------------ */
-/*  Data fetching                                                      */
+/*  Site data type                                                     */
 /* ------------------------------------------------------------------ */
 
-async function fetchAllModuleData() {
-  const backendUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
-  const opts: RequestInit = { cache: "no-store", signal: AbortSignal.timeout(30000) };
+interface SiteData {
+  platform: string;
+  count: number;
+}
 
-  // Default fallbacks
-  const defaults = {
-    alerts: { total: 0, critical: 0, unread: 0, recentCritical: [] } as AlertData,
-    social: { totalMentions: 0, positive: 0, negative: 0, neutral: 0, platforms: {} } as SocialData,
-    brief: { semaforo: "verde", summary: "Sin briefs disponibles", date: "" } as BriefData,
-    calendar: { daysToElection: 0, currentPhase: "---", nextMilestones: [], electionDate: "2026-05-31", progress: 0 } as CalendarData,
-    fiscal: { contractsAnalyzed: 0, anomaliesCount: 0, alertsCount: 0 } as FiscalData,
-    legal: { activeAlerts: 0, activeCases: 0, riskLevel: "bajo" } as LegalData,
-    telegram: { isOnline: false, subscribers: 0, botName: "---" } as TelegramData,
-  };
+/* ------------------------------------------------------------------ */
+/*  Component                                                          */
+/* ------------------------------------------------------------------ */
 
-  console.log("[Dashboard] Fetching data from:", backendUrl);
+export default function CentroDeComando() {
+  // ---- Filters ----
+  const [candidateFilter, setCandidateFilter] = useState<string[]>([]);
+  const [showCandidateFilter, setShowCandidateFilter] = useState(false);
+  const [days, setDays] = useState(14);
+  const [selectedPlatform] = useState("all");
 
-  const results = await Promise.allSettled([
-    fetch(`${backendUrl}/api/alerts?limit=50`, opts),
-    fetch(`${backendUrl}/api/social/comments?days=7&limit=100`, opts),
-    fetch(`${backendUrl}/api/social/sentiment?days=7`, opts),
-    fetch(`${backendUrl}/api/briefs?limit=1`, opts),
-    fetch(`${backendUrl}/api/calendar/events?days=30`, opts),
-    fetch(`${backendUrl}/api/fiscal/stats?hours=24`, opts),
-    fetch(`${backendUrl}/api/fiscal/anomalies?days=7&limit=30`, opts),
-    fetch(`${backendUrl}/api/legal/stats`, opts),
-    fetch(`${backendUrl}/api/telegram/bot-info`, opts),
-  ]);
+  // ---- Data state ----
+  const [comments, setComments] = useState<SocialComment[]>([]);
+  const [candidates, setCandidates] = useState<Record<string, string>>({});
+  const [mentionsReach, setMentionsReach] = useState<MentionsReachPoint[]>([]);
+  const [wordCloudData, setWordCloudData] = useState<WordCloudItem[]>([]);
+  const [hashtagsData, setHashtagsData] = useState<HashtagTrend[]>([]);
+  const [overview, setOverview] = useState<OverviewMetrics | null>(null);
+  const [presenceHistory, setPresenceHistory] = useState<PresenceScorePoint[]>([]);
+  const [topMentions, setTopMentions] = useState<SocialComment[]>([]);
+  const [influencers, setInfluencers] = useState<TopInfluencer[]>([]);
+  const [influencerPages, setInfluencerPages] = useState(1);
+  const [influencerPage, setInfluencerPage] = useState(1);
+  const [influencerTotal, setInfluencerTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
 
-  const labels = ["alerts", "comments", "sentiment", "briefs", "calendar", "fiscal-stats", "fiscal-anomalies", "legal", "telegram"];
-  results.forEach((r, i) => {
-    if (r.status === "rejected") console.error(`[Dashboard] ${labels[i]} REJECTED:`, r.reason?.message || r.reason);
-    else if (!r.value.ok) console.warn(`[Dashboard] ${labels[i]} HTTP ${r.value.status}`);
-    else console.log(`[Dashboard] ${labels[i]} OK`);
-  });
+  // ---- Alerts & election (quick stats) ----
+  const [allAlerts, setAllAlerts] = useState<any[]>([]);
+  const [alertCount, setAlertCount] = useState(0);
+  const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [daysToElection, setDaysToElection] = useState(0);
 
-  const [alertsRes, commentsRes, sentimentRes, briefsRes, calendarRes, fiscalStatsRes, anomaliesRes, legalRes, telegramRes] = results;
+  // ---- Auto-refresh ----
+  const [autoTick, setAutoTick] = useState(0);
+  useEffect(() => {
+    const iv = setInterval(() => setAutoTick((t) => t + 1), 60_000);
+    return () => clearInterval(iv);
+  }, []);
 
-  // Parse alerts
-  let alerts = defaults.alerts;
-  try {
-    if (alertsRes.status === "fulfilled" && alertsRes.value.ok) {
-      const data = await alertsRes.value.json();
-      if (Array.isArray(data)) {
-        const critical = data.filter((a: any) => a.severity === 5 || a.severity === "critical" || a.severity === 4);
-        alerts = {
-          total: data.length,
-          critical: critical.length,
-          unread: data.filter((a: any) => !a.read).length,
-          recentCritical: critical.slice(0, 3).map((a: any) => ({
-            title: a.title || a.message?.slice(0, 60),
-            message: a.message,
-            severity: a.severity,
-            category: a.category,
-          })),
-        };
-      }
-    }
-  } catch (e: any) { console.error("[Dashboard] alerts parse error:", e.message); }
+  // ---- Calculate days to election ----
+  useEffect(() => {
+    const election = new Date("2026-05-31");
+    const now = new Date();
+    setDaysToElection(Math.max(0, Math.ceil((election.getTime() - now.getTime()) / 86_400_000)));
+  }, []);
 
-  // Parse social
-  let social = defaults.social;
-  try {
-    if (commentsRes.status === "fulfilled" && commentsRes.value.ok) {
-      const comments = await commentsRes.value.json();
-      if (Array.isArray(comments)) {
-        const platforms: Record<string, number> = {};
-        let pos = 0, neg = 0, neu = 0;
-        comments.forEach((c: any) => {
-          const plat = (c.platform || "other").toLowerCase();
-          platforms[plat] = (platforms[plat] || 0) + 1;
-          if (c.sentiment === "positive" || c.sentiment_label === "positive") pos++;
-          else if (c.sentiment === "negative" || c.sentiment_label === "negative") neg++;
-          else neu++;
-        });
-        social = { totalMentions: comments.length, positive: pos, negative: neg, neutral: neu, platforms };
-      }
-    }
-    // Try sentiment endpoint for better data (returns array of daily records)
-    if (sentimentRes.status === "fulfilled" && sentimentRes.value.ok) {
-      const sentData = await sentimentRes.value.json();
-      if (Array.isArray(sentData) && sentData.length > 0) {
-        let pos = 0, neg = 0, neu = 0;
-        sentData.forEach((day: any) => {
-          pos += day.positive || 0;
-          neg += day.negative || 0;
-          neu += day.neutral || 0;
-        });
-        if (pos + neg + neu > 0) {
-          social.positive = pos;
-          social.negative = neg;
-          social.neutral = neu;
-          social.totalMentions = Math.max(social.totalMentions, pos + neg + neu);
+  // ---- Fetch alerts ----
+  useEffect(() => {
+    fetch(`${PALOMA_OS_URL}/api/alerts?limit=50`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setAllAlerts(data);
         }
-      }
+      })
+      .catch(() => {});
+  }, [autoTick]);
+
+  // Filter alerts by candidate
+  useEffect(() => {
+    if (candidateFilter.length === 0) {
+      setAlertCount(allAlerts.length);
+      setUnreadAlerts(allAlerts.filter((a) => !a.read).length);
+    } else {
+      const filtered = allAlerts.filter((a) => {
+        const entities: string[] = a.entities || a.monitor_keywords || [];
+        const text = `${a.title || ""} ${a.message || ""} ${a.source_name || ""}`.toLowerCase();
+        return candidateFilter.some((c) => {
+          const label = (candidates[c] || c).toLowerCase();
+          const parts = label.split(" ");
+          return entities.some((e: string) => e.toLowerCase().includes(c.replace(/_/g, " ")) || c.includes(e.toLowerCase()))
+            || parts.some((p) => p.length > 3 && text.includes(p));
+        });
+      });
+      setAlertCount(filtered.length);
+      setUnreadAlerts(filtered.filter((a) => !a.read).length);
     }
-  } catch (e: any) { console.error("[Dashboard] social parse error:", e.message); }
+  }, [allAlerts, candidateFilter, candidates]);
 
-  console.log("[Dashboard] Social parsed:", JSON.stringify(social));
+  // ---- Fetch comments ----
+  const retryRef = useRef(0);
+  const [retryTick, setRetryTick] = useState(0);
 
-  // Parse brief
-  let brief = defaults.brief;
-  try {
-    if (briefsRes.status === "fulfilled" && briefsRes.value.ok) {
-      const data = await briefsRes.value.json();
-      const b = Array.isArray(data) ? data[0] : data;
-      if (b) {
-        brief = {
-          semaforo: b.semaforo || b.status || "verde",
-          summary: b.summary || b.executive_summary || b.content?.slice(0, 200) || "Brief generado",
-          date: b.date || b.created_at || "",
-        };
-      }
+  useEffect(() => {
+    const params = new URLSearchParams({
+      days: String(days),
+      platform: selectedPlatform,
+      limit: "1000",
+      sort_by: "relevance",
+    });
+    fetch(`${PALOMA_OS_URL}/api/social/comments?${params}`)
+      .then((r) => r.json())
+      .then((data) => {
+        const arr = Array.isArray(data) ? data : [];
+        setComments(arr);
+        if (arr.length === 0 && retryRef.current < 5) {
+          const delay = 3000 * Math.pow(2, retryRef.current);
+          retryRef.current += 1;
+          setTimeout(() => setRetryTick((t) => t + 1), delay);
+        } else if (arr.length > 0) {
+          retryRef.current = 0;
+        }
+      })
+      .catch(() => {});
+  }, [selectedPlatform, days, retryTick, autoTick]);
+
+  // ---- Fetch candidate timelines ----
+  useEffect(() => {
+    fetch(`${PALOMA_OS_URL}/api/social/sentiment/candidates?days=${days}`)
+      .then((r) => r.json())
+      .then((data) => {
+        setCandidates(data.candidates || {});
+      })
+      .catch(() => {});
+  }, [days, autoTick]);
+
+  // ---- Fetch Brand24-style data ----
+  useEffect(() => {
+    const candidateParam = candidateFilter.length === 1 ? candidateFilter[0] : "all";
+    setLoading(true);
+    Promise.allSettled([
+      fetch(`${PALOMA_OS_URL}/api/social/mentions-reach?days=${days}&candidate=${candidateParam}`).then((r) => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/wordcloud?days=${days}&candidate=${candidateParam}&limit=40`).then((r) => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/hashtags?days=${days}&candidate=${candidateParam}&limit=10`).then((r) => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/overview?days=${days}&candidate=${candidateParam}`).then((r) => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/presence-score?candidate=${candidateParam}&days=30`).then((r) => r.json()),
+      fetch(`${PALOMA_OS_URL}/api/social/top-mentions?days=${days}&candidate=${candidateParam}&limit=10`).then((r) => r.json()),
+    ]).then(([mr, wc, ht, ov, ps, tm]) => {
+      if (mr.status === "fulfilled") setMentionsReach(Array.isArray(mr.value) ? mr.value : []);
+      if (wc.status === "fulfilled") setWordCloudData(Array.isArray(wc.value) ? wc.value : []);
+      if (ht.status === "fulfilled") setHashtagsData(Array.isArray(ht.value) ? ht.value : []);
+      if (ov.status === "fulfilled") setOverview(ov.value);
+      if (ps.status === "fulfilled") setPresenceHistory(Array.isArray(ps.value) ? ps.value : []);
+      if (tm.status === "fulfilled") setTopMentions(Array.isArray(tm.value) ? tm.value : []);
+      setLoading(false);
+    });
+  }, [days, candidateFilter, retryTick, autoTick]);
+
+  // ---- Fetch influencers ----
+  useEffect(() => {
+    const candidateParam = candidateFilter.length === 1 ? candidateFilter[0] : "all";
+    fetch(`${PALOMA_OS_URL}/api/social/influencer-scores?candidate=${candidateParam}&days=${days}&limit=10&page=${influencerPage}&sort_by=reach`)
+      .then((r) => r.json())
+      .then((data: any) => {
+        setInfluencers(Array.isArray(data.influencers) ? data.influencers.map((i: any) => ({
+          author: i.author,
+          platform: i.primary_platform || "unknown",
+          mention_count: i.mention_count || 0,
+          reach: i.total_reach || 0,
+          follower_count: i.follower_count || 0,
+        })) : []);
+        setInfluencerPages(data.pages || 1);
+        setInfluencerTotal(data.total || 0);
+      })
+      .catch(() => {});
+  }, [days, candidateFilter, influencerPage, autoTick]);
+
+  // ---- Derive filtered comments ----
+  const filteredComments = useMemo(() => {
+    if (candidateFilter.length === 0) return comments;
+    return comments.filter((c) => c.entities?.some((e) => candidateFilter.includes(e)));
+  }, [comments, candidateFilter]);
+
+  // ---- Derive sentiment from comments ----
+  const sentiment = useMemo(() => {
+    let pos = 0, neg = 0, neu = 0;
+    for (const c of filteredComments) {
+      if (c.sentiment === "positive") pos++;
+      else if (c.sentiment === "negative") neg++;
+      else neu++;
     }
-  } catch (e: any) { console.error("[Dashboard] brief parse error:", e.message); }
+    return { positive: pos, negative: neg, neutral: neu, total: pos + neg + neu };
+  }, [filteredComments]);
 
-  // Parse calendar — countdown is always calculated, API only adds milestones
-  const electionDate = new Date("2026-05-31");
-  const now = new Date();
-  const daysToElection = Math.max(0, Math.ceil((electionDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)));
-  const totalCampaignDays = 365 * 2;
-  const calendarProgress = Math.min(100, Math.round(((totalCampaignDays - daysToElection) / totalCampaignDays) * 100));
-
-  let currentPhase = "Fase Temprana";
-  if (daysToElection <= 7) currentPhase = "Ultima Semana";
-  else if (daysToElection <= 14) currentPhase = "Recta Final";
-  else if (daysToElection <= 45) currentPhase = "Recta Final";
-  else if (daysToElection <= 90) currentPhase = "Fase Intensiva";
-
-  let calendarMilestones: { name: string; date: string; severity?: string }[] = [];
-  try {
-    if (calendarRes.status === "fulfilled" && calendarRes.value.ok) {
-      const data = await calendarRes.value.json();
-      const events = Array.isArray(data) ? data : (data?.events || data?.milestones || []);
-      calendarMilestones = events.slice(0, 3).map((m: any) => ({
-        name: m.name || m.title || m.description,
-        date: m.date || m.start_date,
-        severity: m.severity || m.type || "info",
-      }));
+  // ---- Derive platform counts ----
+  const platformCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of filteredComments) {
+      const p = c.platform || "unknown";
+      counts[p] = (counts[p] || 0) + 1;
     }
-  } catch (e: any) { console.error("[Dashboard] calendar parse error:", e.message); }
+    return counts;
+  }, [filteredComments]);
 
-  const calendar: CalendarData = {
-    daysToElection,
-    currentPhase,
-    nextMilestones: calendarMilestones,
-    electionDate: "31 Mayo 2026",
-    progress: calendarProgress,
+  // ---- Derive sites from platform counts ----
+  const derivedSites = useMemo(() => {
+    return Object.entries(platformCounts)
+      .map(([platform, count]) => ({ platform, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [platformCounts]);
+
+  // ---- Candidate toggle ----
+  const handleCandidateToggle = useCallback((id: string) => {
+    setCandidateFilter((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }, []);
+
+  const sentimentPct = {
+    pos: sentiment.total > 0 ? Math.round((sentiment.positive / sentiment.total) * 100) : 0,
+    neg: sentiment.total > 0 ? Math.round((sentiment.negative / sentiment.total) * 100) : 0,
+    neu: sentiment.total > 0 ? Math.round((sentiment.neutral / sentiment.total) * 100) : 0,
   };
 
-  // Parse fiscal — backend returns: total_contracts, total_alerts, alerts_by_severity
-  // anomalies returns { entities: [...] }
-  let fiscal = defaults.fiscal;
-  try {
-    if (fiscalStatsRes.status === "fulfilled" && fiscalStatsRes.value.ok) {
-      const data = await fiscalStatsRes.value.json();
-      fiscal.contractsAnalyzed = data.total_contracts || 0;
-      fiscal.alertsCount = data.total_alerts || 0;
+  // ---- Platform sentiment breakdown ----
+  const platformSentiment = useMemo(() => {
+    const map: Record<string, { positive: number; negative: number; neutral: number }> = {};
+    for (const c of filteredComments) {
+      const p = c.platform || "unknown";
+      if (!map[p]) map[p] = { positive: 0, negative: 0, neutral: 0 };
+      map[p][c.sentiment]++;
     }
-    if (anomaliesRes.status === "fulfilled" && anomaliesRes.value.ok) {
-      const data = await anomaliesRes.value.json();
-      const entities = data?.entities || data;
-      fiscal.anomaliesCount = Array.isArray(entities) ? entities.length : (data.count || 0);
-    }
-  } catch (e: any) { console.error("[Dashboard] fiscal parse error:", e.message); }
-
-  // Parse legal — backend returns: alertas_activas, casos_activos, riesgos_activos, riesgos_criticos
-  let legal = defaults.legal;
-  try {
-    if (legalRes.status === "fulfilled" && legalRes.value.ok) {
-      const data = await legalRes.value.json();
-      legal = {
-        activeAlerts: data.alertas_activas || 0,
-        activeCases: data.casos_activos || 0,
-        riskLevel: data.riesgos_criticos > 0 ? "alto" : data.riesgos_activos > 0 ? "medio" : "bajo",
-      };
-    }
-  } catch (e: any) { console.error("[Dashboard] legal parse error:", e.message); }
-
-  // Parse telegram — backend returns: { bot: { ok, result: { username, ... } }, webhook: { ... } }
-  let telegram = defaults.telegram;
-  try {
-    if (telegramRes.status === "fulfilled" && telegramRes.value.ok) {
-      const data = await telegramRes.value.json();
-      const bot = data.bot || data;
-      const botResult = bot.result || bot;
-      telegram = {
-        isOnline: !!bot.ok || !!botResult.id,
-        subscribers: data.subscribers_count || data.subscribers || 0,
-        botName: botResult.username || botResult.first_name || "CondorBot",
-      };
-    }
-  } catch (e: any) { console.error("[Dashboard] telegram parse error:", e.message); }
-
-  console.log("[Dashboard] Final data:", JSON.stringify({ alerts: alerts.total, social: social.totalMentions, legal: legal.activeAlerts }));
-
-  return { alerts, social, brief, calendar, fiscal, legal, telegram };
-}
-
-/* ------------------------------------------------------------------ */
-/*  Page Component                                                     */
-/* ------------------------------------------------------------------ */
-
-export default async function DashboardCommandCenter() {
-  const { alerts, social, brief, calendar, fiscal, legal, telegram } = await fetchAllModuleData();
-
-  const semaforoColor = brief.semaforo === "rojo"
-    ? { bg: "bg-red-500", text: "text-red-400", glow: "shadow-red-500/30", label: "Critico" }
-    : brief.semaforo === "amarillo"
-      ? { bg: "bg-amber-500", text: "text-amber-400", glow: "shadow-amber-500/30", label: "Elevado" }
-      : { bg: "bg-emerald-500", text: "text-emerald-400", glow: "shadow-emerald-500/30", label: "Normal" };
-
-  const phaseColor = calendar.daysToElection <= 14
-    ? { bg: "from-red-500 to-orange-500", text: "text-red-400", badge: "bg-red-500/20 text-red-400 border-red-500/30" }
-    : calendar.daysToElection <= 45
-      ? { bg: "from-orange-500 to-amber-500", text: "text-orange-400", badge: "bg-orange-500/20 text-orange-400 border-orange-500/30" }
-      : calendar.daysToElection <= 90
-        ? { bg: "from-amber-500 to-yellow-500", text: "text-amber-400", badge: "bg-amber-500/20 text-amber-400 border-amber-500/30" }
-        : { bg: "from-[#4A7AE5] to-cyan-500", text: "text-[#4A7AE5]", badge: "bg-[#4A7AE5]/20 text-[#4A7AE5] border-[#4A7AE5]/30" };
+    return Object.entries(map).map(([platform, s]) => ({
+      platform,
+      ...s,
+      total: s.positive + s.negative + s.neutral,
+    })).sort((a, b) => b.total - a.total);
+  }, [filteredComments]);
 
   return (
-    <PageTransition>
-      <div className="space-y-6 pb-12 font-sans px-2 relative">
+    <div className="space-y-6 pb-12 font-sans px-2">
 
-        {/* Decorative Background Orbs */}
-        <div className="fixed top-20 right-10 w-96 h-96 bg-[#4A7AE5]/5 rounded-full blur-[120px] pointer-events-none" />
-        <div className="fixed bottom-20 left-10 w-72 h-72 bg-cyan-500/5 rounded-full blur-[100px] pointer-events-none" />
-        <div className="fixed top-1/2 left-1/3 w-64 h-64 bg-[#F2C94C]/3 rounded-full blur-[100px] pointer-events-none" />
-
-        {/* ============ HEADER ============ */}
-        <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4 relative z-10">
+      {/* ============ HEADER ============ */}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
           <div>
             <div className="flex items-center gap-3 mb-2">
               <span className="relative flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
               </span>
               <span className="text-[10px] font-black uppercase tracking-[0.3em] text-emerald-400">En Vivo</span>
             </div>
-            <h1 className="text-4xl md:text-5xl font-black tracking-tight">
+            <h1 className="text-3xl md:text-4xl font-black tracking-tight">
               <span className="bg-clip-text text-transparent bg-gradient-to-r from-[#4A7AE5] via-[#7C9EF5] to-[#F2C94C]">
                 Centro de Comando
               </span>
             </h1>
-            <p className="text-sm text-slate-400 mt-2 font-medium">
+            <p className="text-sm text-slate-400 dark:text-slate-400 mt-1 font-medium">
               Condor AI — Vision consolidada de todos los modulos de la plataforma
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="px-4 py-2 rounded-2xl bg-[#162036] border border-[#1e3054] text-xs font-bold text-slate-400">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="px-4 py-2 rounded-2xl bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 text-xs font-bold text-slate-400">
               <Activity size={14} className="inline mr-2 text-[#4A7AE5]" />
               {new Date().toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
             </div>
           </div>
         </div>
 
-        {/* ============ TOP STATS ROW ============ */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 relative z-10">
+        {/* ---- Candidate Filter (collapsible dropdown with checkboxes) ---- */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowCandidateFilter((v) => !v)}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#162036] border border-[#1e3054] text-sm font-bold text-slate-300 hover:border-[#4A7AE5]/50 transition-colors w-full sm:w-auto"
+          >
+            <Users size={14} className="text-[#4A7AE5]" />
+            <span>
+              {candidateFilter.length === 0
+                ? "Todos los candidatos"
+                : candidateFilter.length === 1
+                ? (candidates[candidateFilter[0]] || candidateFilter[0])
+                : `${candidateFilter.length} seleccionados`}
+            </span>
+            <ChevronDown size={14} className={`ml-auto text-slate-500 transition-transform ${showCandidateFilter ? "rotate-180" : ""}`} />
+          </button>
 
-          {/* Alertas Activas */}
-          <AnimatedCard index={0}>
-            <Link href="/alertas" className="block">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-6 overflow-hidden group hover:shadow-lg hover:shadow-red-500/10 transition-all duration-500 cursor-pointer hover:scale-[1.02]">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-red-500/5 rounded-full blur-2xl group-hover:bg-red-500/10 transition-all" />
-              <div className="flex justify-between items-start mb-4 relative z-10">
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Alertas Activas</p>
-                <div className="p-2.5 rounded-2xl bg-red-500/10 text-red-400 border border-red-500/20">
-                  <Siren size={18} />
+          {showCandidateFilter && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setShowCandidateFilter(false)} />
+              <div className="absolute left-0 top-full mt-1 z-50 w-full sm:w-80 bg-[#162036] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/40 overflow-hidden">
+                {/* Header */}
+                <div className="flex items-center justify-between px-3 py-2 border-b border-[#1e3054]">
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Candidatos</span>
+                  <button
+                    onClick={() => setCandidateFilter([])}
+                    className="text-[10px] font-bold text-[#4A7AE5] hover:underline"
+                  >
+                    {candidateFilter.length > 0 ? "Limpiar" : "Todos"}
+                  </button>
+                </div>
+                {/* List */}
+                <div className="max-h-64 overflow-y-auto py-1">
+                  {Object.entries(candidates).map(([id, label]) => {
+                    const isChecked = candidateFilter.includes(id);
+                    const color = CANDIDATE_COLORS[id] || "#6B7280";
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => handleCandidateToggle(id)}
+                        className="w-full flex items-center gap-3 px-3 py-2 text-left hover:bg-white/5 transition-colors"
+                      >
+                        <div className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                          isChecked ? "border-transparent" : "border-slate-600"
+                        }`} style={isChecked ? { backgroundColor: color } : undefined}>
+                          {isChecked && (
+                            <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                              <path d="M2 5L4 7L8 3" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                            </svg>
+                          )}
+                        </div>
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                        <span className={`text-xs font-semibold ${isChecked ? "text-slate-200" : "text-slate-400"}`}>
+                          {label}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-              <h3 className="text-4xl font-black tracking-tighter text-white relative z-10">{alerts.total}</h3>
-              <div className="flex items-center gap-2 mt-3 relative z-10">
-                {alerts.critical > 0 && (
-                  <span className="text-[10px] font-black px-2.5 py-1 rounded-full bg-red-500/20 text-red-400 border border-red-500/30 animate-pulse">
-                    {alerts.critical} CRITICAS
-                  </span>
-                )}
-                <span className="text-xs font-bold text-slate-500">{alerts.unread} sin leer</span>
-              </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.2em] text-red-400 relative z-10">Ver Alertas <ArrowRight size={12} /></span>
-            </div>
-            </Link>
-          </AnimatedCard>
-
-          {/* Sentimiento Redes — client component for reliable browser-side fetch */}
-          <AnimatedCard index={1}>
-            <SentimentCard />
-          </AnimatedCard>
-
-          {/* Dias para Eleccion */}
-          <AnimatedCard index={2}>
-            <Link href="/calendario" className="block">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-6 overflow-hidden group hover:shadow-lg hover:shadow-yellow-500/10 transition-all duration-500 cursor-pointer hover:scale-[1.02]">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-[#F2C94C]/5 rounded-full blur-2xl group-hover:bg-[#F2C94C]/10 transition-all" />
-              <div className="flex justify-between items-start mb-4 relative z-10">
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Dias para Eleccion</p>
-                <div className="p-2.5 rounded-2xl bg-[#F2C94C]/10 text-[#F2C94C] border border-[#F2C94C]/20">
-                  <Calendar size={18} />
-                </div>
-              </div>
-              <h3 className="text-4xl font-black tracking-tighter text-white relative z-10">{calendar.daysToElection}</h3>
-              <div className="flex items-center gap-2 mt-3 relative z-10">
-                <span className={`text-[10px] font-black px-2.5 py-1 rounded-full border ${phaseColor.badge}`}>
-                  {calendar.currentPhase}
-                </span>
-              </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.2em] text-[#F2C94C] relative z-10">Ver Calendario <ArrowRight size={12} /></span>
-            </div>
-            </Link>
-          </AnimatedCard>
-
-          {/* Modulos Activos */}
-          <AnimatedCard index={3}>
-            <Link href="/paloma-os/neural-center" className="block">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-6 overflow-hidden group hover:shadow-lg hover:shadow-cyan-500/10 transition-all duration-500 cursor-pointer hover:scale-[1.02]">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-cyan-500/5 rounded-full blur-2xl group-hover:bg-cyan-500/10 transition-all" />
-              <div className="flex justify-between items-start mb-4 relative z-10">
-                <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Estado Plataforma</p>
-                <div className="p-2.5 rounded-2xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                  <Radio size={18} />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2 mt-1 relative z-10">
-                <StatusDot label="Alertas" online={alerts.total >= 0} />
-                <StatusDot label="Social" online={social.totalMentions >= 0} />
-                <StatusDot label="Fiscal" online={fiscal.contractsAnalyzed >= 0} />
-                <StatusDot label="Legal" online={legal.activeAlerts >= 0} />
-                <StatusDot label="Telegram" online={telegram.isOnline} />
-                <StatusDot label="Briefs" online={brief.date !== ""} />
-              </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.2em] text-cyan-400 relative z-10">Ver Centro Neural <ArrowRight size={12} /></span>
-            </div>
-            </Link>
-          </AnimatedCard>
+            </>
+          )}
         </div>
 
-        {/* ============ MAIN GRID ROW 1 ============ */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 relative z-10">
-
-          {/* Redes Sociales — client component for reliable browser-side fetch */}
-          <AnimatedCard index={4} className="lg:col-span-2">
-            <SocialOverviewCard />
-          </AnimatedCard>
-
-          {/* Briefing Diario */}
-          <AnimatedCard index={5}>
-            <Link href="/briefs" className="block h-full">
-            <div className={`relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-8 overflow-hidden group hover:shadow-lg ${semaforoColor.glow} transition-all duration-500 h-full flex flex-col cursor-pointer hover:scale-[1.02]`}>
-              <div className="absolute -top-20 -right-20 w-48 h-48 bg-[#4A7AE5]/5 rounded-full blur-3xl" />
-              <div className="flex items-center justify-between mb-6 relative z-10">
-                <div className="flex items-center gap-3">
-                  <div className="p-3 rounded-2xl bg-[#4A7AE5]/20 border border-[#4A7AE5]/20">
-                    <Zap size={20} className="text-[#4A7AE5]" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-black text-white tracking-tight">Briefing Diario</h2>
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Ultimo brief</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Semaforo */}
-              <div className="flex items-center gap-3 mb-4 relative z-10">
-                <div className={`w-4 h-4 rounded-full ${semaforoColor.bg} shadow-lg ${semaforoColor.glow}`} />
-                <span className={`text-sm font-black uppercase tracking-widest ${semaforoColor.text}`}>
-                  {semaforoColor.label}
-                </span>
-              </div>
-
-              <p className="text-sm text-slate-400 leading-relaxed flex-1 relative z-10 line-clamp-4">
-                {brief.summary}
-              </p>
-
-              <span
-                className="mt-6 inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-[#4A7AE5] relative z-10"
-              >
-                Ver Brief Completo <ArrowRight size={12} />
-              </span>
-            </div>
-            </Link>
-          </AnimatedCard>
+        {/* ---- Time Range + Platform Filter ---- */}
+        <div className="flex flex-wrap items-center gap-3">
+          {[1, 7, 14, 30].map((d) => (
+            <button
+              key={d}
+              onClick={() => setDays(d)}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                days === d
+                  ? "bg-[#4A7AE5] text-white shadow-lg shadow-[#4A7AE5]/30"
+                  : "bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 text-slate-400 hover:text-white dark:hover:text-white hover:text-slate-800 hover:border-[#4A7AE5]/50"
+              }`}
+            >
+              {d === 1 ? "24h" : `${d} dias`}
+            </button>
+          ))}
         </div>
+      </div>
 
-        {/* ============ MAIN GRID ROW 2 ============ */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 relative z-10">
+      {/* ============ TOP STATS ROW ============ */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
 
-          {/* Control Fiscal */}
-          <AnimatedCard index={6}>
-            <Link href="/agentes-control" className="block h-full">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-8 overflow-hidden group hover:shadow-lg hover:shadow-orange-500/10 transition-all duration-500 h-full cursor-pointer hover:scale-[1.02]">
-              <div className="absolute -top-16 -right-16 w-40 h-40 bg-orange-500/5 rounded-full blur-3xl" />
-              <div className="flex items-center gap-3 mb-6 relative z-10">
-                <div className="p-3 rounded-2xl bg-orange-500/10 border border-orange-500/20">
-                  <Landmark size={20} className="text-orange-400" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-black text-white tracking-tight">Control Fiscal</h2>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Ultimas 24h</p>
-                </div>
-              </div>
-
-              <div className="space-y-4 relative z-10">
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Contratos Analizados</span>
-                  <span className="text-lg font-black text-white">{fiscal.contractsAnalyzed}</span>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Anomalias Detectadas</span>
-                  <span className={`text-lg font-black ${fiscal.anomaliesCount > 0 ? "text-red-400" : "text-emerald-400"}`}>
-                    {fiscal.anomaliesCount}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Alertas Fiscales</span>
-                  <span className="text-lg font-black text-white">{fiscal.alertsCount}</span>
-                </div>
-              </div>
-
-              <span className="mt-5 inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-orange-400 relative z-10">
-                Ver Monitor Fiscal <ArrowRight size={12} />
-              </span>
-            </div>
-            </Link>
-          </AnimatedCard>
-
-          {/* Agentes Juridicos */}
-          <AnimatedCard index={7}>
-            <Link href="/agentes-juridicos" className="block h-full">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-8 overflow-hidden group hover:shadow-lg hover:shadow-purple-500/10 transition-all duration-500 h-full cursor-pointer hover:scale-[1.02]">
-              <div className="absolute -top-16 -right-16 w-40 h-40 bg-purple-500/5 rounded-full blur-3xl" />
-              <div className="flex items-center gap-3 mb-6 relative z-10">
-                <div className="p-3 rounded-2xl bg-purple-500/10 border border-purple-500/20">
-                  <Scale size={20} className="text-purple-400" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-black text-white tracking-tight">Agentes Juridicos</h2>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Estado actual</p>
-                </div>
-              </div>
-
-              <div className="space-y-4 relative z-10">
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Alertas Legales</span>
-                  <span className={`text-lg font-black ${legal.activeAlerts > 0 ? "text-amber-400" : "text-white"}`}>
-                    {legal.activeAlerts}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Casos Activos</span>
-                  <span className="text-lg font-black text-white">{legal.activeCases}</span>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Nivel de Riesgo</span>
-                  <span className={`text-[10px] font-black uppercase px-3 py-1 rounded-full border ${
-                    legal.riskLevel === "alto" ? "bg-red-500/20 text-red-400 border-red-500/30" :
-                    legal.riskLevel === "medio" ? "bg-amber-500/20 text-amber-400 border-amber-500/30" :
-                    "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
-                  }`}>
-                    {legal.riskLevel}
-                  </span>
-                </div>
-              </div>
-
-              <span className="mt-5 inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-purple-400 relative z-10">
-                Ver Agentes Juridicos <ArrowRight size={12} />
-              </span>
-            </div>
-            </Link>
-          </AnimatedCard>
-
-          {/* Mensajeria */}
-          <AnimatedCard index={8}>
-            <Link href="/telegram" className="block h-full">
-            <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-8 overflow-hidden group hover:shadow-lg hover:shadow-[#4A7AE5]/10 transition-all duration-500 h-full cursor-pointer hover:scale-[1.02]">
-              <div className="absolute -top-16 -right-16 w-40 h-40 bg-[#4A7AE5]/5 rounded-full blur-3xl" />
-              <div className="flex items-center gap-3 mb-6 relative z-10">
-                <div className="p-3 rounded-2xl bg-[#4A7AE5]/10 border border-[#4A7AE5]/20">
-                  <MessageCircle size={20} className="text-[#4A7AE5]" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-black text-white tracking-tight">Mensajeria</h2>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Canales directos</p>
-                </div>
-              </div>
-
-              <div className="space-y-4 relative z-10">
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <div className="flex items-center gap-2">
-                    <Send size={14} className="text-[#4A7AE5]" />
-                    <span className="text-xs font-bold text-slate-400">Telegram Bot</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${telegram.isOnline ? "bg-emerald-500 shadow-lg shadow-emerald-500/50" : "bg-red-500"}`} />
-                    <span className={`text-[10px] font-black uppercase ${telegram.isOnline ? "text-emerald-400" : "text-red-400"}`}>
-                      {telegram.isOnline ? "Online" : "Offline"}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <span className="text-xs font-bold text-slate-400">Suscriptores</span>
-                  <span className="text-lg font-black text-white">{telegram.subscribers}</span>
-                </div>
-                <div className="flex items-center justify-between p-3 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                  <div className="flex items-center gap-2">
-                    <MessageCircle size={14} className="text-emerald-500" />
-                    <span className="text-xs font-bold text-slate-400">WhatsApp</span>
-                  </div>
-                  <span className="text-[10px] font-black uppercase tracking-[0.2em] text-[#4A7AE5]">
-                    Conectar
-                  </span>
-                </div>
-              </div>
-
-              <span className="mt-5 inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-[#4A7AE5] relative z-10">
-                Ver Mensajeria <ArrowRight size={12} />
-              </span>
-            </div>
-            </Link>
-          </AnimatedCard>
-        </div>
-
-        {/* ============ CALENDARIO ELECTORAL ============ */}
-        <AnimatedCard index={9}>
-          <Link href="/calendario" className="block">
-          <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-8 overflow-hidden group hover:shadow-lg hover:shadow-[#4A7AE5]/10 transition-all duration-500 cursor-pointer hover:scale-[1.005]">
-            {/* Gradient top accent */}
-            <div className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r ${phaseColor.bg}`} />
-            <div className="absolute -top-20 right-20 w-80 h-80 bg-[#4A7AE5]/3 rounded-full blur-[100px]" />
-
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6 relative z-10">
-              <div className="flex items-center gap-4">
-                <div className="p-4 rounded-3xl bg-gradient-to-br from-[#4A7AE5]/20 to-cyan-500/20 border border-[#4A7AE5]/20">
-                  <Calendar size={28} className="text-[#4A7AE5]" />
-                </div>
-                <div>
-                  <h2 className="text-xl font-black text-white tracking-tight">Calendario Electoral</h2>
-                  <p className="text-sm text-slate-400 font-medium">{calendar.electionDate}</p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <p className="text-5xl font-black tracking-tighter text-white">{calendar.daysToElection}</p>
-                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Dias restantes</p>
-                </div>
-                <span className={`text-[10px] font-black px-3 py-1.5 rounded-full border ${phaseColor.badge}`}>
-                  {calendar.currentPhase}
-                </span>
+        {/* Alertas Activas */}
+        <Link href="/alertas" className="block">
+          <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-red-500/10 transition-all cursor-pointer hover:scale-[1.02]">
+            <div className="flex justify-between items-start mb-3">
+              <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Alertas Activas</p>
+              <div className="p-2 rounded-xl bg-red-500/10 text-red-400 border border-red-500/20">
+                <Siren size={16} />
               </div>
             </div>
+            <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">{alertCount}</h3>
+            <span className="text-xs font-bold text-slate-500">{unreadAlerts} sin leer</span>
+            <span className="mt-2 flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.15em] text-red-400">Ver Alertas <ArrowRight size={10} /></span>
+          </div>
+        </Link>
 
-            {/* Progress bar */}
-            <div className="mt-6 relative z-10">
-              <div className="h-3 rounded-full bg-[#0f1729] border border-[#1e3054] overflow-hidden">
-                <div
-                  className={`h-full rounded-full bg-gradient-to-r ${phaseColor.bg} shadow-lg transition-all duration-1000`}
-                  style={{ width: `${calendar.progress}%` }}
-                />
-              </div>
-              <div className="flex justify-between mt-2">
-                <span className="text-[10px] font-bold text-slate-600">Inicio</span>
-                <span className="text-[10px] font-bold text-slate-600">{calendar.progress}% transcurrido</span>
-                <span className="text-[10px] font-bold text-slate-600">Eleccion</span>
+        {/* Sentimiento */}
+        <Link href="/redes-sociales" className="block">
+          <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-emerald-500/10 transition-all cursor-pointer hover:scale-[1.02]">
+            <div className="flex justify-between items-start mb-3">
+              <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Sentimiento Redes</p>
+              <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                <TrendingUp size={16} />
               </div>
             </div>
+            <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">{sentimentPct.pos}%</h3>
+            <div className="flex-1 h-2 rounded-full bg-[#0f1729] dark:bg-[#0f1729] bg-slate-100 overflow-hidden flex mt-2">
+              <div className="h-full bg-emerald-500 rounded-l-full transition-all duration-700" style={{ width: `${sentimentPct.pos}%` }} />
+              <div className="h-full bg-slate-500 transition-all duration-700" style={{ width: `${sentimentPct.neu}%` }} />
+              <div className="h-full bg-red-500 rounded-r-full transition-all duration-700" style={{ width: `${sentimentPct.neg}%` }} />
+            </div>
+            <div className="flex items-center gap-2 mt-1.5">
+              <span className="text-[10px] font-bold text-emerald-400">{sentimentPct.pos}% pos</span>
+              <span className="text-[10px] font-bold text-slate-500">{sentimentPct.neu}% neu</span>
+              <span className="text-[10px] font-bold text-red-400">{sentimentPct.neg}% neg</span>
+            </div>
+          </div>
+        </Link>
 
-            {/* Milestones */}
-            {calendar.nextMilestones.length > 0 && (
-              <div className="flex flex-wrap gap-3 mt-5 relative z-10">
-                {calendar.nextMilestones.map((m, i) => (
-                  <div key={i} className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-[#0f1729] border border-[#1e3054]">
-                    <span className={`w-2 h-2 rounded-full ${
-                      m.severity === "critical" ? "bg-red-500" :
-                      m.severity === "high" ? "bg-orange-500" :
-                      m.severity === "medium" ? "bg-amber-500" :
-                      "bg-[#4A7AE5]"
-                    }`} />
-                    <span className="text-xs font-bold text-slate-300">{m.name}</span>
-                    {m.date && <span className="text-[10px] text-slate-500 font-medium">{m.date}</span>}
-                  </div>
-                ))}
+        {/* Dias para Eleccion */}
+        <Link href="/calendario" className="block">
+          <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-yellow-500/10 transition-all cursor-pointer hover:scale-[1.02]">
+            <div className="flex justify-between items-start mb-3">
+              <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Dias para Eleccion</p>
+              <div className="p-2 rounded-xl bg-[#F2C94C]/10 text-[#F2C94C] border border-[#F2C94C]/20">
+                <Calendar size={16} />
               </div>
-            )}
-
-            <span className="mt-5 inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.2em] text-[#4A7AE5] relative z-10">
-              Ver Calendario Completo <ArrowRight size={12} />
+            </div>
+            <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">{daysToElection}</h3>
+            <span className="text-[10px] font-black px-2 py-0.5 rounded-full border bg-[#4A7AE5]/20 text-[#4A7AE5] border-[#4A7AE5]/30">
+              {daysToElection <= 14 ? "Recta Final" : daysToElection <= 45 ? "Fase Intensiva" : daysToElection <= 90 ? "Fase Intensiva" : "Fase Temprana"}
             </span>
           </div>
-          </Link>
-        </AnimatedCard>
+        </Link>
 
-        {/* ============ QUICK NAVIGATION ============ */}
-        <AnimatedCard index={10}>
-          <div className="flex flex-wrap gap-3 relative z-10">
-            <QuickNavButton href="/alertas" icon={<Siren size={16} />} label="Centro de Alertas" color="red" />
-            <QuickNavButton href="/paloma-os" icon={<Bot size={16} />} label="Chat con Agentes" color="cyan" />
-            <QuickNavButton href="/redes-sociales" icon={<Globe size={16} />} label="Redes Sociales" color="blue" />
-            <QuickNavButton href="/agentes-control" icon={<Landmark size={16} />} label="Control Fiscal" color="orange" />
-            <QuickNavButton href="/politico" icon={<Users size={16} />} label="Dashboard Politico" color="purple" />
-            <QuickNavButton href="/territorio" icon={<Map size={16} />} label="Territorio" color="emerald" />
+        {/* Total Menciones */}
+        <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden">
+          <div className="flex justify-between items-start mb-3">
+            <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Menciones Totales</p>
+            <div className="p-2 rounded-xl bg-[#4A7AE5]/10 text-[#4A7AE5] border border-[#4A7AE5]/20">
+              <MessageCircle size={16} />
+            </div>
           </div>
-        </AnimatedCard>
+          <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">
+            {fmt(overview?.total_mentions ?? sentiment.total)}
+          </h3>
+          {overview && <ChangeBadge value={overview.mentions_change_pct} />}
+        </div>
       </div>
-    </PageTransition>
+
+      {/* ============ OVERVIEW METRICS ============ */}
+      <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+        <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4 flex items-center gap-2">
+          <BarChart3 size={20} className="text-[#4A7AE5]" />
+          Vision General
+        </h2>
+        <OverviewMetricsPanel data={overview} loading={loading} />
+      </div>
+
+      {/* ============ MENTIONS & REACH CHART ============ */}
+      <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+        <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+          Menciones y Alcance
+        </h2>
+        <MentionsReachChart data={mentionsReach} loading={loading} />
+      </div>
+
+      {/* ============ SENTIMENT ROW ============ */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+        {/* Sentiment by Platform (bar chart) */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+            Sentimiento por Categorias
+          </h2>
+          <PlatformBar data={platformSentiment} />
+        </div>
+
+        {/* Sentiment Donut (mentions by category) */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+            Menciones por Categorias
+          </h2>
+          <SentimentDonut
+            positive={sentiment.positive}
+            negative={sentiment.negative}
+            neutral={sentiment.neutral}
+          />
+        </div>
+      </div>
+
+      {/* ============ POPULAR MENTIONS ============ */}
+      <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+        <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+          Menciones mas Populares
+        </h2>
+        <PopularMentions mentions={topMentions} loading={loading} />
+      </div>
+
+      {/* ============ GAUGE + HASHTAGS + SITES ROW ============ */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+
+        {/* Sentiment Gauge */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+            Desglose del Sentimiento
+          </h2>
+          <SentimentGauge
+            positive={sentiment.positive}
+            negative={sentiment.negative}
+            neutral={sentiment.neutral}
+          />
+        </div>
+
+        {/* Trending Hashtags */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4 flex items-center gap-2">
+            <Hash size={18} className="text-[#4A7AE5]" />
+            Hashtags de Tendencia
+          </h2>
+          <TrendingHashtags hashtags={hashtagsData} loading={loading} />
+        </div>
+
+        {/* Most Active Sites */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4 flex items-center gap-2">
+            <Globe size={18} className="text-[#4A7AE5]" />
+            Sitios mas Activos
+          </h2>
+          <SitesTable sites={derivedSites} />
+        </div>
+      </div>
+
+      {/* ============ INFLUENCERS ============ */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+        {/* Share of Voice */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+            Mayor Share of Voice
+          </h2>
+          <TopInfluencers
+            influencers={influencers}
+            total={influencerTotal}
+            page={influencerPage}
+            pages={influencerPages}
+            onPageChange={setInfluencerPage}
+            loading={loading}
+          />
+        </div>
+
+        {/* Presence Score */}
+        <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+            Presence Score
+          </h2>
+          <PresenceScoreGauge
+            score={presenceHistory.length > 0 ? presenceHistory[0].score : (overview?.presence_score ?? 0)}
+            history={presenceHistory}
+            loading={loading}
+          />
+        </div>
+      </div>
+
+      {/* ============ WORD CLOUD ============ */}
+      <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
+        <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
+          Contexto de Discusion
+        </h2>
+        <WordCloud words={wordCloudData} />
+      </div>
+
+      {/* ============ QUICK NAVIGATION ============ */}
+      <div className="flex flex-wrap gap-3">
+        <QuickNav href="/alertas" icon={<Siren size={14} />} label="Centro de Alertas" color="text-red-400" />
+        <QuickNav href="/paloma-os" icon={<Radio size={14} />} label="Chat con Agentes" color="text-cyan-400" />
+        <QuickNav href="/redes-sociales" icon={<Globe size={14} />} label="Redes Sociales" color="text-[#4A7AE5]" />
+        <QuickNav href="/politico" icon={<Users size={14} />} label="Dashboard Politico" color="text-purple-400" />
+      </div>
+    </div>
   );
 }
 
@@ -678,32 +599,56 @@ export default async function DashboardCommandCenter() {
 /*  Micro Components                                                   */
 /* ------------------------------------------------------------------ */
 
-function StatusDot({ label, online }: { label: string; online: boolean }) {
+const PLATFORM_ICONS: Record<string, { label: string; color: string }> = {
+  twitter: { label: "X (Twitter)", color: "text-cyan-400" },
+  tiktok: { label: "TikTok", color: "text-pink-400" },
+  instagram: { label: "Instagram", color: "text-pink-500" },
+  facebook: { label: "Facebook", color: "text-blue-500" },
+  youtube: { label: "YouTube", color: "text-red-500" },
+  linkedin: { label: "LinkedIn", color: "text-blue-400" },
+  news: { label: "Noticias", color: "text-amber-400" },
+  blog: { label: "Blog", color: "text-purple-400" },
+  forum: { label: "Foros", color: "text-slate-400" },
+  web: { label: "Web", color: "text-slate-300" },
+  unknown: { label: "Otros", color: "text-slate-500" },
+};
+
+function SitesTable({ sites }: { sites: SiteData[] }) {
+  if (sites.length === 0) {
+    return <p className="text-sm text-slate-500 text-center py-8">Sin datos de sitios</p>;
+  }
   return (
-    <div className="flex items-center gap-2">
-      <span className={`w-2 h-2 rounded-full ${online ? "bg-emerald-500 shadow-sm shadow-emerald-500/50" : "bg-red-500"}`} />
-      <span className="text-[10px] font-bold text-slate-400">{label}</span>
+    <div className="space-y-1">
+      <div className="flex items-center justify-between px-2 py-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 border-b border-[#1e3054] dark:border-[#1e3054] border-slate-200">
+        <span>Fuente</span>
+        <span>Menciones</span>
+      </div>
+      {sites.slice(0, 8).map((s) => {
+        const info = PLATFORM_ICONS[s.platform] || PLATFORM_ICONS.unknown;
+        return (
+          <div
+            key={s.platform}
+            className="flex items-center justify-between px-2 py-2.5 rounded-lg hover:bg-white/5 dark:hover:bg-white/5 hover:bg-slate-50 transition-colors"
+          >
+            <div className="flex items-center gap-2">
+              <span className={`text-sm font-bold ${info.color}`}>{info.label}</span>
+            </div>
+            <span className="text-sm font-black text-white dark:text-white text-slate-900">{fmt(s.count)}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function QuickNavButton({ href, icon, label, color }: { href: string; icon: React.ReactNode; label: string; color: string }) {
-  const colorMap: Record<string, string> = {
-    red: "hover:shadow-red-500/20 hover:border-red-500/30 text-red-400",
-    cyan: "hover:shadow-cyan-500/20 hover:border-cyan-500/30 text-cyan-400",
-    blue: "hover:shadow-[#4A7AE5]/20 hover:border-[#4A7AE5]/30 text-[#4A7AE5]",
-    orange: "hover:shadow-orange-500/20 hover:border-orange-500/30 text-orange-400",
-    purple: "hover:shadow-purple-500/20 hover:border-purple-500/30 text-purple-400",
-    emerald: "hover:shadow-emerald-500/20 hover:border-emerald-500/30 text-emerald-400",
-  };
-
+function QuickNav({ href, icon, label, color }: { href: string; icon: React.ReactNode; label: string; color: string }) {
   return (
     <Link
       href={href}
-      className={`flex items-center gap-2.5 px-5 py-3 rounded-full backdrop-blur-md bg-white/5 border border-white/10 hover:bg-white/10 hover:shadow-lg transition-all duration-300 group ${colorMap[color] || ""}`}
+      className={`flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/5 dark:bg-white/5 bg-slate-50 border border-white/10 dark:border-white/10 border-slate-200 hover:bg-white/10 dark:hover:bg-white/10 hover:bg-slate-100 transition-all group ${color}`}
     >
       <span className="group-hover:scale-110 transition-transform">{icon}</span>
-      <span className="text-xs font-black text-slate-300 uppercase tracking-widest">{label}</span>
+      <span className="text-xs font-black text-slate-300 dark:text-slate-300 text-slate-700 uppercase tracking-widest">{label}</span>
     </Link>
   );
 }

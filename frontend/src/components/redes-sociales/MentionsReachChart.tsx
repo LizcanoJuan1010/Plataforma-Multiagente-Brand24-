@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import {
   ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, ResponsiveContainer,
@@ -12,11 +11,6 @@ interface MentionsReachChartProps {
   loading?: boolean;
 }
 
-const granularityLabels: Record<string, string> = {
-  day: "Dias",
-  week: "Semanas",
-};
-
 function formatNumber(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
@@ -24,8 +18,6 @@ function formatNumber(n: number): string {
 }
 
 export function MentionsReachChart({ data, loading }: MentionsReachChartProps) {
-  const [activeGranularity, setActiveGranularity] = useState("day");
-
   if (loading) {
     return (
       <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-6">
@@ -35,27 +27,7 @@ export function MentionsReachChart({ data, loading }: MentionsReachChartProps) {
   }
 
   return (
-    <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-6">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-base font-bold text-campaign-text dark:text-white">
-          Menciones y alcance
-        </h3>
-        <div className="flex gap-1 bg-gray-100 dark:bg-[#0f1729] rounded-lg p-0.5">
-          {Object.entries(granularityLabels).map(([key, label]) => (
-            <button
-              key={key}
-              onClick={() => setActiveGranularity(key)}
-              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${
-                activeGranularity === key
-                  ? "bg-white dark:bg-[#1e3054] text-campaign-text dark:text-white shadow-sm"
-                  : "text-campaign-text-sec dark:text-slate-500 hover:text-campaign-text dark:hover:text-slate-300"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div>
 
       {data.length === 0 ? (
         <div className="flex items-center justify-center h-48 text-sm text-campaign-text-sec dark:text-slate-500">
