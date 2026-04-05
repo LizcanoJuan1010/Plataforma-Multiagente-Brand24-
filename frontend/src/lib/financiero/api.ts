@@ -12,10 +12,7 @@ import type {
   MovimientoPorMes,
 } from "./types";
 
-const BACKEND_BASE =
-  process.env.NEXT_PUBLIC_API_URL
-    ? process.env.NEXT_PUBLIC_API_URL.replace(/\/api\/salud$/, "")
-    : "http://localhost:8000";
+const BACKEND_BASE = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
 const API_BASE = `${BACKEND_BASE}/api/financiero`;
 

@@ -93,7 +93,7 @@ export async function GET() {
     error: paloma.error,
   });
 
-  const saludUrl = process.env.NEXT_PUBLIC_API_URL || `${palomaUrl}/api/salud`;
+  const saludUrl = `${palomaUrl}/api/salud`;
   const salud = await checkConnection(`${saludUrl}/patients?skip=0&limit=1`);
   results.push({
     id: "salud-api",

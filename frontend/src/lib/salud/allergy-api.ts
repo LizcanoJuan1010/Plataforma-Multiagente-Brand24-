@@ -13,8 +13,7 @@ import type {
   ReactionType,
 } from "./allergy-types";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+const API_BASE = `${process.env.NEXT_PUBLIC_PALOMA_OS_URL || ""}/api/salud`;
 
 // ---- Generic helpers ----
 

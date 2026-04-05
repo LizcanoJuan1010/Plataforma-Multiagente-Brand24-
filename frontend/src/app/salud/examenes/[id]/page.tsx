@@ -146,7 +146,7 @@ export default function ExamDetailPage() {
         fetchExamAppointments(examData.value.id).then(setAppointments).catch(() => {});
         // Fetch patient name
         if (examData.value.paciente_id) {
-          const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+          const API_BASE = `${process.env.NEXT_PUBLIC_PALOMA_OS_URL || ""}/api/salud`;
           fetch(`${API_BASE}/pacientes/${examData.value.paciente_id}`)
             .then(r => r.json())
             .then(p => {
@@ -884,7 +884,7 @@ export default function ExamDetailPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+                              const API = `${process.env.NEXT_PUBLIC_PALOMA_OS_URL || ""}/api/salud`;
                               window.open(`${API}/examenes/archivos/${archivo.id}/descargar`, "_blank");
                             }}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 text-xs font-semibold transition-colors"

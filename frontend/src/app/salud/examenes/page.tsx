@@ -108,7 +108,7 @@ export default function ExamenesPage() {
   }, [loadData]);
 
   useEffect(() => {
-    const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+    const API = `${process.env.NEXT_PUBLIC_PALOMA_OS_URL || ""}/api/salud`;
     fetch(`${API}/pacientes?limit=50`)
       .then(r => r.json())
       .then(data => {

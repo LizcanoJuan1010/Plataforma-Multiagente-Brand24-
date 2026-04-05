@@ -264,7 +264,7 @@ export default function ExamIngestModal({
     const searchPatients = async () => {
       setLoadingPacientes(true);
       try {
-        const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
+        const API = `${process.env.NEXT_PUBLIC_PALOMA_OS_URL || ""}/api/salud`;
         const qs = pacienteSearch ? `?search=${encodeURIComponent(pacienteSearch)}&limit=10` : "?limit=20";
         const res = await fetch(`${API}/pacientes${qs}`);
         if (!res.ok) throw new Error("Error");
