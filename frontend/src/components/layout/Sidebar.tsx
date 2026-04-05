@@ -41,6 +41,10 @@ import {
   MessageSquareText,
   BookOpen,
   Bug,
+  DollarSign,
+  TrendingUp,
+  TrendingDown,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import { CondorIcon } from "@/components/icons/CondorIcon";
@@ -164,6 +168,14 @@ const NAV_CONFIG: NavSection[] = [
     ],
   },
   {
+    id: "financiero",
+    title: "FINANCIERO",
+    items: [
+      { href: "/financiero", icon: DollarSign, label: "Control Financiero" },
+      { href: "/financiero/plan-compras", icon: Receipt, label: "Plan de Compras" },
+    ],
+  },
+  {
     id: "admin",
     title: "ADMIN",
     adminOnly: true,
@@ -190,7 +202,7 @@ function sectionHrefs(section: NavSection): string[] {
 
 function isRouteActive(href: string, pathname: string): boolean {
   // Exact matches for root-level pages that have sub-routes we don't want to highlight
-  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad"];
+  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad", "/financiero"];
   if (exactMatchRoutes.includes(href)) {
     return pathname === href;
   }

@@ -7,6 +7,8 @@ import type {
   RAGChunk,
   RAGQueryResult,
   RAGStats,
+  RAGSource,
+  AnalyzeResult,
 } from "./rag-types";
 
 const API_BASE =
@@ -45,7 +47,7 @@ function buildQuery(params: Record<string, unknown>): string {
 }
 
 // ================================================================
-//  UPLOAD DOCUMENT (multipart/form-data)
+//  UPLOAD DOCUMENT (multipart/form-data) — legacy direct upload
 // ================================================================
 
 export async function uploadDocument(
@@ -65,7 +67,6 @@ export async function uploadDocument(
   const res = await fetch(`${API_BASE}/rag/documentos/upload`, {
     method: "POST",
     body: formData,
-    // NO Content-Type header – browser sets multipart boundary automatically
   });
 
   if (!res.ok) {
@@ -73,6 +74,44 @@ export async function uploadDocument(
     throw new Error(`Upload failed ${res.status}: ${body}`);
   }
   return res.json();
+}
+
+// ================================================================
+//  ANALYZE DOCUMENT (AI-powered metadata suggestion)
+// ================================================================
+
+export async function analyzeDocument(file: File): Promise<AnalyzeResult> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(`${API_BASE}/rag/documentos/analizar`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Analyze failed ${res.status}: ${body}`);
+  }
+  return res.json();
+}
+
+// ================================================================
+//  CONFIRM DOCUMENT (after AI analysis)
+// ================================================================
+
+export async function confirmDocument(data: {
+  file_id: string;
+  titulo: string;
+  descripcion: string;
+  categoria: string;
+  tags: string[];
+}): Promise<RAGDocument> {
+  const res = await request<any>("/rag/documentos/confirmar", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  return res?.documento ?? res;
 }
 
 // ================================================================
@@ -87,11 +126,51 @@ export async function fetchDocuments(
 }
 
 // ================================================================
+//  GET SINGLE DOCUMENT
+// ================================================================
+
+export async function fetchDocument(id: string): Promise<RAGDocument> {
+  const res = await request<any>(`/rag/documentos/${id}`);
+  return res?.documento ?? res;
+}
+
+// ================================================================
+//  UPDATE DOCUMENT
+// ================================================================
+
+export async function updateDocument(
+  id: string,
+  data: { titulo?: string; descripcion?: string; categoria?: string; tags?: string[] },
+): Promise<RAGDocument> {
+  const res = await request<any>(`/rag/documentos/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+  return res?.documento ?? res;
+}
+
+// ================================================================
 //  DELETE DOCUMENT
 // ================================================================
 
 export async function deleteDocument(id: string): Promise<void> {
   return request<void>(`/rag/documentos/${id}`, { method: "DELETE" });
+}
+
+// ================================================================
+//  REPROCESS DOCUMENT
+// ================================================================
+
+export async function reprocessDocument(id: string): Promise<void> {
+  return request<void>(`/rag/documentos/${id}/reprocesar`, { method: "POST" });
+}
+
+// ================================================================
+//  GET DOCUMENT CHUNKS
+// ================================================================
+
+export async function fetchDocumentChunks(docId: string): Promise<RAGChunk[]> {
+  return request<RAGChunk[]>(`/rag/documentos/${docId}/chunks`);
 }
 
 // ================================================================
@@ -121,9 +200,50 @@ export async function queryRAG(
 }
 
 // ================================================================
-//  STATS
+//  STATS  (fixed endpoint: /rag/estadisticas)
 // ================================================================
 
 export async function fetchRAGStats(): Promise<RAGStats> {
-  return request<RAGStats>("/rag/stats");
+  return request<RAGStats>("/rag/estadisticas");
+}
+
+// ================================================================
+//  EXTERNAL SOURCES
+// ================================================================
+
+export async function fetchSources(): Promise<RAGSource[]> {
+  const res = await request<any>("/rag/fuentes");
+  return res?.fuentes ?? res?.items ?? (Array.isArray(res) ? res : []);
+}
+
+export async function addSource(data: {
+  nombre: string;
+  url: string;
+  categoria: string;
+  frecuencia_sync: string;
+}): Promise<RAGSource> {
+  const res = await request<any>("/rag/fuentes", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  return res?.fuente ?? res;
+}
+
+export async function deleteSource(id: string): Promise<void> {
+  return request<void>(`/rag/fuentes/${id}`, { method: "DELETE" });
+}
+
+export async function syncSource(id: string): Promise<void> {
+  return request<void>(`/rag/fuentes/${id}/sync`, { method: "POST" });
+}
+
+export async function scrapeURL(
+  url: string,
+  categoria?: string,
+): Promise<RAGDocument> {
+  const res = await request<any>("/rag/fuentes/scrape", {
+    method: "POST",
+    body: JSON.stringify({ url, categoria }),
+  });
+  return res?.documento ?? res;
 }

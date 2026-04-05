@@ -11,8 +11,11 @@ import {
   FileText,
   Sparkles,
   MessageSquareText,
+  ExternalLink,
+  Copy,
+  Check,
 } from "lucide-react";
-import type { RAGQueryResult, RAGSource } from "@/lib/salud/rag-types";
+import type { RAGQueryResult, RAGQuerySource } from "@/lib/salud/rag-types";
 import { RAG_CATEGORIAS } from "@/lib/salud/rag-types";
 import { queryRAG } from "@/lib/salud/rag-api";
 
@@ -27,7 +30,7 @@ const SUGGESTED_QUESTIONS = [
   "¿Cuales son los efectos adversos del ibuprofeno?",
 ];
 
-function SourceCard({ source }: { source: RAGSource }) {
+function SourceCard({ source }: { source: RAGQuerySource }) {
   const [expanded, setExpanded] = useState(false);
 
   const relevanceColor =
@@ -73,10 +76,8 @@ function SourceCard({ source }: { source: RAGSource }) {
 }
 
 function renderMarkdown(text: string) {
-  // Simple markdown rendering: bold, italic, bullets, newlines
   const lines = text.split("\n");
   return lines.map((line, i) => {
-    // Bullet points
     if (line.match(/^[\s]*[-*]\s/)) {
       const content = line.replace(/^[\s]*[-*]\s/, "");
       return (
@@ -85,7 +86,6 @@ function renderMarkdown(text: string) {
         </li>
       );
     }
-    // Numbered lists
     if (line.match(/^[\s]*\d+\.\s/)) {
       const content = line.replace(/^[\s]*\d+\.\s/, "");
       return (
@@ -94,7 +94,6 @@ function renderMarkdown(text: string) {
         </li>
       );
     }
-    // Headers
     if (line.startsWith("### ")) {
       return (
         <h4 key={i} className="text-sm font-bold text-slate-100 mt-3 mb-1">
@@ -109,11 +108,9 @@ function renderMarkdown(text: string) {
         </h3>
       );
     }
-    // Empty line
     if (line.trim() === "") {
       return <br key={i} />;
     }
-    // Normal paragraph
     return (
       <p
         key={i}
@@ -131,12 +128,17 @@ function inlineMarkdown(text: string): string {
     .replace(/`(.+?)`/g, '<code class="bg-slate-800 px-1 py-0.5 rounded text-blue-300 text-xs">$1</code>');
 }
 
-export default function RAGQueryPanel() {
+interface RAGQueryPanelProps {
+  onSendToAssistant?: (pregunta: string, respuesta: string) => void;
+}
+
+export default function RAGQueryPanel({ onSendToAssistant }: RAGQueryPanelProps) {
   const [pregunta, setPregunta] = useState("");
   const [categoria, setCategoria] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -173,29 +175,58 @@ export default function RAGQueryPanel() {
     }
   };
 
+  const handleCopyResponse = (idx: number, text: string) => {
+    navigator.clipboard.writeText(text).catch(() => {});
+    setCopiedIdx(idx);
+    setTimeout(() => setCopiedIdx(null), 2000);
+  };
+
+  const handleSendToAssistant = (entry: HistoryEntry) => {
+    if (onSendToAssistant) {
+      onSendToAssistant(entry.pregunta, entry.result.respuesta);
+    }
+  };
+
   return (
-    <div className="flex flex-col h-[600px] rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
+    <div className="flex flex-col h-[600px] max-sm:h-[calc(100vh-200px)] rounded-xl border border-slate-800 bg-slate-900/50 overflow-hidden">
       {/* Category filter bar */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-800 bg-slate-950/50">
-        <span className="text-xs font-semibold text-slate-500">Filtrar por:</span>
-        <select
-          value={categoria}
-          onChange={(e) => setCategoria(e.target.value)}
-          className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-blue-500 transition-colors appearance-none"
-        >
-          <option value="">Todas las categorias</option>
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-800 bg-slate-950/50 overflow-x-auto">
+        <span className="text-xs font-semibold text-slate-500 shrink-0">Filtrar por:</span>
+        <div className="flex items-center gap-1.5 overflow-x-auto">
+          <button
+            onClick={() => setCategoria("")}
+            className={`shrink-0 text-[10px] font-semibold px-2.5 py-1 rounded-full border transition-all ${
+              categoria === ""
+                ? "bg-blue-600 text-white border-blue-500"
+                : "bg-slate-950 text-slate-400 border-slate-700 hover:border-slate-600"
+            }`}
+          >
+            Todas
+          </button>
           {RAG_CATEGORIAS.map((cat) => (
-            <option key={cat.codigo} value={cat.codigo}>
+            <button
+              key={cat.codigo}
+              onClick={() => setCategoria(cat.codigo)}
+              className={`shrink-0 text-[10px] font-semibold px-2.5 py-1 rounded-full border transition-all ${
+                categoria === cat.codigo
+                  ? "text-white border-opacity-60"
+                  : "bg-slate-950 text-slate-400 border-slate-700 hover:border-slate-600"
+              }`}
+              style={
+                categoria === cat.codigo
+                  ? { backgroundColor: cat.color + "30", borderColor: cat.color + "60", color: cat.color }
+                  : undefined
+              }
+            >
               {cat.nombre}
-            </option>
+            </button>
           ))}
-        </select>
+        </div>
       </div>
 
       {/* Messages area */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-6">
         {history.length === 0 && !loading ? (
-          /* Empty state */
           <div className="flex flex-col items-center justify-center h-full text-center space-y-5">
             <div className="w-16 h-16 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
               <Sparkles size={28} className="text-blue-400" />
@@ -224,7 +255,6 @@ export default function RAGQueryPanel() {
             </div>
           </div>
         ) : (
-          /* Conversation history */
           <>
             {history.map((entry, idx) => (
               <div key={idx} className="space-y-4">
@@ -246,6 +276,26 @@ export default function RAGQueryPanel() {
                   <div className="flex-1 space-y-3">
                     <div className="text-sm leading-relaxed">
                       {renderMarkdown(entry.result.respuesta)}
+                    </div>
+
+                    {/* Action buttons */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        onClick={() => handleCopyResponse(idx, entry.result.respuesta)}
+                        className="flex items-center gap-1 text-[10px] text-slate-500 hover:text-slate-300 transition-colors px-2 py-1 rounded border border-transparent hover:border-slate-700"
+                      >
+                        {copiedIdx === idx ? <Check size={10} className="text-emerald-400" /> : <Copy size={10} />}
+                        {copiedIdx === idx ? "Copiado" : "Copiar"}
+                      </button>
+                      {onSendToAssistant && (
+                        <button
+                          onClick={() => handleSendToAssistant(entry)}
+                          className="flex items-center gap-1 text-[10px] text-blue-400 hover:text-blue-300 transition-colors px-2 py-1 rounded border border-transparent hover:border-blue-500/30"
+                        >
+                          <ExternalLink size={10} />
+                          Enviar al Asistente
+                        </button>
+                      )}
                     </div>
 
                     {/* Sources */}

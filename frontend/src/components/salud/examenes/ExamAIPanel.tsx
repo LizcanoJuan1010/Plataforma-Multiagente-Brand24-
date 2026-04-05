@@ -85,10 +85,12 @@ function CollapsibleSection({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="rounded-xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 overflow-hidden">
-      <button
-        type="button"
+      <div
+        role="button"
+        tabIndex={0}
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-800/30 transition-colors"
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setOpen(!open); }}
+        className="w-full flex items-center justify-between px-4 py-3 hover:bg-slate-800/30 transition-colors cursor-pointer select-none"
       >
         <div className="flex items-center gap-2">
           <Icon size={14} className="text-purple-400" />
@@ -103,7 +105,7 @@ function CollapsibleSection({
             <ChevronDown size={14} className="text-slate-500" />
           )}
         </div>
-      </button>
+      </div>
       <AnimatePresence>
         {open && (
           <motion.div

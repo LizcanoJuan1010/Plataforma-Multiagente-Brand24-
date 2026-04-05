@@ -443,6 +443,7 @@ app.add_middleware(
 )
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount("/uploads", StaticFiles(directory=str(STATIC_DIR.parent / "uploads")), name="uploads")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
@@ -453,6 +454,9 @@ app.include_router(salud_router, prefix="/api/salud", tags=["Salud360"])
 
 from features.tickets.router import router as tickets_router
 app.include_router(tickets_router)
+
+from features.financiero.router import router as financiero_router
+app.include_router(financiero_router, prefix="/api/financiero", tags=["Financiero"])
 
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):

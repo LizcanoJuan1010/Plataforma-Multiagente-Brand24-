@@ -12,28 +12,23 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  Sparkles,
+  Pencil,
+  ArrowRight,
+  Hash,
 } from "lucide-react";
-import type { RAGDocument } from "@/lib/salud/rag-types";
+import type { RAGDocument, AnalyzeResult } from "@/lib/salud/rag-types";
 import { RAG_CATEGORIAS } from "@/lib/salud/rag-types";
-import { uploadDocument } from "@/lib/salud/rag-api";
+import { analyzeDocument, confirmDocument, uploadDocument } from "@/lib/salud/rag-api";
 
 interface DocumentUploadModalProps {
   onClose: () => void;
-  onUploaded: (doc: RAGDocument) => void;
+  onUploaded: (doc?: RAGDocument) => void;
 }
 
-const ACCEPTED_TYPES = [
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-];
-
 const ACCEPTED_EXTENSIONS = ".pdf,.docx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp";
+
+type Step = "upload" | "analyzing" | "review" | "confirming" | "success" | "error-analyze";
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -50,26 +45,28 @@ function getFileIcon(mimeType: string) {
 
 export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUploadModalProps) {
   const [file, setFile] = useState<File | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [step, setStep] = useState<Step>("upload");
+  const [error, setError] = useState("");
+  const [analyzeProgress, setAnalyzeProgress] = useState(0);
+
+  // AI suggestion state
+  const [analysis, setAnalysis] = useState<AnalyzeResult | null>(null);
   const [titulo, setTitulo] = useState("");
   const [descripcion, setDescripcion] = useState("");
   const [categoria, setCategoria] = useState("general");
   const [tags, setTags] = useState("");
-  const [dragOver, setDragOver] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState("");
+
+  // Result
   const [result, setResult] = useState<RAGDocument | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const progressInterval = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const handleFile = useCallback((f: File) => {
     setFile(f);
     setError("");
-    if (!titulo) {
-      // Auto-fill title from filename (without extension)
-      const name = f.name.replace(/\.[^.]+$/, "").replace(/[_-]/g, " ");
-      setTitulo(name);
-    }
-  }, [titulo]);
+  }, []);
 
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
@@ -90,32 +87,81 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
     setDragOver(false);
   }, []);
 
-  const handleSubmit = async () => {
-    if (!file) {
-      setError("Selecciona un archivo.");
-      return;
-    }
-    if (!titulo.trim()) {
-      setError("El titulo es obligatorio.");
-      return;
-    }
+  const startAnalysis = async () => {
+    if (!file) return;
 
-    setUploading(true);
+    setStep("analyzing");
     setError("");
+    setAnalyzeProgress(0);
+
+    // Simulate progress bar while waiting for API
+    progressInterval.current = setInterval(() => {
+      setAnalyzeProgress((prev) => {
+        if (prev >= 90) return prev;
+        return prev + Math.random() * 15;
+      });
+    }, 400);
+
     try {
-      const doc = await uploadDocument(
-        file,
-        titulo.trim(),
-        descripcion.trim() || undefined,
+      const result = await analyzeDocument(file);
+      setAnalysis(result);
+      setTitulo(result.suggested_titulo);
+      setDescripcion(result.suggested_descripcion);
+      setCategoria(result.suggested_categoria);
+      setTags(result.suggested_tags.join(", "));
+      setAnalyzeProgress(100);
+
+      if (progressInterval.current) clearInterval(progressInterval.current);
+
+      // Small delay to show 100%
+      setTimeout(() => setStep("review"), 300);
+    } catch (err) {
+      if (progressInterval.current) clearInterval(progressInterval.current);
+      setError(err instanceof Error ? err.message : "Error al analizar el documento.");
+      setStep("error-analyze");
+    }
+  };
+
+  const handleConfirm = async () => {
+    if (!analysis) return;
+
+    setStep("confirming");
+    setError("");
+
+    try {
+      const doc = await confirmDocument({
+        file_id: analysis.file_id,
+        titulo: titulo.trim(),
+        descripcion: descripcion.trim(),
         categoria,
-        tags.trim() || undefined,
-      );
+        tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
+      });
       setResult(doc);
+      setStep("success");
+      onUploaded(doc);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al confirmar el documento.");
+      setStep("review");
+    }
+  };
+
+  const handleFallbackUpload = async () => {
+    if (!file) return;
+
+    setStep("confirming");
+    setError("");
+
+    // Auto-fill title from filename
+    const name = file.name.replace(/\.[^.]+$/, "").replace(/[_-]/g, " ");
+
+    try {
+      const doc = await uploadDocument(file, name);
+      setResult(doc);
+      setStep("success");
       onUploaded(doc);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al subir el documento.");
-    } finally {
-      setUploading(false);
+      setStep("upload");
     }
   };
 
@@ -131,7 +177,7 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
         onClick={onClose}
       >
         <motion.div
-          className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+          className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto sm:max-h-[90vh] max-sm:max-h-full max-sm:h-full max-sm:rounded-none max-sm:border-0"
           initial={{ opacity: 0, scale: 0.95, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -140,7 +186,16 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
         >
           {/* Header */}
           <div className="flex items-center justify-between p-5 border-b border-slate-800">
-            <h2 className="text-lg font-bold text-slate-100">Subir Documento</h2>
+            <div className="flex items-center gap-3">
+              <h2 className="text-lg font-bold text-slate-100">Subir Documento</h2>
+              {/* Step indicator */}
+              {step !== "success" && (
+                <div className="flex items-center gap-1.5">
+                  <div className={`w-2 h-2 rounded-full ${step === "upload" || step === "analyzing" || step === "error-analyze" ? "bg-blue-400" : "bg-slate-600"}`} />
+                  <div className={`w-2 h-2 rounded-full ${step === "review" || step === "confirming" ? "bg-blue-400" : "bg-slate-600"}`} />
+                </div>
+              )}
+            </div>
             <button
               onClick={onClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
@@ -150,8 +205,8 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
           </div>
 
           <div className="p-5 space-y-5">
-            {/* Success state */}
-            {result ? (
+            {/* ====== SUCCESS STATE ====== */}
+            {step === "success" && result ? (
               <div className="text-center space-y-4 py-4">
                 <CheckCircle2 size={48} className="mx-auto text-emerald-400" />
                 <div>
@@ -177,9 +232,9 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
                   Cerrar
                 </button>
               </div>
-            ) : (
+            ) : step === "upload" || step === "error-analyze" ? (
+              /* ====== STEP 1: FILE SELECT ====== */
               <>
-                {/* Drop zone */}
                 <div
                   onDrop={handleDrop}
                   onDragOver={handleDragOver}
@@ -207,15 +262,14 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
                     <div className="flex items-center gap-3 justify-center">
                       <FileIcon size={28} className="text-emerald-400 shrink-0" />
                       <div className="text-left min-w-0">
-                        <p className="text-sm font-medium text-slate-100 truncate">
-                          {file.name}
-                        </p>
+                        <p className="text-sm font-medium text-slate-100 truncate">{file.name}</p>
                         <p className="text-xs text-slate-500">{formatFileSize(file.size)}</p>
                       </div>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           setFile(null);
+                          setError("");
                         }}
                         className="p-1 rounded text-slate-500 hover:text-rose-400 transition-colors"
                       >
@@ -238,29 +292,117 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
                   )}
                 </div>
 
+                {/* Error from analysis attempt */}
+                {step === "error-analyze" && error && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                    <div className="flex items-center gap-2 text-amber-400 text-sm">
+                      <AlertCircle size={16} />
+                      <span>No se pudo analizar con IA: {error}</span>
+                    </div>
+                    <button
+                      onClick={handleFallbackUpload}
+                      className="text-xs text-blue-400 hover:text-blue-300 font-semibold"
+                    >
+                      Subir sin analisis de IA
+                    </button>
+                  </div>
+                )}
+
+                {/* Actions */}
+                <div className="flex items-center justify-end gap-3 pt-2">
+                  <button
+                    onClick={onClose}
+                    className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    onClick={startAnalysis}
+                    disabled={!file}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-500 rounded-lg text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Sparkles size={16} />
+                    Analizar con IA
+                    <ArrowRight size={14} />
+                  </button>
+                </div>
+              </>
+            ) : step === "analyzing" ? (
+              /* ====== ANALYZING STATE ====== */
+              <div className="text-center space-y-5 py-8">
+                <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
+                  <Sparkles size={28} className="text-blue-400 animate-pulse" />
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-slate-100">Analizando documento con IA...</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Extrayendo contenido, detectando categoria y generando metadatos
+                  </p>
+                </div>
+                {/* Progress bar */}
+                <div className="max-w-xs mx-auto">
+                  <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <motion.div
+                      className="h-full bg-gradient-to-r from-blue-500 to-cyan-500 rounded-full"
+                      initial={{ width: "0%" }}
+                      animate={{ width: `${Math.min(analyzeProgress, 100)}%` }}
+                      transition={{ duration: 0.3 }}
+                    />
+                  </div>
+                  <p className="text-xs text-slate-600 mt-2">{Math.round(analyzeProgress)}%</p>
+                </div>
+                {file && (
+                  <div className="flex items-center gap-2 justify-center text-xs text-slate-500">
+                    <FileIcon size={14} />
+                    <span>{file.name}</span>
+                  </div>
+                )}
+              </div>
+            ) : step === "review" || step === "confirming" ? (
+              /* ====== STEP 2: REVIEW / EDIT ====== */
+              <>
+                {/* AI suggestion banner */}
+                <div className="flex items-center gap-2 p-3 rounded-lg border border-blue-500/20 bg-blue-500/5">
+                  <Sparkles size={16} className="text-blue-400 shrink-0" />
+                  <p className="text-xs text-blue-300">
+                    La IA ha sugerido estos metadatos. Puedes editarlos antes de confirmar.
+                  </p>
+                </div>
+
+                {/* Text preview */}
+                {analysis && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
+                    <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                      Vista previa del contenido ({analysis.total_chars.toLocaleString()} caracteres)
+                    </p>
+                    <p className="text-xs text-slate-400 leading-relaxed line-clamp-4">
+                      {analysis.texto_preview}
+                    </p>
+                  </div>
+                )}
+
                 {/* Title */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
-                    Titulo *
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 mb-1.5">
+                    <Pencil size={11} />
+                    Titulo
                   </label>
                   <input
                     type="text"
                     value={titulo}
                     onChange={(e) => setTitulo(e.target.value)}
-                    placeholder="Titulo del documento"
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 {/* Description */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+                  <label className="text-xs font-semibold text-slate-400 mb-1.5 block">
                     Descripcion
                   </label>
                   <textarea
                     value={descripcion}
                     onChange={(e) => setDescripcion(e.target.value)}
-                    placeholder="Breve descripcion del contenido (opcional)"
                     rows={3}
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors resize-none"
                   />
@@ -268,7 +410,7 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
 
                 {/* Category */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+                  <label className="text-xs font-semibold text-slate-400 mb-1.5 block">
                     Categoria
                   </label>
                   <select
@@ -286,16 +428,30 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
 
                 {/* Tags */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-400 mb-1.5">
+                    <Hash size={11} />
                     Tags
                   </label>
                   <input
                     type="text"
                     value={tags}
                     onChange={(e) => setTags(e.target.value)}
-                    placeholder="cardiologia, hipertension, guia (separados por coma)"
+                    placeholder="separados por coma"
                     className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 transition-colors"
                   />
+                  {tags && (
+                    <div className="flex flex-wrap gap-1.5 mt-2">
+                      {tags.split(",").map((t) => t.trim()).filter(Boolean).map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700"
+                        >
+                          <Hash size={9} />
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Error */}
@@ -309,32 +465,36 @@ export default function DocumentUploadModal({ onClose, onUploaded }: DocumentUpl
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-3 pt-2">
                   <button
-                    onClick={onClose}
-                    disabled={uploading}
+                    onClick={() => {
+                      setStep("upload");
+                      setAnalysis(null);
+                      setError("");
+                    }}
+                    disabled={step === "confirming"}
                     className="px-4 py-2 rounded-lg text-sm font-semibold text-slate-400 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-50"
                   >
-                    Cancelar
+                    Atras
                   </button>
                   <button
-                    onClick={handleSubmit}
-                    disabled={uploading || !file}
-                    className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-500 rounded-lg text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={handleConfirm}
+                    disabled={step === "confirming" || !titulo.trim()}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {uploading ? (
+                    {step === "confirming" ? (
                       <>
                         <Loader2 size={16} className="animate-spin" />
-                        Subiendo...
+                        Confirmando...
                       </>
                     ) : (
                       <>
-                        <Upload size={16} />
-                        Subir Documento
+                        <CheckCircle2 size={16} />
+                        Confirmar y Subir
                       </>
                     )}
                   </button>
                 </div>
               </>
-            )}
+            ) : null}
           </div>
         </motion.div>
       </motion.div>

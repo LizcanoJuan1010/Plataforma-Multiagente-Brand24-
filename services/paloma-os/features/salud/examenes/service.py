@@ -1314,3 +1314,175 @@ class AlertEngine:
             await db["salud_exam_alerts"].insert_one(alert_doc)
 
         return interaction_alerts
+
+
+# ===========================================================================
+# Patient-level Exam Files & Multi-Exam AI Analysis
+# ===========================================================================
+
+class PatientExamService:
+    """Operations across multiple exams for a patient."""
+
+    @staticmethod
+    async def get_patient_exam_files(paciente_id: str) -> List[dict]:
+        """Return all exam files for a patient, enriched with exam metadata."""
+        db = get_db()
+        if db is None:
+            return []
+
+        # Get all exam IDs for this patient
+        exams = await db["salud_medical_exams"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}},
+            {"_id": 1, "nombre_examen": 1, "fecha_realizacion": 1}
+        ).to_list(100)
+
+        exam_map = {}
+        exam_ids = []
+        for e in exams:
+            eid = str(e["_id"])
+            exam_ids.append(eid)
+            exam_map[eid] = {
+                "nombre_examen": e.get("nombre_examen", ""),
+                "fecha": e.get("fecha_realizacion", ""),
+            }
+
+        if not exam_ids:
+            return []
+
+        files = await db["salud_exam_files"].find(
+            {"examen_id": {"$in": exam_ids}}
+        ).sort("creado_en", -1).to_list(200)
+
+        result = []
+        for f in files:
+            doc = _serialize_doc(f)
+            exam_info = exam_map.get(doc.get("examen_id", ""), {})
+            doc["nombre_examen"] = exam_info.get("nombre_examen", "")
+            doc["fecha_examen"] = exam_info.get("fecha", "")
+            # Don't include heavy fields in listing
+            doc.pop("texto_extraido", None)
+            doc.pop("data_b64", None)
+            result.append(doc)
+
+        return result
+
+    @staticmethod
+    async def analyze_multiple_exams(paciente_id: str, exam_ids: list, pregunta: str = "") -> dict:
+        """Analyze multiple exams with AI, including RAG context."""
+        db = get_db()
+        if db is None:
+            return {"error": "No database"}
+
+        # Get patient info
+        paciente = await db["salud_pacientes"].find_one({"_id": ObjectId(paciente_id)})
+        paciente_info = ""
+        if paciente:
+            paciente_info = f"Paciente: {paciente.get('primer_nombre', '')} {paciente.get('primer_apellido', '')}, "
+            paciente_info += f"Edad: {paciente.get('edad_calculada', '?')}, Sexo: {paciente.get('sexo_biologico', '?')}"
+
+        # Get all results for selected exams
+        all_results = []
+        exam_summaries = []
+        for eid in exam_ids:
+            try:
+                exam = await db["salud_medical_exams"].find_one({"_id": ObjectId(eid)})
+            except Exception:
+                continue
+            if not exam:
+                continue
+
+            results = await db["salud_exam_results"].find({"examen_id": eid}).to_list(100)
+
+            exam_text = f"\n--- {exam.get('nombre_examen', 'Examen')} ({exam.get('fecha_realizacion', '')}) ---\n"
+            for r in results:
+                estado = r.get("estado_valor", "")
+                flag = " ⚠" if estado in ("alto", "critico_alto", "bajo", "critico_bajo") else ""
+                exam_text += f"  {r.get('parametro_nombre', '')}: {r.get('valor', '')} {r.get('unidad', '')} (ref: {r.get('rango_min', '')}-{r.get('rango_max', '')}) [{estado}]{flag}\n"
+
+            if exam.get("resumen_ia"):
+                exam_text += f"  Resumen IA: {exam['resumen_ia']}\n"
+
+            exam_summaries.append(exam_text)
+            all_results.extend(results)
+
+        # Get medications and allergies
+        meds = await db["salud_medicamentos"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(20)
+        alergias = await db["salud_alergias"].find(
+            {"paciente_id": paciente_id, "eliminado": {"$ne": True}}
+        ).to_list(20)
+
+        meds_text = ", ".join(
+            [m.get("nombre_medicamento", m.get("nombre", "")) for m in meds]
+        ) if meds else "Ninguno"
+        alergias_text = ", ".join(
+            [a.get("sustancia", a.get("sustancia_texto_libre", "")) for a in alergias]
+        ) if alergias else "Ninguna"
+
+        # Also get RAG context
+        rag_text = ""
+        try:
+            from features.salud.rag.service import RAGService
+            rag_context = await RAGService.get_context_for_chat(
+                pregunta or "analisis de examenes medicos del paciente",
+                paciente_id=paciente_id,
+                max_chunks=5,
+            )
+            rag_text = rag_context.get("contexto", "")
+        except Exception:
+            rag_text = ""
+
+        # Build prompt
+        context = f"""{paciente_info}
+Medicamentos actuales: {meds_text}
+Alergias: {alergias_text}
+
+EXAMENES SELECCIONADOS:
+{"".join(exam_summaries)}
+"""
+
+        if rag_text:
+            context += f"\nCONTEXTO DE BASE DE CONOCIMIENTO:\n{rag_text}\n"
+
+        pregunta_final = pregunta or (
+            "Realiza un analisis clinico integral de todos los examenes del paciente. "
+            "Identifica: 1) Hallazgos relevantes, 2) Posibles diagnosticos, "
+            "3) Valores de alerta, 4) Tendencias preocupantes, "
+            "5) Recomendaciones de seguimiento. "
+            "Se especifico y usa los datos proporcionados."
+        )
+
+        prompt = f"""Eres un medico especialista analizando examenes de laboratorio.
+
+{context}
+
+PREGUNTA/SOLICITUD: {pregunta_final}
+
+Responde de forma clara, estructurada y profesional. Usa viñetas y secciones. Incluye valores especificos cuando sea relevante."""
+
+        # Call DeepSeek
+        from openai import AsyncOpenAI
+        from config import OPENAI_API_KEY, OPENAI_API_BASE, MODEL_NAME
+
+        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        response = await client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": "Eres un medico especialista en medicina interna con experiencia en interpretacion de examenes de laboratorio."},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.3,
+            max_tokens=3000,
+        )
+
+        analysis = response.choices[0].message.content
+
+        return {
+            "analisis": analysis,
+            "examenes_analizados": len(exam_ids),
+            "total_parametros": len(all_results),
+            "contexto_paciente": paciente_info,
+            "contexto_rag_usado": bool(rag_text),
+            "prompt_usado": prompt,
+        }

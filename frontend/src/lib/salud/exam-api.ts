@@ -458,3 +458,29 @@ export async function fetchPatientExamAnalytics(
     `/pacientes/${pacienteId}/examenes/analytics`
   );
 }
+
+// ================================================================
+//  PATIENT EXAM FILES
+// ================================================================
+
+export async function fetchPatientExamFiles(
+  pacienteId: string
+): Promise<any[]> {
+  const res = await request<any>(`/pacientes/${pacienteId}/examenes/archivos`);
+  return res?.archivos ?? [];
+}
+
+// ================================================================
+//  MULTI-EXAM AI ANALYSIS
+// ================================================================
+
+export async function analyzeMultipleExams(
+  pacienteId: string,
+  examIds: string[],
+  pregunta?: string
+): Promise<any> {
+  return request<any>(`/pacientes/${pacienteId}/examenes/analizar-ia`, {
+    method: "POST",
+    body: JSON.stringify({ exam_ids: examIds, pregunta }),
+  });
+}

@@ -98,8 +98,8 @@ export default function ExamAnalyticsDashboard({
 
   if (!analytics) return null;
 
-  const categorias = Object.entries(analytics.por_categoria);
-  const estados = Object.entries(analytics.por_estado);
+  const categorias = Object.entries(analytics.por_categoria ?? {});
+  const estados = Object.entries(analytics.por_estado ?? {});
   const maxCatCount = categorias.length > 0 ? Math.max(...categorias.map(([, v]) => v)) : 1;
 
   return (

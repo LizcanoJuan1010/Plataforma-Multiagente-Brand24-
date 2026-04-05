@@ -41,6 +41,11 @@ export interface MedicalExam {
   resumen_ia?: string;
   interpretacion_ia?: string;
   created_at: string;
+  // Enriched fields from get_exam detail endpoint
+  archivos?: ExamFile[];
+  ai_extractions?: any[];
+  resultados?: ExamResult[];
+  alertas?: ExamAlert[];
 }
 
 export interface ExamResult {

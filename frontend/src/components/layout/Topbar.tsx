@@ -1,9 +1,10 @@
 "use client";
 
 import { useSession, signOut } from "next-auth/react";
-import { Bell, Search, Settings, ShieldCheck, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User, ChevronDown } from "lucide-react";
+import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
+import { SmartSearch } from "./SmartSearch";
 
 interface Alert {
   id: string;
@@ -332,41 +333,10 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
           </h2>
         </div>
 
-        <div className="flex-2 flex mx-8 w-full max-w-md">
-          <div className="relative w-full shadow-sm group">
-            <span className="absolute inset-y-0 left-0 flex items-center pl-4">
-              <Search size={18} strokeWidth={2.5} className="text-gray-400 group-focus-within:text-campaign-primary transition-colors" />
-            </span>
-            <input
-              type="text"
-              placeholder="Buscar por nombre, departamento, partido..."
-              className="w-full bg-gray-50/50 dark:bg-[#162036] hover:bg-white dark:hover:bg-[#1c2a47] border border-gray-200 dark:border-[#1e3054] text-sm font-semibold rounded-2xl pl-11 pr-4 py-3 outline-none focus:ring-4 focus:ring-campaign-primary/10 dark:focus:ring-[#4A7AE5]/20 focus:border-campaign-primary transition-all text-campaign-text dark:text-foreground placeholder:text-gray-400 dark:placeholder:text-slate-500"
-            />
-          </div>
-        </div>
+        <SmartSearch />
 
-        <div className="flex-1 flex items-center justify-end space-x-4">
-          {session?.user?.role === 'Jefe_Campana' && (
-            <Link href="/seguridad" className="flex items-center space-x-2 px-4 py-2 bg-campaign-primary/10 dark:bg-[#4A7AE5]/15 text-campaign-primary dark:text-[#4A7AE5] hover:bg-campaign-primary hover:text-white rounded-xl font-black text-[10px] uppercase tracking-widest transition-all shadow-sm group">
-              <ShieldCheck size={16} className="group-hover:scale-110 transition-transform" />
-              <span className="hidden md:inline">Panel Seguridad</span>
-            </Link>
-          )}
-
-          <div className="text-right hidden xl:block">
-            <p className="text-[10px] text-campaign-text-sec font-black uppercase tracking-widest">Ultima sync.</p>
-            <div className="flex items-center justify-end space-x-1.5 mt-0.5">
-              <div className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse"></div>
-              <p className="text-xs font-bold text-campaign-primary dark:text-[#4ADE80]">En vivo</p>
-            </div>
-          </div>
-
-          <div className="flex items-center space-x-2">
-            {renderBell()}
-            <Link href="/seguridad" className="relative p-2.5 text-gray-400 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-[#4A7AE5] transition-all bg-gray-50 dark:bg-[#162036] rounded-xl hover:bg-campaign-primary/5 hover:shadow-sm border border-transparent dark:border-[#1e3054]" title="Seguridad y accesos">
-              <Settings size={20} strokeWidth={2.5} />
-            </Link>
-          </div>
+        <div className="flex items-center space-x-3">
+          {renderBell()}
 
           <div className="relative" ref={profileMenuRef}>
             <button

@@ -16,7 +16,7 @@ except ImportError:
         return None
 
 from .schemas import ExamCreate, ExamUpdate, ExamResultCreate, ExamResultUpdate, EstadoPatch
-from .service import CatalogService, ExamService, AlertEngine, _now_iso, _serialize_doc
+from .service import CatalogService, ExamService, AlertEngine, PatientExamService, _now_iso, _serialize_doc
 from .ai_service import ExamAIService
 from config import MODEL_NAME
 
@@ -953,3 +953,24 @@ async def patient_suggested_exams(paciente_id: str):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@patient_router.get("/{paciente_id}/examenes/archivos", summary="Archivos de examenes del paciente")
+async def get_patient_exam_files(paciente_id: str):
+    """Lista todos los archivos adjuntos de examenes de un paciente."""
+    files = await PatientExamService.get_patient_exam_files(paciente_id)
+    return JSONResponse(content={"ok": True, "archivos": files, "total": len(files)})
+
+
+@patient_router.post("/{paciente_id}/examenes/analizar-ia", summary="Analizar multiples examenes con IA")
+async def analyze_patient_exams(paciente_id: str, body: dict):
+    """Analiza examenes seleccionados con IA, incluyendo contexto RAG."""
+    exam_ids = body.get("exam_ids", [])
+    pregunta = body.get("pregunta", "")
+    if not exam_ids:
+        raise HTTPException(status_code=400, detail="Se requiere al menos un exam_id")
+    try:
+        result = await PatientExamService.analyze_multiple_exams(paciente_id, exam_ids, pregunta)
+        return JSONResponse(content={"ok": True, **result})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error analizando examenes: {str(exc)}")

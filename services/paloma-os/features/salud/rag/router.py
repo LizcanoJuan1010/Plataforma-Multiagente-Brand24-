@@ -60,6 +60,87 @@ async def upload_document(
 
 
 # ---------------------------------------------------------------------------
+# AI-powered analyze (auto-metadata)
+# ---------------------------------------------------------------------------
+
+@router.post("/documentos/analizar", summary="Analizar documento con IA para generar metadata")
+async def analyze_document(
+    file: UploadFile = File(...),
+):
+    """
+    Sube un archivo, extrae texto y usa DeepSeek para generar
+    metadata sugerida (titulo, descripcion, categoria, tags).
+    El archivo se almacena temporalmente hasta confirmacion.
+    """
+    try:
+        file_bytes = await file.read()
+        if not file_bytes:
+            raise HTTPException(status_code=400, detail="Archivo vacio")
+
+        result = await RAGService.analyze_document(
+            file_bytes=file_bytes,
+            filename=file.filename or "unknown",
+            content_type=file.content_type or "application/octet-stream",
+        )
+        return JSONResponse(content={"ok": True, **result}, status_code=200)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al analizar documento: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
+# Confirm pending document
+# ---------------------------------------------------------------------------
+
+@router.post("/documentos/confirmar", summary="Confirmar documento pendiente con metadata editada")
+async def confirm_document(body: dict):
+    """
+    Confirma un documento previamente analizado.
+    Toma el file_id del pendiente y la metadata confirmada/editada
+    por el usuario, procesa el documento y lo almacena definitivamente.
+
+    Body JSON:
+    - **file_id** (str, requerido): ID del documento pendiente
+    - **titulo** (str, requerido): Titulo del documento
+    - **descripcion** (str, opcional): Descripcion
+    - **categoria** (str, opcional): Categoria
+    - **tags** (list[str], opcional): Lista de tags
+    """
+    file_id = body.get("file_id", "").strip()
+    if not file_id:
+        raise HTTPException(status_code=400, detail="file_id es requerido")
+
+    titulo = body.get("titulo", "").strip()
+    if not titulo:
+        raise HTTPException(status_code=400, detail="titulo es requerido")
+
+    descripcion = body.get("descripcion", "")
+    categoria = body.get("categoria", "general")
+    tags = body.get("tags", [])
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.split(",") if t.strip()]
+
+    try:
+        result = await RAGService.confirm_document(
+            file_id=file_id,
+            titulo=titulo,
+            descripcion=descripcion,
+            categoria=categoria,
+            tags=tags,
+        )
+        return JSONResponse(content={"ok": True, "documento": result}, status_code=201)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al confirmar documento: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
 # List documents
 # ---------------------------------------------------------------------------
 
@@ -80,7 +161,7 @@ async def list_documents(
 
 
 # ---------------------------------------------------------------------------
-# Get document
+# Get document (enhanced with chunks preview)
 # ---------------------------------------------------------------------------
 
 @router.get("/documentos/{doc_id}", summary="Obtener detalle de documento")
@@ -90,6 +171,45 @@ async def get_document(doc_id: str):
         if not doc:
             raise HTTPException(status_code=404, detail="Documento no encontrado")
         return JSONResponse(content={"ok": True, "documento": doc})
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Update document metadata
+# ---------------------------------------------------------------------------
+
+@router.put("/documentos/{doc_id}", summary="Actualizar metadata de documento")
+async def update_document(doc_id: str, body: dict):
+    """
+    Actualiza titulo, descripcion, categoria y/o tags de un documento.
+
+    Body JSON (todos opcionales):
+    - **titulo** (str)
+    - **descripcion** (str)
+    - **categoria** (str)
+    - **tags** (list[str])
+    """
+    titulo = body.get("titulo")
+    descripcion = body.get("descripcion")
+    categoria = body.get("categoria")
+    tags = body.get("tags")
+    if isinstance(tags, str):
+        tags = [t.strip() for t in tags.split(",") if t.strip()]
+
+    try:
+        result = await RAGService.update_document(
+            doc_id=doc_id,
+            titulo=titulo,
+            descripcion=descripcion,
+            categoria=categoria,
+            tags=tags,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Documento no encontrado")
+        return JSONResponse(content={"ok": True, "documento": result})
     except HTTPException:
         raise
     except RuntimeError as exc:
@@ -111,6 +231,40 @@ async def delete_document(doc_id: str):
         raise
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+# ---------------------------------------------------------------------------
+# Reprocess document
+# ---------------------------------------------------------------------------
+
+@router.post("/documentos/{doc_id}/reprocesar", summary="Reprocesar chunks de un documento")
+async def reprocess_document(doc_id: str, body: Optional[dict] = None):
+    """
+    Re-divide un documento en chunks con parametros opcionales nuevos.
+
+    Body JSON (opcional):
+    - **chunk_size** (int, default 1000)
+    - **overlap** (int, default 200)
+    """
+    body = body or {}
+    chunk_size = body.get("chunk_size", 1000)
+    overlap = body.get("overlap", 200)
+
+    try:
+        result = await RAGService.reprocess_document(
+            doc_id=doc_id,
+            chunk_size=chunk_size,
+            overlap=overlap,
+        )
+        if not result:
+            raise HTTPException(status_code=404, detail="Documento no encontrado")
+        return JSONResponse(content={"ok": True, "documento": result})
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al reprocesar: {str(exc)}")
 
 
 # ---------------------------------------------------------------------------
@@ -168,6 +322,152 @@ async def query_rag(body: dict):
 
 
 # ---------------------------------------------------------------------------
+# Context for chat integration
+# ---------------------------------------------------------------------------
+
+@router.post("/contexto-para-chat", summary="Obtener contexto RAG para el asistente de chat")
+async def get_context_for_chat(body: dict):
+    """
+    Busca fragmentos relevantes y devuelve contexto formateado
+    listo para inyectar en un prompt de chat.
+
+    Body JSON:
+    - **mensaje** (str, requerido): Mensaje del usuario
+    - **paciente_id** (str, opcional): ID del paciente para buscar datos adicionales
+    - **max_chunks** (int, opcional): Maximo de fragmentos (default 10)
+    """
+    mensaje = body.get("mensaje", "").strip()
+    if not mensaje:
+        raise HTTPException(status_code=400, detail="El mensaje es requerido")
+
+    paciente_id = body.get("paciente_id")
+    max_chunks = body.get("max_chunks", 10)
+
+    try:
+        result = await RAGService.get_context_for_chat(
+            mensaje=mensaje,
+            paciente_id=paciente_id,
+            max_chunks=max_chunks,
+        )
+        return JSONResponse(content={"ok": True, **result})
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al obtener contexto: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
+# Web scraping
+# ---------------------------------------------------------------------------
+
+@router.post("/fuentes/scrape", summary="Scrape una URL y agregarla a la base de conocimiento")
+async def scrape_url(body: dict):
+    """
+    Extrae contenido de una URL, lo limpia con IA y lo almacena como
+    documento RAG.
+
+    Body JSON:
+    - **url** (str, requerido): URL a scrape
+    - **titulo_override** (str, opcional): Titulo personalizado
+    - **categoria** (str, opcional): Categoria (default general)
+    """
+    url = body.get("url", "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="La URL es requerida")
+
+    titulo_override = body.get("titulo_override")
+    categoria = body.get("categoria", "general")
+
+    try:
+        result = await RAGService.scrape_url(
+            url=url,
+            titulo_override=titulo_override,
+            categoria=categoria,
+        )
+        return JSONResponse(content={"ok": True, "documento": result}, status_code=201)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al scrape: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
+# External sources CRUD
+# ---------------------------------------------------------------------------
+
+@router.get("/fuentes", summary="Listar fuentes externas configuradas")
+async def list_sources():
+    try:
+        sources = await RAGService.list_sources()
+        return JSONResponse(content={"ok": True, "fuentes": sources, "total": len(sources)})
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@router.post("/fuentes", summary="Agregar nueva fuente externa")
+async def create_source(body: dict):
+    """
+    Registra una nueva fuente externa de informacion.
+
+    Body JSON:
+    - **nombre** (str, requerido): Nombre descriptivo
+    - **url** (str, requerido): URL de la fuente
+    - **tipo** (str, opcional): web_page | api | rss (default web_page)
+    - **categoria** (str, opcional): Categoria (default general)
+    - **frecuencia_sync** (str, opcional): manual | diaria | semanal | mensual
+    - **notas** (str, opcional): Notas adicionales
+    """
+    nombre = body.get("nombre", "").strip()
+    url = body.get("url", "").strip()
+    if not nombre or not url:
+        raise HTTPException(status_code=400, detail="nombre y url son requeridos")
+
+    try:
+        result = await RAGService.create_source(
+            nombre=nombre,
+            url=url,
+            tipo=body.get("tipo", "web_page"),
+            categoria=body.get("categoria", "general"),
+            frecuencia_sync=body.get("frecuencia_sync", "manual"),
+            notas=body.get("notas", ""),
+        )
+        return JSONResponse(content={"ok": True, "fuente": result}, status_code=201)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@router.delete("/fuentes/{source_id}", summary="Eliminar fuente externa")
+async def delete_source(source_id: str):
+    try:
+        deleted = await RAGService.delete_source(source_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Fuente no encontrada")
+        return JSONResponse(content={"ok": True, "mensaje": "Fuente eliminada correctamente"})
+    except HTTPException:
+        raise
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+
+
+@router.post("/fuentes/{source_id}/sync", summary="Re-sincronizar fuente externa")
+async def sync_source(source_id: str):
+    """Vuelve a scrape la URL de la fuente y genera un nuevo documento."""
+    try:
+        result = await RAGService.sync_source(source_id)
+        return JSONResponse(content={"ok": True, "documento": result})
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Error al sincronizar: {str(exc)}")
+
+
+# ---------------------------------------------------------------------------
 # Stats
 # ---------------------------------------------------------------------------
 
@@ -178,6 +478,12 @@ async def get_stats():
         return JSONResponse(content={"ok": True, **stats})
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+@router.get("/stats", summary="Alias para estadisticas")
+async def get_stats_alias():
+    """Alias endpoint: the frontend calls /stats instead of /estadisticas."""
+    return await get_stats()
 
 
 # ---------------------------------------------------------------------------
