@@ -4,7 +4,7 @@ import "./globals.css";
 import { Providers } from "@/components/providers";
 import { Toaster } from "sonner";
 import MonitorToast from "@/components/monitor/MonitorToast";
-import { BugReportButton } from "@/components/tickets/BugReportButton";
+import { FloatingActionMenu } from "@/components/FloatingActionMenu";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -30,7 +30,7 @@ export default function RootLayout({
       >
         <Providers>
            {children}
-           <BugReportButton />
+           <FloatingActionMenu />
         </Providers>
         <Toaster position="top-right" richColors closeButton />
         <MonitorToast />
