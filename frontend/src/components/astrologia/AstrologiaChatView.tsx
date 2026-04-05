@@ -528,22 +528,23 @@ export function AstrologiaChatView() {
         className="flex-1 overflow-y-auto px-5 py-4 space-y-5"
       >
         {messages.length === 0 && !isStreaming && (
-          <div className="flex items-center justify-center h-full">
-            <div className="text-center max-w-md">
-              <div className="w-16 h-16 rounded-2xl mx-auto mb-5 flex items-center justify-center bg-gradient-to-br from-purple-500/10 to-amber-500/10 border border-purple-500/20">
-                <Sparkles size={28} className="text-purple-400" />
+          <div className="flex items-center justify-center min-h-[50vh]">
+            <div className="text-center max-w-md px-2">
+              <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl mx-auto mb-3 sm:mb-5 flex items-center justify-center bg-gradient-to-br from-purple-500/10 to-amber-500/10 border border-purple-500/20">
+                <Sparkles size={22} className="text-purple-400 sm:hidden" />
+                <Sparkles size={28} className="text-purple-400 hidden sm:block" />
               </div>
-              <p className="text-base text-white font-bold mb-2">Consulta Astrologica</p>
-              <p className="text-sm text-slate-500 mb-6">
+              <p className="text-sm sm:text-base text-white font-bold mb-1 sm:mb-2">Consulta Astrologica</p>
+              <p className="text-xs sm:text-sm text-slate-500 mb-3 sm:mb-6">
                 Pregunta lo que necesites y HERMES activara los agentes astrologicos especializados
               </p>
 
-              {/* Orchestration diagram */}
-              <div className="mb-6">
+              {/* Orchestration diagram — hidden on small mobile */}
+              <div className="mb-3 sm:mb-6 hidden sm:block">
                 <OrchestrationDiagram />
               </div>
 
-              <div className="flex flex-wrap justify-center gap-2">
+              <div className="flex flex-wrap justify-center gap-1.5 sm:gap-2">
                 {[
                   { emoji: "\u2B50", text: "Calcula mi carta natal" },
                   { emoji: "\u23F3", text: "Transitos de hoy" },
@@ -553,7 +554,7 @@ export function AstrologiaChatView() {
                   <button
                     key={s.text}
                     onClick={() => setInputText(s.text)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0f1729] border border-[#1e3054] text-xs text-slate-400 hover:text-white hover:border-purple-500/30 transition-all"
+                    className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-[#0f1729] border border-[#1e3054] text-[10px] sm:text-xs text-slate-400 hover:text-white hover:border-purple-500/30 transition-all"
                   >
                     <span>{s.emoji}</span>
                     <span>{s.text}</span>
@@ -623,7 +624,7 @@ export function AstrologiaChatView() {
       </div>
 
       {/* Input */}
-      <div className="shrink-0 px-5 py-3 border-t border-[#1e3054] bg-[#0B1120]">
+      <div className="shrink-0 px-5 pt-3 pb-3 border-t border-[#1e3054] bg-[#0B1120]">
         <div className="max-w-3xl mx-auto space-y-2">
           {/* File previews */}
           {hasFiles && (

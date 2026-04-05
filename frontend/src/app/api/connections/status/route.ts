@@ -48,6 +48,27 @@ async function checkConnection(
   }
 }
 
+function envCheck(
+  id: string,
+  name: string,
+  description: string,
+  category: string,
+  envVars: Record<string, string | undefined>,
+): ConnectionResult {
+  const allSet = Object.values(envVars).every((v) => !!v);
+  const missing = Object.entries(envVars)
+    .filter(([, v]) => !v)
+    .map(([k]) => k);
+  return {
+    id,
+    name,
+    description,
+    category,
+    status: allSet ? "connected" : "not_configured",
+    ...(!allSet ? { error: `Variables faltantes: ${missing.join(", ")}` } : {}),
+  };
+}
+
 export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session || session.user.role !== "Jefe_Campana") {
@@ -57,26 +78,19 @@ export async function GET() {
   const results: ConnectionResult[] = [];
   const palomaUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
 
-  // ── Backend Services ──────────────────────────────────
+  // ═══════════════════════════════════════════════════════
+  // BACKEND / INFRAESTRUCTURA
+  // ═══════════════════════════════════════════════════════
 
   const paloma = await checkConnection(`${palomaUrl}/docs`);
   results.push({
     id: "paloma-os",
     name: "PalomaOS Backend",
-    description: "Motor de inteligencia artificial y agentes",
+    description: "Motor de IA, agentes y orquestador principal (FastAPI)",
     category: "backend",
     status: paloma.ok ? "connected" : "error",
     latency: paloma.latency,
     error: paloma.error,
-  });
-
-  results.push({
-    id: "nextauth",
-    name: "NextAuth.js",
-    description: "Sistema de autenticacion y sesiones",
-    category: "security",
-    status: process.env.NEXTAUTH_SECRET ? "connected" : "not_configured",
-    ...(!process.env.NEXTAUTH_SECRET ? { error: "NEXTAUTH_SECRET no configurada" } : {}),
   });
 
   const saludUrl = process.env.NEXT_PUBLIC_API_URL || `${palomaUrl}/api/salud`;
@@ -84,48 +98,116 @@ export async function GET() {
   results.push({
     id: "salud-api",
     name: "API Salud 360",
-    description: "Modulo de gestion de pacientes y examenes",
+    description: "Gestion de pacientes, examenes y medicamentos",
     category: "backend",
     status: salud.ok ? "connected" : "error",
     latency: salud.latency,
     error: salud.error,
   });
 
-  // ── Databases ─────────────────────────────────────────
+  const socialCheck = await checkConnection(`${palomaUrl}/api/social/settings`);
+  results.push({
+    id: "social-engine",
+    name: "Motor Redes Sociales",
+    description: "Extraccion, analisis de sentimiento y monitoreo de menciones",
+    category: "backend",
+    status: socialCheck.ok ? "connected" : "error",
+    latency: socialCheck.latency,
+    error: socialCheck.error,
+  });
+
+  // ═══════════════════════════════════════════════════════
+  // BASES DE DATOS
+  // ═══════════════════════════════════════════════════════
 
   const mongoUri = process.env.MONGODB_URI;
   results.push({
     id: "mongodb",
-    name: "MongoDB Atlas",
-    description: "Base de datos para usuarios y configuracion",
+    name: "MongoDB (Docker interno)",
+    description: "Base de datos principal — usuarios, chat, configuracion",
     category: "database",
     status: mongoUri ? "connected" : "not_configured",
     ...(!mongoUri ? { error: "MONGODB_URI no configurada" } : {}),
   });
 
-  // ── Google Sheets ─────────────────────────────────────
+  // ═══════════════════════════════════════════════════════
+  // GOOGLE SHEETS
+  // ═══════════════════════════════════════════════════════
 
-  const sheetsOk = !!(process.env.PALOMA_KEY && process.env.PALOMA_MAIL);
-  results.push({
-    id: "google-sheets",
-    name: "Google Sheets API",
-    description: "Fuente de datos para registros politicos y usuarios",
-    category: "sheets",
-    status: sheetsOk ? "connected" : "not_configured",
-    ...(!sheetsOk ? { error: "PALOMA_KEY o PALOMA_MAIL no configuradas" } : {}),
-  });
+  results.push(envCheck(
+    "google-sheets-main",
+    "Google Sheets — Registros Politicos",
+    `Hoja principal de datos politicos (${process.env.GOOGLE_SHEET_ID_MAIN?.slice(0, 12) || "N/A"}...)`,
+    "sheets",
+    { PALOMA_KEY: process.env.PALOMA_KEY, PALOMA_MAIL: process.env.PALOMA_MAIL, GOOGLE_SHEET_ID_MAIN: process.env.GOOGLE_SHEET_ID_MAIN },
+  ));
 
-  const territorialId = process.env.TERRITORIAL_SHEETS_ID;
-  results.push({
-    id: "territorial-sheets",
-    name: "Google Sheets Territorial",
-    description: "Datos de analisis territorial y demografico",
-    category: "sheets",
-    status: territorialId ? "connected" : "not_configured",
-    ...(!territorialId ? { error: "TERRITORIAL_SHEETS_ID no configurada" } : {}),
-  });
+  results.push(envCheck(
+    "google-sheets-comments",
+    "Google Sheets — Comentarios",
+    "Hoja de comentarios publicos sobre registros",
+    "sheets",
+    { GOOGLE_SHEET_ID_COMMENTS: process.env.GOOGLE_SHEET_ID_COMMENTS },
+  ));
 
-  // ── Messaging ─────────────────────────────────────────
+  results.push(envCheck(
+    "google-sheets-notes",
+    "Google Sheets — Notas Privadas",
+    "Hoja de notas privadas (solo Jefe de Campana)",
+    "sheets",
+    { GOOGLE_SHEET_ID_NOTES: process.env.GOOGLE_SHEET_ID_NOTES },
+  ));
+
+  results.push(envCheck(
+    "google-sheets-territorial",
+    "Google Sheets — Territorial",
+    "Datos de analisis territorial y demografico",
+    "sheets",
+    { TERRITORIAL_SHEETS_ID: process.env.TERRITORIAL_SHEETS_ID, TERRITORIAL_SHEET_GID: process.env.TERRITORIAL_SHEET_GID },
+  ));
+
+  // ═══════════════════════════════════════════════════════
+  // INTELIGENCIA ARTIFICIAL
+  // ═══════════════════════════════════════════════════════
+
+  const deepseekBase = process.env.OPENAI_API_BASE || "";
+  const isDeepSeek = deepseekBase.includes("deepseek");
+  const aiKey = process.env.OPENAI_API_KEY;
+  if (aiKey && isDeepSeek) {
+    const ds = await checkConnection(`${deepseekBase}/models`, {
+      headers: { Authorization: `Bearer ${aiKey}` },
+    });
+    results.push({
+      id: "deepseek",
+      name: "DeepSeek API",
+      description: `Modelo ${process.env.MODEL_NAME || "deepseek-chat"} — motor principal de IA`,
+      category: "ai",
+      status: ds.ok ? "connected" : "error",
+      latency: ds.latency,
+      error: ds.error,
+    });
+  } else if (aiKey) {
+    results.push({
+      id: "openai-compat",
+      name: "OpenAI-Compatible API",
+      description: `Modelo ${process.env.MODEL_NAME || "unknown"} en ${deepseekBase || "api.openai.com"}`,
+      category: "ai",
+      status: "connected",
+    });
+  } else {
+    results.push({
+      id: "deepseek",
+      name: "DeepSeek / LLM API",
+      description: "Motor principal de IA para agentes y analisis",
+      category: "ai",
+      status: "not_configured",
+      error: "OPENAI_API_KEY no configurada",
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════
+  // MENSAJERIA (WhatsApp / War Room)
+  // ═══════════════════════════════════════════════════════
 
   const evoUrl = process.env.EVOLUTION_API_URL || "";
   const evoKey = process.env.EVOLUTION_API_KEY || "";
@@ -134,7 +216,7 @@ export async function GET() {
     results.push({
       id: "evolution-api",
       name: "Evolution API (WhatsApp)",
-      description: "Servicio de mensajeria WhatsApp",
+      description: "Baileys Bridge — mensajeria WhatsApp (Docker interno)",
       category: "messaging",
       status: evo.ok ? "connected" : "error",
       latency: evo.latency,
@@ -144,99 +226,178 @@ export async function GET() {
     results.push({
       id: "evolution-api",
       name: "Evolution API (WhatsApp)",
-      description: "Servicio de mensajeria WhatsApp",
+      description: "Baileys Bridge — mensajeria WhatsApp",
       category: "messaging",
       status: "not_configured",
       error: "EVOLUTION_API_URL o EVOLUTION_API_KEY no configuradas",
     });
   }
 
-  // ── AI Services ───────────────────────────────────────
+  results.push(envCheck(
+    "war-room",
+    "War Room WhatsApp",
+    `Alertas criticas al ${process.env.WAR_ROOM_PHONE || "N/A"}`,
+    "messaging",
+    { WAR_ROOM_PHONE: process.env.WAR_ROOM_PHONE },
+  ));
 
-  const openaiKey = process.env.OPENAI_API_KEY;
-  results.push({
-    id: "openai",
-    name: "OpenAI API",
-    description: "Modelos GPT para generacion de texto y embeddings",
-    category: "ai",
-    status: openaiKey ? "connected" : "not_configured",
-    ...(!openaiKey ? { error: "OPENAI_API_KEY no configurada" } : {}),
-  });
+  // ═══════════════════════════════════════════════════════
+  // REDES SOCIALES
+  // ═══════════════════════════════════════════════════════
 
-  const anthropicKey = process.env.ANTHROPIC_API_KEY;
-  results.push({
-    id: "anthropic",
-    name: "Anthropic API",
-    description: "Modelos Claude para analisis e inteligencia",
-    category: "ai",
-    status: anthropicKey ? "connected" : "not_configured",
-    ...(!anthropicKey ? { error: "ANTHROPIC_API_KEY no configurada" } : {}),
-  });
+  results.push(envCheck(
+    "twitter-api",
+    "Twitter / X API (OAuth)",
+    "Publicacion y monitoreo oficial de Twitter/X",
+    "media",
+    {
+      TWITTER_API_KEY: process.env.TWITTER_API_KEY,
+      TWITTER_API_SECRET: process.env.TWITTER_API_SECRET,
+      TWITTER_ACCESS_TOKEN: process.env.TWITTER_ACCESS_TOKEN,
+      TWITTER_ACCESS_TOKEN_SECRET: process.env.TWITTER_ACCESS_TOKEN_SECRET,
+    },
+  ));
 
-  // ── Social Media ──────────────────────────────────────
+  results.push(envCheck(
+    "twitter-api-io",
+    "TwitterAPI.io",
+    "Lectura masiva de tweets — API alternativa",
+    "media",
+    { TWITTER_API_IO_KEY: process.env.TWITTER_API_IO_KEY },
+  ));
 
-  const socialCheck = await checkConnection(`${palomaUrl}/api/social/settings`);
-  results.push({
-    id: "social-media",
-    name: "Monitor Redes Sociales",
-    description: "Monitoreo de menciones y sentimiento en redes",
-    category: "media",
-    status: socialCheck.ok ? "connected" : "error",
-    latency: socialCheck.latency,
-    error: socialCheck.error,
-  });
+  results.push(envCheck(
+    "youtube-api",
+    "YouTube Data API v3",
+    `Monitoreo de canales y analisis de videos`,
+    "media",
+    {
+      YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
+      GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
+      GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
+    },
+  ));
 
-  const twitterKey = process.env.TWITTER_API_KEY;
-  results.push({
-    id: "twitter-api",
-    name: "Twitter / X API",
-    description: "Publicacion y monitoreo en Twitter/X",
-    category: "media",
-    status: twitterKey ? "connected" : "not_configured",
-    ...(!twitterKey ? { error: "TWITTER_API_KEY no configurada" } : {}),
-  });
+  results.push(envCheck(
+    "meta-api",
+    "Meta / Facebook + Instagram",
+    "Monitoreo de paginas FB e Instagram Business",
+    "media",
+    {
+      META_APP_ID: process.env.META_APP_ID,
+      META_APP_SECRET: process.env.META_APP_SECRET,
+    },
+  ));
 
-  const ytKey = process.env.YOUTUBE_API_KEY;
-  results.push({
-    id: "youtube-api",
-    name: "YouTube Data API",
-    description: "Analisis de videos y canal de YouTube",
-    category: "media",
-    status: ytKey ? "connected" : "not_configured",
-    ...(!ytKey ? { error: "YOUTUBE_API_KEY no configurada" } : {}),
-  });
+  // ═══════════════════════════════════════════════════════
+  // EMAIL
+  // ═══════════════════════════════════════════════════════
 
-  const metaId = process.env.META_APP_ID;
-  results.push({
-    id: "meta-api",
-    name: "Meta / Instagram API",
-    description: "Publicacion y analiticas de Instagram y Facebook",
-    category: "media",
-    status: metaId ? "connected" : "not_configured",
-    ...(!metaId ? { error: "META_APP_ID no configurada" } : {}),
-  });
+  results.push(envCheck(
+    "resend",
+    "Resend (Email)",
+    `Briefings y correos desde ${process.env.RESEND_FROM_EMAIL || "N/A"}`,
+    "email",
+    { RESEND_API_KEY: process.env.RESEND_API_KEY },
+  ));
 
-  // ── Email / Notifications ─────────────────────────────
+  // ═══════════════════════════════════════════════════════
+  // VIDEO / CONTENIDO
+  // ═══════════════════════════════════════════════════════
 
-  const resendKey = process.env.RESEND_API_KEY;
-  results.push({
-    id: "resend",
-    name: "Resend (Email)",
-    description: "Servicio de envio de emails transaccionales",
-    category: "email",
-    status: resendKey ? "connected" : "not_configured",
-    ...(!resendKey ? { error: "RESEND_API_KEY no configurada" } : {}),
-  });
+  results.push(envCheck(
+    "higgsfield",
+    "Higgsfield AI (Video)",
+    "Generacion de videos con IA para estrategia de contenido",
+    "video",
+    { HIGGSFIELD_API_KEY: process.env.HIGGSFIELD_API_KEY, HIGGSFIELD_API_SECRET: process.env.HIGGSFIELD_API_SECRET },
+  ));
 
-  // ── Tools ─────────────────────────────────────────────
+  // ═══════════════════════════════════════════════════════
+  // FISCAL / DATOS ABIERTOS
+  // ═══════════════════════════════════════════════════════
+
+  results.push(envCheck(
+    "datos-gov",
+    "Datos.gov.co (SECOP / PACO)",
+    "Contratos publicos, procesos SECOP I/II y PACO",
+    "fiscal",
+    { DATOS_GOV_APP_TOKEN: process.env.DATOS_GOV_APP_TOKEN },
+  ));
+
+  results.push(envCheck(
+    "fiscal-monitor",
+    "Monitor Fiscal",
+    `Alertas fiscales cada ${Math.round((Number(process.env.FISCAL_MONITOR_INTERVAL) || 1800) / 60)}min al ${process.env.FISCAL_ALERT_WHATSAPP_PHONE || "N/A"}`,
+    "fiscal",
+    {
+      FISCAL_MONITOR_INTERVAL: process.env.FISCAL_MONITOR_INTERVAL,
+      FISCAL_ALERT_WHATSAPP_PHONE: process.env.FISCAL_ALERT_WHATSAPP_PHONE,
+    },
+  ));
+
+  // ═══════════════════════════════════════════════════════
+  // LEGAL
+  // ═══════════════════════════════════════════════════════
+
+  results.push(envCheck(
+    "legal-scanner",
+    "Scanner Legal",
+    `Monitoreo de keywords legales cada ${Math.round((Number(process.env.LEGAL_SCAN_INTERVAL) || 1800) / 60)}min`,
+    "legal",
+    { LEGAL_SCAN_INTERVAL: process.env.LEGAL_SCAN_INTERVAL, LEGAL_KEYWORDS: process.env.LEGAL_KEYWORDS },
+  ));
+
+  // ═══════════════════════════════════════════════════════
+  // SEGURIDAD / AUTH
+  // ═══════════════════════════════════════════════════════
+
+  results.push(envCheck(
+    "nextauth",
+    "NextAuth.js",
+    `Autenticacion y sesiones — ${process.env.NEXTAUTH_URL || "N/A"}`,
+    "security",
+    { NEXTAUTH_SECRET: process.env.NEXTAUTH_SECRET, NEXTAUTH_URL: process.env.NEXTAUTH_URL },
+  ));
+
+  results.push(envCheck(
+    "encryption",
+    "Encriptacion AES",
+    "Cifrado de datos sensibles en la plataforma",
+    "security",
+    { ENCRYPTION_KEY: process.env.ENCRYPTION_KEY },
+  ));
+
+  results.push(envCheck(
+    "api-secret",
+    "API Secret Key",
+    "Autenticacion entre servicios backend",
+    "security",
+    { API_SECRET_KEY: process.env.API_SECRET_KEY },
+  ));
+
+  results.push(envCheck(
+    "emergency-login",
+    "Login de Emergencia",
+    "Acceso de respaldo si Google Sheets falla",
+    "security",
+    { EMERGENCY_EMAIL: process.env.EMERGENCY_EMAIL, EMERGENCY_PASSWORD: process.env.EMERGENCY_PASSWORD },
+  ));
+
+  // ═══════════════════════════════════════════════════════
+  // HERRAMIENTAS
+  // ═══════════════════════════════════════════════════════
 
   const firecrawlUrl = process.env.FIRECRAWL_URL;
+  const firecrawlKey = process.env.FIRECRAWL_API_KEY;
   if (firecrawlUrl) {
-    const fc = await checkConnection(firecrawlUrl);
+    const fc = await checkConnection(firecrawlUrl, {
+      headers: firecrawlKey ? { Authorization: `Bearer ${firecrawlKey}` } : {},
+    });
     results.push({
       id: "firecrawl",
       name: "Firecrawl",
-      description: "Web scraping y extraccion de contenido",
+      description: "Web scraping y extraccion de contenido web",
       category: "tools",
       status: fc.ok ? "connected" : "error",
       latency: fc.latency,
@@ -246,7 +407,7 @@ export async function GET() {
     results.push({
       id: "firecrawl",
       name: "Firecrawl",
-      description: "Web scraping y extraccion de contenido",
+      description: "Web scraping y extraccion de contenido web",
       category: "tools",
       status: "not_configured",
       error: "FIRECRAWL_URL no configurada",
@@ -276,7 +437,9 @@ export async function GET() {
     });
   }
 
-  // ── Custom connections ────────────────────────────────
+  // ═══════════════════════════════════════════════════════
+  // CUSTOM CONNECTIONS (creadas por el usuario)
+  // ═══════════════════════════════════════════════════════
 
   const customs = getCustomConnections();
   for (const c of customs) {

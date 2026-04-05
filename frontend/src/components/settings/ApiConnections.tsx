@@ -29,6 +29,9 @@ import {
   HardDrive,
   Lock,
   Terminal,
+  Video,
+  Scale,
+  Landmark,
   type LucideIcon,
 } from "lucide-react";
 
@@ -59,16 +62,19 @@ interface CustomApiPayload {
 const CATEGORIES: { value: string; label: string; icon: LucideIcon }[] = [
   { value: "backend", label: "Servicios Backend", icon: Bot },
   { value: "database", label: "Bases de Datos", icon: Database },
-  { value: "messaging", label: "Mensajeria", icon: MessageCircle },
   { value: "sheets", label: "Google Sheets", icon: FileSpreadsheet },
   { value: "ai", label: "Inteligencia Artificial", icon: Brain },
+  { value: "messaging", label: "Mensajeria", icon: MessageCircle },
   { value: "media", label: "Redes Sociales", icon: Globe },
-  { value: "email", label: "Email y Notificaciones", icon: Mail },
+  { value: "email", label: "Email", icon: Mail },
+  { value: "video", label: "Video / Contenido", icon: Video },
+  { value: "fiscal", label: "Fiscal / Datos Abiertos", icon: Landmark },
+  { value: "legal", label: "Legal", icon: Scale },
+  { value: "security", label: "Seguridad / Auth", icon: Lock },
+  { value: "tools", label: "Herramientas", icon: Rss },
   { value: "analytics", label: "Analiticas", icon: BarChart3 },
-  { value: "security", label: "Seguridad", icon: Lock },
   { value: "storage", label: "Almacenamiento", icon: HardDrive },
   { value: "notifications", label: "Notificaciones Push", icon: Bell },
-  { value: "tools", label: "Herramientas", icon: Rss },
 ];
 
 const CATEGORY_MAP = Object.fromEntries(CATEGORIES.map((c) => [c.value, c]));
