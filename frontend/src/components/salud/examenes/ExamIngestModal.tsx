@@ -32,10 +32,10 @@ import type {
   ConfirmIngestionData,
 } from "@/lib/salud/exam-types";
 import {
-  ingestExamDocument,
   confirmIngestedExam,
 } from "@/lib/salud/exam-api";
 import { ESTADO_VALOR_COLORS } from "@/lib/salud/exam-constants";
+import { useExamIngestionQueue } from "@/contexts/ExamIngestionQueueContext";
 
 // ----------------------------------------------------------------
 // Props
@@ -43,8 +43,12 @@ import { ESTADO_VALOR_COLORS } from "@/lib/salud/exam-constants";
 
 interface ExamIngestModalProps {
   pacienteId?: string;
+  pacienteNombre?: string;
   onClose: () => void;
   onSaved: (exam: MedicalExam) => void;
+  /** When provided, the modal opens directly in the validate step using
+   * this ingestion result (used when re-opening from the background queue). */
+  initialIngestionResult?: ExamIngestionResult | null;
 }
 
 interface PacienteOption {
@@ -138,7 +142,7 @@ function dataUrlToFile(dataUrl: string, filename: string): File {
   return new File([u8], filename, { type: mime });
 }
 
-/** Merge multiple ExamIngestionResult into one */
+/** Merge multiple ExamIngestionResult into one (kept for compatibility) */
 function mergeIngestionResults(results: ExamIngestionResult[]): ExamIngestionResult {
   const successful = results.filter((r) => r.ok);
   if (successful.length === 0) {
@@ -245,8 +249,10 @@ function mergeIngestionResults(results: ExamIngestionResult[]): ExamIngestionRes
 
 export default function ExamIngestModal({
   pacienteId: initialPacienteId,
+  pacienteNombre: initialPacienteNombre,
   onClose,
   onSaved,
+  initialIngestionResult,
 }: ExamIngestModalProps) {
   // -- Patient selection --
   const [selectedPacienteId, setSelectedPacienteId] = useState(initialPacienteId || "");
@@ -254,7 +260,7 @@ export default function ExamIngestModal({
   const [pacienteOptions, setPacienteOptions] = useState<PacienteOption[]>([]);
   const [loadingPacientes, setLoadingPacientes] = useState(false);
   const [showPacienteDropdown, setShowPacienteDropdown] = useState(false);
-  const [selectedPacienteLabel, setSelectedPacienteLabel] = useState("");
+  const [selectedPacienteLabel, setSelectedPacienteLabel] = useState(initialPacienteNombre || "");
   const pacienteId = selectedPacienteId;
 
   // Load patient list for selector
@@ -288,7 +294,9 @@ export default function ExamIngestModal({
   }, [pacienteSearch, initialPacienteId]);
 
   // -- Step control --
-  const [step, setStep] = useState<ModalStep>("collect");
+  const [step, setStep] = useState<ModalStep>(
+    initialIngestionResult ? "validate" : "collect"
+  );
 
   // -- Step 1: Collected files --
   const [collectedFiles, setCollectedFiles] = useState<CollectedFile[]>([]);
@@ -309,8 +317,37 @@ export default function ExamIngestModal({
   const [processingTotal, setProcessingTotal] = useState(0);
   const [processingError, setProcessingError] = useState("");
 
+  // -- Background ingestion queue --
+  const { enqueueExam } = useExamIngestionQueue();
+
   // -- AI results (merged) --
-  const [ingestionResult, setIngestionResult] = useState<ExamIngestionResult | null>(null);
+  const [ingestionResult, setIngestionResult] = useState<ExamIngestionResult | null>(
+    initialIngestionResult ?? null
+  );
+
+  // If we are re-opening the modal with a prefilled result (from the
+  // background queue), populate the validation form once on mount.
+  useEffect(() => {
+    if (!initialIngestionResult) return;
+    const ext = initialIngestionResult.ai_extraction;
+    setCategoriaCodigo(ext.tipo_examen_match?.categoria_codigo || ext.categoria_detectada || "");
+    setTipoExamenCodigo(ext.tipo_examen_match?.codigo || ext.tipo_examen_detectado || "");
+    setNombreExamen(ext.nombre_examen || "");
+    setFechaRealizacion(ext.fecha_detectada || "");
+    setFechaResultado(ext.fecha_detectada || "");
+    setProfesional(ext.profesional_detectado || "");
+    setInstitucion(ext.institucion_detectada || "");
+    setResumenClinico(ext.resumen_clinico || "");
+    setParametros(
+      ext.parametros.map((p, i) => ({
+        ...p,
+        _key: `${i}-${Date.now()}`,
+        _edited: false,
+        _removed: false,
+      }))
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // -- Step 3 (validate): editable form --
   const [categoriaCodigo, setCategoriaCodigo] = useState("");
@@ -542,84 +579,34 @@ export default function ExamIngestModal({
 
   const handleAnalyze = useCallback(async () => {
     if (collectedFiles.length === 0) return;
-
-    setStep("processing");
-    setProcessingError("");
-    setProcessingIndex(0);
-    setProcessingTotal(collectedFiles.length);
-
-    const results: ExamIngestionResult[] = [];
-
-    for (let i = 0; i < collectedFiles.length; i++) {
-      setProcessingIndex(i + 1);
-      try {
-        const result = await ingestExamDocument(collectedFiles[i].file, pacienteId);
-        results.push(result);
-      } catch (err) {
-        // Continue processing other files even if one fails
-        results.push({
-          ok: false,
-          error: err instanceof Error ? err.message : "Error desconocido",
-          archivo_id: "",
-          extraccion_id: "",
-          texto_extraido: "",
-          texto_completo_chars: 0,
-          ai_extraction: {
-            tipo_examen_detectado: "",
-            categoria_detectada: "",
-            nombre_examen: "",
-            fecha_detectada: null,
-            institucion_detectada: null,
-            profesional_detectado: null,
-            parametros: [],
-            resumen_clinico: "",
-            hallazgos: [],
-            diagnosticos_sugeridos: [],
-            recomendaciones: [],
-            alertas: [],
-            confianza_general: 0,
-          },
-        });
-      }
-    }
-
-    const successCount = results.filter((r) => r.ok).length;
-    if (successCount === 0) {
-      setProcessingError("No se pudo procesar ningun documento. Intente de nuevo.");
-      setStep("collect");
+    if (!pacienteId) {
+      setError("Selecciona un paciente antes de analizar.");
       return;
     }
 
-    // Merge all results
-    const merged = mergeIngestionResults(results);
-    setIngestionResult(merged);
+    // Enqueue the collected files in the background ingestion queue
+    // (single exam, files are merged) and close the modal so the user
+    // can keep working. They will get a notification when the AI is done.
+    enqueueExam({
+      pacienteId,
+      pacienteName: selectedPacienteLabel || initialPacienteNombre || "Paciente",
+      files: collectedFiles.map((cf) => cf.file),
+      mode: "individual",
+      label:
+        collectedFiles.length === 1
+          ? collectedFiles[0].name
+          : `${collectedFiles.length} documentos`,
+    });
 
-    // Populate form from merged AI extraction
-    const ext = merged.ai_extraction;
-    setCategoriaCodigo(ext.tipo_examen_match?.categoria_codigo || ext.categoria_detectada || "");
-    setTipoExamenCodigo(ext.tipo_examen_match?.codigo || ext.tipo_examen_detectado || "");
-    setNombreExamen(ext.nombre_examen || "");
-    setFechaRealizacion(ext.fecha_detectada || "");
-    setFechaResultado(ext.fecha_detectada || "");
-    setProfesional(ext.profesional_detectado || "");
-    setInstitucion(ext.institucion_detectada || "");
-    setResumenClinico(ext.resumen_clinico || "");
-
-    setParametros(
-      ext.parametros.map((p, i) => ({
-        ...p,
-        _key: `${i}-${Date.now()}`,
-        _edited: false,
-        _removed: false,
-      }))
-    );
-
-    if (successCount < results.length) {
-      setError(`${results.length - successCount} de ${results.length} documentos no se pudieron procesar.`);
-    }
-
-    setStep("validate");
-  }, [collectedFiles, pacienteId]);
+    onClose();
+  }, [
+    collectedFiles,
+    pacienteId,
+    enqueueExam,
+    selectedPacienteLabel,
+    initialPacienteNombre,
+    onClose,
+  ]);
 
   // ================================================================
   // PARAMETER EDITING (same as before)

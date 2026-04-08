@@ -35,6 +35,10 @@ import { EXAM_ESTADOS, CATEGORIA_ICONS } from "@/lib/salud/exam-constants";
 import ExamCard from "@/components/salud/examenes/ExamCard";
 import ExamCreateModal from "@/components/salud/examenes/ExamCreateModal";
 import ExamIngestModal from "@/components/salud/examenes/ExamIngestModal";
+import ExamUploadChoiceModal from "@/components/salud/examenes/ExamUploadChoiceModal";
+import ExamMassUploadModal from "@/components/salud/examenes/ExamMassUploadModal";
+import ExamQueuePanel from "@/components/salud/examenes/ExamQueuePanel";
+import { useExamIngestionQueue } from "@/contexts/ExamIngestionQueueContext";
 
 const PAGE_SIZE = 12;
 
@@ -76,7 +80,16 @@ export default function ExamenesPage() {
 
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showChoiceModal, setShowChoiceModal] = useState(false);
   const [showIngestModal, setShowIngestModal] = useState(false);
+  const [showMassModal, setShowMassModal] = useState(false);
+
+  // Background ingestion queue
+  const {
+    activeValidationItem,
+    closeValidation,
+    markSaved,
+  } = useExamIngestionQueue();
 
   const selectCls =
     "bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-blue-500 transition-colors appearance-none";
@@ -225,7 +238,7 @@ export default function ExamenesPage() {
         </button>
         <button
           type="button"
-          onClick={() => setShowIngestModal(true)}
+          onClick={() => setShowChoiceModal(true)}
           className="col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
         >
           <Upload size={16} />
@@ -420,7 +433,7 @@ export default function ExamenesPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowIngestModal(true)}
+                onClick={() => setShowChoiceModal(true)}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
               >
                 <Upload size={14} />
@@ -487,7 +500,22 @@ export default function ExamenesPage() {
         />
       )}
 
-      {/* Ingest modal */}
+      {/* Choice modal: individual vs mass */}
+      {showChoiceModal && (
+        <ExamUploadChoiceModal
+          onClose={() => setShowChoiceModal(false)}
+          onChoose={(mode) => {
+            setShowChoiceModal(false);
+            if (mode === "individual") {
+              setShowIngestModal(true);
+            } else {
+              setShowMassModal(true);
+            }
+          }}
+        />
+      )}
+
+      {/* Individual ingest modal */}
       {showIngestModal && (
         <ExamIngestModal
           pacienteId=""
@@ -495,6 +523,31 @@ export default function ExamenesPage() {
           onSaved={handleIngested}
         />
       )}
+
+      {/* Mass upload modal */}
+      {showMassModal && (
+        <ExamMassUploadModal
+          onClose={() => setShowMassModal(false)}
+        />
+      )}
+
+      {/* Re-open ingest modal in validate step from a queue item */}
+      {activeValidationItem && (
+        <ExamIngestModal
+          pacienteId={activeValidationItem.pacienteId}
+          pacienteNombre={activeValidationItem.pacienteName}
+          initialIngestionResult={activeValidationItem.result}
+          onClose={closeValidation}
+          onSaved={(exam) => {
+            markSaved(activeValidationItem.id);
+            closeValidation();
+            loadData();
+          }}
+        />
+      )}
+
+      {/* Background queue panel */}
+      <ExamQueuePanel />
     </div>
   );
 }
