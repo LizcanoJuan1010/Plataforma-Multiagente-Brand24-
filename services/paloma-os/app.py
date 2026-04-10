@@ -398,7 +398,7 @@ async def verify_api_key(request: Request):
     """Validates API key. Skipped for internal (proxied), webhook and health endpoints."""
     import secrets as _secrets
     # Public endpoints - no auth required
-    public_paths = {"/api/whatsapp/webhook", "/api/telegram/webhook", "/api/health", "/api/health/ready", "/health", "/", "/api/whatsapp/qr"}
+    public_paths = {"/api/whatsapp/webhook", "/api/telegram/webhook", "/api/health", "/api/health/ready", "/health", "/", "/api/whatsapp/qr", "/api/auth/login", "/api/auth/refresh", "/api/auth/me"}
     if request.url.path in public_paths:
         return
     # Trust requests from internal Docker network (via nginx/frontend proxy)
@@ -457,6 +457,84 @@ app.include_router(tickets_router)
 
 from features.financiero.router import router as financiero_router
 app.include_router(financiero_router, prefix="/api/financiero", tags=["Financiero"])
+
+# ---- JWT Auth Endpoints ----
+
+from features.auth import (
+    authenticate_user,
+    create_access_token,
+    create_refresh_token,
+    decode_access_token,
+    decode_refresh_token,
+    UserPayload,
+)
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/auth/login")
+async def auth_login(body: LoginRequest):
+    user = authenticate_user(body.email, body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Credenciales invalidas")
+    return {
+        "access_token": create_access_token(user),
+        "refresh_token": create_refresh_token(user),
+        "user": user.model_dump(),
+    }
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+@app.post("/api/auth/refresh")
+async def auth_refresh(body: RefreshRequest):
+    data = decode_refresh_token(body.refresh_token)
+    if not data:
+        raise HTTPException(status_code=401, detail="Refresh token invalido o expirado")
+    user = UserPayload(
+        id=data["sub"],
+        email=data["email"],
+        name=data.get("name", data["sub"]),
+        role=data.get("role", ""),
+    )
+    # Fetch current role from source of truth (in case it changed)
+    try:
+        from features.auth import _fetch_users
+        for row in _fetch_users():
+            if len(row) >= 4 and (row[1] or "").strip().lower() == user.email.strip().lower():
+                user = UserPayload(id=row[0], email=row[1], name=row[0], role=row[3])
+                break
+    except Exception:
+        pass  # Use role from token if Sheets unavailable
+    return {
+        "access_token": create_access_token(user),
+        "user": user.model_dump(),
+    }
+
+
+@app.get("/api/auth/me")
+async def auth_me(request: Request):
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Token requerido")
+    token = auth_header.split(" ", 1)[1]
+    data = decode_access_token(token)
+    if not data:
+        raise HTTPException(status_code=401, detail="Token invalido o expirado")
+    return {
+        "user": {
+            "id": data["sub"],
+            "email": data["email"],
+            "name": data.get("name", data["sub"]),
+            "role": data.get("role", ""),
+        }
+    }
+
 
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):

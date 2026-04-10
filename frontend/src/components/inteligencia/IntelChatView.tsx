@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   Send,
   Plus,
@@ -822,8 +822,8 @@ export function IntelChatView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolled = useRef(false);
   const savedRef = useRef(false);
-  const { data: session } = useSession();
-  const userId = (session?.user as any)?.id || "default";
+  const { user } = useAuth();
+  const userId = user?.id || "default";
 
   const {
     messages, isStreaming, thinkingText, thinkingState,

@@ -1,6 +1,5 @@
 import { fetchAllCommentsAction, fetchAllRecordsAction } from "@/lib/actions";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
+import { getSession } from "@/lib/serverAuth";
 import { redirect } from "next/navigation";
 import { ComentariosClient } from "@/components/comentarios/ComentariosClient";
 import { NormalizedPoliticalRecord } from "@/lib/dataMapper";
@@ -24,7 +23,7 @@ export interface IndividuoConComentarios {
 }
 
 export default async function ComentariosPage() {
-  const session = await getServerSession(authOptions);
+  const session = await getSession();
   if (!session) redirect("/login");
 
   const [comments, allRecords] = await Promise.all([

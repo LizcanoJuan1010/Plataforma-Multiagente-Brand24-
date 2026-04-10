@@ -13,13 +13,8 @@ import {
   PoliticalRecord
 } from './dataService';
 import { getUsers, createUser } from './userService';
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "./auth";
+import { getSession } from "./serverAuth";
 import { createUserSchema } from "./validations";
-
-async function getSession() {
-  return await getServerSession(authOptions);
-}
 
 export async function fetchRecordsByModuleAction(module: string): Promise<PoliticalRecord[]> {
   try {

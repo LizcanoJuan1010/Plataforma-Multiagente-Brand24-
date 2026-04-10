@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { Watch, CheckCircle2, XCircle } from "lucide-react";
 import { WearableMetricCard } from "@/components/salud/WearableMetricCard";
 import { WearableConnectButton } from "@/components/salud/WearableConnectButton";
@@ -33,8 +33,8 @@ interface Connection {
 }
 
 export default function WearablesPage() {
-  const { data: session } = useSession();
-  const userId = session?.user?.email || "";
+  const { user } = useAuth();
+  const userId = user?.email || "";
   const { samples, alerts, status, setAlerts } = useWearableStream(userId);
   const [connections, setConnections] = useState<Connection[]>([]);
 

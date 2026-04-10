@@ -3,18 +3,18 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Bot, User, Clock, ToggleLeft, ToggleRight, MessageSquare, Radio } from "lucide-react";
 import { getInboundMessagesAction, takeOverConversationAction, releaseConversationAction } from "@/lib/whatsappActions";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import type { ChatbotConversation } from "@/types/whatsapp";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import { apiUrl } from "@/lib/apiBase";
 
 export default function ChatbotPage() {
-  const { data: session } = useSession();
+  const { user } = useAuth();
   const [conversations, setConversations] = useState<Record<string, ChatbotConversation>>({});
   const [selectedPhone, setSelectedPhone] = useState("");
   const [messages, setMessages] = useState<Array<{ timestamp: string; direction: string; content: string; agent_id?: string; human_override?: boolean }>>([]);
   const [connected, setConnected] = useState(false);
-  const isJefe = session?.user?.role === "Jefe_Campana";
+  const isJefe = user?.role === "Jefe_Campana";
   const selectedPhoneRef = useRef(selectedPhone);
   selectedPhoneRef.current = selectedPhone;
 

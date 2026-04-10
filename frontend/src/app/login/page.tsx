@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import { signIn } from "next-auth/react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Lock, Mail, Loader2, Info, Eye, EyeOff } from "lucide-react";
 import Image from "next/image";
@@ -9,14 +8,21 @@ import { CondorIcon } from "@/components/icons/CondorIcon";
 import { VantaBackground } from "@/components/vanta/VantaBackground";
 import { loginSchema } from "@/lib/validations";
 import { toast } from "sonner";
+import { useAuth } from "@/contexts/AuthContext";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { signIn, status } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  // If already authenticated, redirect to dashboard
+  useEffect(() => {
+    if (status === "authenticated") router.replace("/dashboard");
+  }, [status, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,14 +38,10 @@ export default function LoginPage() {
 
     setLoading(true);
 
-    const res = await signIn("credentials", {
-      redirect: false,
-      email,
-      password,
-    });
+    const res = await signIn(email, password);
 
-    if (res?.error) {
-      setError("Credenciales invalidas. Por favor, intenta de nuevo.");
+    if (!res.ok) {
+      setError(res.error || "Credenciales invalidas. Por favor, intenta de nuevo.");
       setLoading(false);
     } else {
       router.push("/dashboard");

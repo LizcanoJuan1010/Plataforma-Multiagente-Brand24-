@@ -2,7 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { MarkdownRenderer } from "./paloma-os/MarkdownRenderer";
@@ -209,21 +209,21 @@ interface AiMessage {
 
 export function FloatingActionMenu() {
   const pathname = usePathname();
-  const { data: session, status: sessionStatus } = useSession();
+  const { user, status: sessionStatus } = useAuth();
 
   // Don't render on login page or when not authenticated
   if (pathname === "/login" || pathname === "/" || sessionStatus !== "authenticated") {
     return null;
   }
 
-  return <FloatingActionMenuInner session={session} pathname={pathname} />;
+  return <FloatingActionMenuInner user={user} pathname={pathname} />;
 }
 
 function FloatingActionMenuInner({
-  session,
+  user,
   pathname,
 }: {
-  session: ReturnType<typeof useSession>["data"];
+  user: ReturnType<typeof useAuth>["user"];
   pathname: string;
 }) {
   /* ---- FAB state ---- */
@@ -460,7 +460,7 @@ function FloatingActionMenuInner({
 
     setIsSubmitting(true);
     try {
-      const userName = session?.user?.name || session?.user?.email || "usuario";
+      const userName = user?.name || user?.email || "usuario";
       const env = {
         browser: detectBrowser(),
         screen_size: `${window.screen.width}x${window.screen.height}`,
@@ -502,7 +502,7 @@ function FloatingActionMenuInner({
     } finally {
       setIsSubmitting(false);
     }
-  }, [title, description, severity, urgency, pathname, screenshot, extraImage, session, handleCloseTicket]);
+  }, [title, description, severity, urgency, pathname, screenshot, extraImage, user, handleCloseTicket]);
 
   /* ---- Guide handlers ---- */
 

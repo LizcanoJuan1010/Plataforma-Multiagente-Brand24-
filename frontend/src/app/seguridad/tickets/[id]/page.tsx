@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { apiUrl } from "@/lib/apiBase";
 import {
@@ -95,7 +95,7 @@ function statusLabel(s: string) {
 export default function TicketDetailPage() {
   const params = useParams();
   const router = useRouter();
-  const { data: session } = useSession();
+  const { user } = useAuth();
   const ticketId = params.id as string;
 
   const [ticket, setTicket] = useState<Ticket | null>(null);
@@ -129,7 +129,7 @@ export default function TicketDetailPage() {
     setChangingStatus(true);
     setShowStatusDropdown(false);
     try {
-      const userName = session?.user?.name || session?.user?.email || "admin";
+      const userName = user?.name || user?.email || "admin";
       const res = await fetch(apiUrl(`/api/tickets/${ticketId}/status?user=${encodeURIComponent(userName)}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -150,7 +150,7 @@ export default function TicketDetailPage() {
     if (!commentText.trim() || submittingComment) return;
     setSubmittingComment(true);
     try {
-      const userName = session?.user?.name || session?.user?.email || "admin";
+      const userName = user?.name || user?.email || "admin";
       const res = await fetch(apiUrl(`/api/tickets/${ticketId}/comments?user=${encodeURIComponent(userName)}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },

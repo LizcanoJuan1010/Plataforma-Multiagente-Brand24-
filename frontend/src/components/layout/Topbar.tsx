@@ -1,6 +1,6 @@
 "use client";
 
-import { useSession, signOut } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User, LifeBuoy } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -26,7 +26,7 @@ interface TopbarProps {
 }
 
 export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: TopbarProps) {
-  const { data: session } = useSession();
+  const { user, signOut } = useAuth();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showAlerts, setShowAlerts] = useState(false);
@@ -37,9 +37,9 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
   const lastScrollY = useRef(0);
   const ticking = useRef(false);
 
-  const userName = session?.user?.name || "Cargando...";
-  const userRole = session?.user?.role === "Jefe_Campana" ? "Jefe de Campana" : "Administrativo";
-  const userEmail = session?.user?.email || "";
+  const userName = user?.name || "Cargando...";
+  const userRole = user?.role === "Jefe_Campana" ? "Jefe de Campana" : "Administrativo";
+  const userEmail = user?.email || "";
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
@@ -311,7 +311,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
                 <div className="p-1.5 border-t border-[#1e3054]">
                   <button
                     type="button"
-                    onClick={() => signOut({ callbackUrl: "/login" })}
+                    onClick={() => signOut()}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-sm font-semibold"
                   >
                     <LogOut size={16} />
@@ -389,7 +389,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
                   </Link>
                 </div>
                 <div className="p-1.5 border-t border-[#1e3054]">
-                  <button type="button" onClick={() => signOut({ callbackUrl: "/login" })}
+                  <button type="button" onClick={() => signOut()}
                     className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-sm font-semibold">
                     <LogOut size={16} />
                     Cerrar Sesion

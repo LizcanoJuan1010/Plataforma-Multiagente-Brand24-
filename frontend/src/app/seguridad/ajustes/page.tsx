@@ -1,11 +1,10 @@
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
+import { getSession } from "@/lib/serverAuth";
 import { redirect } from "next/navigation";
 import { Settings } from "lucide-react";
 import { AjustesTabs } from "./AjustesTabs";
 
 export default async function AjustesPage() {
-  const session = await getServerSession(authOptions);
+  const session = await getSession();
 
   if (!session || session.user.role !== "Jefe_Campana") {
     redirect("/dashboard");

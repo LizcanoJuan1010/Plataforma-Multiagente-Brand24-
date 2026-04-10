@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
+import { getSession } from "@/lib/serverAuth";
 
 export interface McpServerConfig {
   id: string;
@@ -28,7 +27,7 @@ function setServersToGlobal(servers: McpServerConfig[]) {
 }
 
 async function requireAdmin() {
-  const session = await getServerSession(authOptions);
+  const session = await getSession();
   if (!session || session.user.role !== "Jefe_Campana") {
     return null;
   }

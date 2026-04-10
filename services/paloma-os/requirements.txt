@@ -39,3 +39,4 @@ networkx>=3.0
 weasyprint>=60.0
 selenium>=4.0.0
 resend>=2.0.0
+bcrypt>=4.0.0

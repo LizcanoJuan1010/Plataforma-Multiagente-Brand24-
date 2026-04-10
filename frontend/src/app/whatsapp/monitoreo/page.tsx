@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Eye, Users, Clock, Link2, Radio, MessageSquare, Search } from "lucide-react";
 import { getMonitoredGroupsAction, joinGroupAction } from "@/lib/whatsappActions";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { apiUrl } from "@/lib/apiBase";
 
@@ -24,8 +24,8 @@ interface GroupMessage {
 }
 
 export default function MonitoreoPage() {
-  const { data: session } = useSession();
-  const isJefe = session?.user?.role === "Jefe_Campana";
+  const { user } = useAuth();
+  const isJefe = user?.role === "Jefe_Campana";
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<GroupInfo | null>(null);
   const [inviteLink, setInviteLink] = useState("");

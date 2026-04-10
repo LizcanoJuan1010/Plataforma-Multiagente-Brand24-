@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/providers";
+import { AuthGuard } from "@/components/layout/AuthGuard";
 import { Toaster } from "sonner";
 import MonitorToast from "@/components/monitor/MonitorToast";
 import { FloatingActionMenu } from "@/components/FloatingActionMenu";
@@ -29,8 +30,10 @@ export default function RootLayout({
         className={`${inter.variable} antialiased bg-campaign-bg text-campaign-text`}
       >
         <Providers>
-           {children}
-           <FloatingActionMenu />
+          <AuthGuard>
+            {children}
+            <FloatingActionMenu />
+          </AuthGuard>
         </Providers>
         <Toaster position="top-right" richColors closeButton />
         <MonitorToast />

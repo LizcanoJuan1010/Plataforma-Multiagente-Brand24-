@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut, useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import {
   LayoutDashboard,
   Users,
@@ -225,7 +225,7 @@ interface SidebarProps {
 
 export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) {
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const { user, signOut } = useAuth();
 
   // Build initial open state: always-open sections + any section whose route is active
   const buildInitialOpen = () => {
@@ -287,7 +287,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
 
   const renderSection = (section: NavSection) => {
     // Admin-only guard
-    if (section.adminOnly && session?.user?.role !== "Jefe_Campana") return null;
+    if (section.adminOnly && user?.role !== "Jefe_Campana") return null;
 
     const isOpen_ = !!openSections[section.id];
     const active = isSectionActive(section, pathname);
@@ -383,7 +383,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
 
         <div className="p-4 relative z-10 bg-[#080d1a]/50 border-t border-[#1e3054]">
           <button
-            onClick={() => signOut({ callbackUrl: "/login" })}
+            onClick={() => signOut()}
             className="flex items-center justify-center space-x-3 w-full px-4 py-3 border border-white/10 rounded-xl text-campaign-bg/70 hover:text-white transition-all hover:bg-campaign-red/20 hover:border-campaign-red/30"
           >
             <LogOut size={16} />

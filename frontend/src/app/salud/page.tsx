@@ -1,6 +1,6 @@
 "use client";
 import React, { useState } from "react";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
   Activity, Pill, CalendarDays, Stethoscope, Users,
@@ -12,8 +12,8 @@ import { useWearableStream } from "@/hooks/useWearableStream";
 import { AlertsPanel } from "@/components/salud/AlertsPanel";
 
 export default function SaludDashboard() {
-  const { data: session } = useSession();
-  const userId = session?.user?.email || "";
+  const { user } = useAuth();
+  const userId = user?.email || "";
   const { samples, alerts, status, setAlerts } = useWearableStream(userId);
   const hr = samples["heart_rate"]?.value ?? samples["heart_rate_resting"]?.value ?? null;
   const bpSys = samples["blood_pressure_systolic"]?.value ?? null;

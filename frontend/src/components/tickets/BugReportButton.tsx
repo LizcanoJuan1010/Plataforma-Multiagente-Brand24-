@@ -2,7 +2,7 @@
 
 import { useState, useRef, useCallback, useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import { apiUrl } from "@/lib/apiBase";
@@ -45,7 +45,7 @@ export function BugReportButton() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const { user } = useAuth();
 
   const resetForm = useCallback(() => {
     setTitle("");
@@ -115,7 +115,7 @@ export function BugReportButton() {
 
     setIsSubmitting(true);
     try {
-      const userName = session?.user?.name || session?.user?.email || "usuario";
+      const userName = user?.name || user?.email || "usuario";
       const env = {
         browser: navigator.userAgent.match(/Chrome|Firefox|Safari|Edge|Opera/i)?.[0] || "Desconocido",
         screen_size: `${window.innerWidth}x${window.innerHeight}`,
@@ -155,7 +155,7 @@ export function BugReportButton() {
     } finally {
       setIsSubmitting(false);
     }
-  }, [title, description, severity, urgency, pathname, screenshot, extraImage, session, handleClose]);
+  }, [title, description, severity, urgency, pathname, screenshot, extraImage, user, handleClose]);
 
   // Close on Escape
   useEffect(() => {

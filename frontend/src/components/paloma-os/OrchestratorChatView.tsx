@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { Send, Zap, Clock, Plus } from "lucide-react";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import type { AgentStep, ToolExecution, ChatMessage as ChatMessageType } from "@/types/paloma-os";
@@ -310,8 +310,8 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
-  const { data: session } = useSession();
-  const userId = (session?.user as any)?.id || "default";
+  const { user } = useAuth();
+  const userId = user?.id || "default";
   const savedConvRef = useRef(false);
 
   const {

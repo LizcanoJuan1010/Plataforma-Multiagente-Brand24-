@@ -5,7 +5,7 @@ import { NormalizedPoliticalRecord } from "@/lib/dataMapper";
 import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useAuth } from "@/contexts/AuthContext";
 import { fetchCommentsAction, saveCommentAction, fetchNotesAction, savePrivateNoteAction } from "@/lib/actions";
 import { RecordInteraction } from "@/lib/dataService";
 import { apiUrl } from "@/lib/apiBase";
@@ -20,7 +20,7 @@ export function RecordModal({ record }: RecordModalProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const { user } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'info' | 'comments' | 'notes'>('info');
   const [comments, setComments] = useState<RecordInteraction[]>([]);
@@ -70,13 +70,13 @@ export function RecordModal({ record }: RecordModalProps) {
     if (activeTab === 'comments') {
       if (!commentsLoaded) loadComments();
     } else if (activeTab === 'notes') {
-      if (session?.user?.role !== 'Jefe_Campana') {
+      if (user?.role !== 'Jefe_Campana') {
         setActiveTab('info');
         return;
       }
       if (!notesLoaded) loadNotes();
     }
-  }, [activeTab, record.record_id, session?.user?.role]);
+  }, [activeTab, record.record_id, user?.role]);
 
   const loadComments = async () => {
     setLoading(true);
@@ -87,7 +87,7 @@ export function RecordModal({ record }: RecordModalProps) {
   };
 
   const loadNotes = async () => {
-    if (session?.user?.role !== 'Jefe_Campana') return;
+    if (user?.role !== 'Jefe_Campana') return;
     setLoading(true);
     try {
       const data = await fetchNotesAction(record.record_id);
@@ -241,7 +241,7 @@ export function RecordModal({ record }: RecordModalProps) {
           <div className="px-4 sm:px-10 mt-12 border-b border-gray-100 dark:border-[#1e3054] flex space-x-10 overflow-x-auto no-scrollbar">
             <TabButton active={activeTab === 'info'} onClick={() => setActiveTab('info')} icon={<FileText size={18}/>} label="Ficha Tecnica" />
             <TabButton active={activeTab === 'comments'} onClick={() => setActiveTab('comments')} icon={<MessageSquare size={18}/>} label="Comentarios" />
-            {session?.user?.role === 'Jefe_Campana' && (
+            {user?.role === 'Jefe_Campana' && (
               <TabButton active={activeTab === 'notes'} onClick={() => setActiveTab('notes')} icon={<Lock size={18}/>} label="Privado (Jefe)" isLock />
             )}
           </div>
