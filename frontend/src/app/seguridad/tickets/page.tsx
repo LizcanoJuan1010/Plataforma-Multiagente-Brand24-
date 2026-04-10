@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { apiUrl } from "@/lib/apiBase";
 import {
   Bug,
   Search,
@@ -84,7 +85,7 @@ export default function TicketsPage() {
       if (filterSearch) params.set("created_by", filterSearch);
       params.set("limit", "100");
 
-      const res = await fetch(`/api/tickets?${params}`);
+      const res = await fetch(apiUrl(`/api/tickets?${params}`));
       const data = await res.json();
       setTickets(data.tickets || []);
       setTotal(data.total || 0);
@@ -97,7 +98,7 @@ export default function TicketsPage() {
 
   const fetchStats = useCallback(async () => {
     try {
-      const res = await fetch("/api/tickets/stats");
+      const res = await fetch(apiUrl("/api/tickets/stats"));
       const data = await res.json();
       setStats(data);
     } catch {}

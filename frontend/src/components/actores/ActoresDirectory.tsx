@@ -7,6 +7,7 @@ import { IAProfile } from "@/types/profiler";
 import { ModuleSelector, ModuleInfo } from "./ModuleSelector";
 import { PoliticianGrid } from "./PoliticianGrid";
 import { ProfileCard } from "./ProfileCard";
+import { apiUrl } from "@/lib/apiBase";
 
 interface ActoresDirectoryProps {
   initialRecords: NormalizedPoliticalRecord[];
@@ -56,7 +57,7 @@ export default function ActoresDirectory({ initialRecords, moduleMetrics, totalR
 
     Promise.all(
       chunks.map(chunk =>
-        fetch(`/api/profiles/batch?ids=${chunk.join(",")}`)
+        fetch(apiUrl(`/api/profiles/batch?ids=${chunk.join(",")}`))
           .then(r => r.ok ? r.json() : {})
           .catch(() => ({}))
       )

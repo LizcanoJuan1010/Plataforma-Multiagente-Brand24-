@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import type { AgentMemory } from "@/types/paloma-os";
+import { apiUrl } from "@/lib/apiBase";
 
 export function useMemory(agentId: string | null) {
   const [memories, setMemories] = useState<AgentMemory[]>([]);
@@ -11,7 +12,7 @@ export function useMemory(agentId: string | null) {
     if (!agentId) return;
     setIsLoading(true);
     try {
-      const res = await fetch(`/api/memory/${agentId}`);
+      const res = await fetch(apiUrl(`/api/memory/${agentId}`));
       if (res.ok) {
         setMemories(await res.json());
       }
@@ -29,7 +30,7 @@ export function useMemory(agentId: string | null) {
   const saveMemory = useCallback(
     async (content: string, category: string) => {
       if (!agentId || !content.trim()) return;
-      await fetch("/api/memory", {
+      await fetch(apiUrl("/api/memory"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agent_id: agentId, content: content.trim(), category }),
@@ -41,7 +42,7 @@ export function useMemory(agentId: string | null) {
 
   const clearMemories = useCallback(async () => {
     if (!agentId) return;
-    await fetch(`/api/memory/${agentId}`, { method: "DELETE" });
+    await fetch(apiUrl(`/api/memory/${agentId}`), { method: "DELETE" });
     setMemories([]);
   }, [agentId]);
 

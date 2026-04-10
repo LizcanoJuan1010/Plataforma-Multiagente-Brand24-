@@ -23,6 +23,7 @@ CRITICAL_AGENTS = {
     "political_profiler",
     "behavioral_nudge_engine",
     "youtube_interview_analyst",
+    "salud_ai_alerts",
 }
 
 # Agentes que pueden usar modelo rapido/barato

@@ -957,6 +957,166 @@ async def whatsapp_get_qr(instance_name: str):
     return JSONResponse(content={"qr": qr, "state": state})
 
 
+# ---- WhatsApp Instance / Messaging Proxy ---------------------------------
+# These endpoints expose the operations that previously lived in the Next.js
+# server-only routes (frontend/src/app/api/whatsapp/**). They are required so
+# the Capacitor iOS / Android build can hit them directly — the static SPA has
+# no Node server to proxy through.
+#
+# Auth note: instance_name is currently passed in by the client. Once the
+# auth migration lands (JWT / Clerk replacing NextAuth), this should be
+# derived from the validated session token instead of trusting the client.
+
+@app.post("/api/whatsapp/instance/{instance_name}/create")
+async def whatsapp_instance_create(instance_name: str):
+    """Crea una instancia de WhatsApp (o reconecta si ya existe)."""
+    try:
+        result = await evolution_client.create_instance(instance_name)
+        return JSONResponse(content=result)
+    except Exception:
+        try:
+            result = await evolution_client.connect_instance(instance_name)
+            return JSONResponse(content=result)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whatsapp/instance/{instance_name}/state")
+async def whatsapp_instance_state(instance_name: str):
+    """Devuelve el estado de conexion de una instancia."""
+    try:
+        return JSONResponse(content=await evolution_client.get_connection_state(instance_name))
+    except Exception:
+        return JSONResponse(content={"state": "disconnected"})
+
+
+@app.delete("/api/whatsapp/instance/{instance_name}")
+async def whatsapp_instance_logout(instance_name: str):
+    """Cierra sesion de una instancia."""
+    try:
+        return JSONResponse(content=await evolution_client.logout_instance(instance_name))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whatsapp/instance/{instance_name}/qr-live")
+async def whatsapp_instance_qr_live(instance_name: str):
+    """Pide a Evolution un QR fresco (no usa cache)."""
+    try:
+        result = await evolution_client.connect_instance(instance_name)
+        return JSONResponse(content={
+            "qr": result.get("base64") or (result.get("qrcode") or {}).get("base64") or "",
+            "state": result.get("state") or "qr_pending",
+        })
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": str(e), "qr": "", "state": "error"},
+        )
+
+
+class WhatsAppCheckNumberRequest(BaseModel):
+    instance_name: str
+    phone: str
+
+
+@app.post("/api/whatsapp/contacts/check")
+async def whatsapp_check_number(req: WhatsAppCheckNumberRequest):
+    """Verifica si un numero esta registrado en WhatsApp."""
+    if not req.phone:
+        raise HTTPException(status_code=400, detail="Se requiere phone")
+    try:
+        return JSONResponse(content=await evolution_client.check_number(req.instance_name, req.phone))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whatsapp/groups/{instance_name}")
+async def whatsapp_get_groups(instance_name: str):
+    """Lista los grupos de la instancia."""
+    try:
+        groups = await evolution_client.get_groups(instance_name)
+        return JSONResponse(content=groups or [])
+    except Exception:
+        return JSONResponse(content=[])
+
+
+class WhatsAppJoinGroupRequest(BaseModel):
+    instance_name: str
+    invite_code: str
+
+
+@app.post("/api/whatsapp/groups/join")
+async def whatsapp_join_group(req: WhatsAppJoinGroupRequest):
+    """Une la instancia a un grupo via invite code."""
+    if not req.invite_code:
+        raise HTTPException(status_code=400, detail="Se requiere invite_code")
+    code = req.invite_code.split("/")[-1] if "/" in req.invite_code else req.invite_code
+    try:
+        result = await evolution_client.join_group(req.instance_name, code)
+        return JSONResponse(content={"success": True, "result": result})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class WhatsAppSendRequest(BaseModel):
+    instance_name: str
+    phone: str
+    message: str | None = None
+    media_url: str | None = None
+    caption: str | None = None
+    media_type: str | None = "image"
+
+
+@app.post("/api/whatsapp/send")
+async def whatsapp_send(req: WhatsAppSendRequest):
+    """Envia mensaje de texto o media a un numero."""
+    if not req.phone:
+        raise HTTPException(status_code=400, detail="Se requiere phone")
+    try:
+        if req.media_url:
+            result = await evolution_client.send_media(
+                req.instance_name, req.phone, req.media_url,
+                req.caption or "", req.media_type or "image",
+            )
+            return JSONResponse(content={"success": True, "result": result})
+        elif req.message:
+            result = await evolution_client.send_text(req.instance_name, req.phone, req.message)
+            return JSONResponse(content={"success": True, "result": result})
+        else:
+            raise HTTPException(status_code=400, detail="Se requiere message o media_url")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class WhatsAppSendPollRequest(BaseModel):
+    instance_name: str
+    question: str
+    options: list[str]
+    recipients: list[str]
+
+
+@app.post("/api/whatsapp/polls/send")
+async def whatsapp_polls_send(req: WhatsAppSendPollRequest):
+    """Envia una encuesta a multiples destinatarios con rate limit."""
+    if not req.question or len(req.options) < 2 or not req.recipients:
+        raise HTTPException(status_code=400, detail="Se requiere question, options (min 2) y recipients")
+
+    results = []
+    for i, recipient in enumerate(req.recipients):
+        try:
+            r = await evolution_client.send_poll(req.instance_name, recipient, req.question, req.options)
+            results.append({"recipient": recipient, "success": True, "messageId": (r.get("key") or {}).get("id")})
+        except Exception as e:
+            results.append({"recipient": recipient, "success": False, "error": str(e)})
+        if len(req.recipients) > 1 and i < len(req.recipients) - 1:
+            await asyncio.sleep(3)
+
+    return JSONResponse(content={"success": True, "results": results})
+
+
 # ---- Social Media API ----
 
 @app.get("/api/social/comments")

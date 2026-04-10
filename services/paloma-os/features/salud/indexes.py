@@ -7,6 +7,7 @@ from pymongo import ASCENDING, DESCENDING
 from .alergias.indexes import ensure_allergy_indexes
 from .rag.indexes import ensure_rag_indexes
 from .examenes.indexes import ensure_exam_indexes
+from .wearables.indexes import ensure_wearable_indexes
 
 
 async def ensure_salud_indexes(db) -> None:
@@ -154,3 +155,6 @@ async def ensure_salud_indexes(db) -> None:
 
     # ---- Subsistema Examenes ----
     await ensure_exam_indexes(db)
+
+    # ---- Subsistema Wearables (Apple Watch + Whoop via Terra) ----
+    await ensure_wearable_indexes(db)

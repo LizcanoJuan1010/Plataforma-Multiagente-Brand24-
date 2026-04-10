@@ -6,6 +6,7 @@ import {
   ChevronLeft, ChevronRight, Search, Filter, X, Eye,
   Shield, BookOpen,
 } from "lucide-react";
+import { apiUrl } from "@/lib/apiBase";
 
 /* ─── Types ─── */
 
@@ -71,9 +72,9 @@ export default function MonitoreoLegislativoPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/legal/stats").then(r => r.json()).catch(() => null),
-      fetch("/api/legal/alerts?limit=500").then(r => r.json()).catch(() => []),
-      fetch("/api/legal/norms?limit=100").then(r => r.json()).catch(() => []),
+      fetch(apiUrl("/api/legal/stats")).then(r => r.json()).catch(() => null),
+      fetch(apiUrl("/api/legal/alerts?limit=500")).then(r => r.json()).catch(() => []),
+      fetch(apiUrl("/api/legal/norms?limit=100")).then(r => r.json()).catch(() => []),
     ]).then(([statsData, alertsData, normsData]) => {
       if (statsData) setStats(statsData);
       if (Array.isArray(alertsData)) setAlerts(alertsData);

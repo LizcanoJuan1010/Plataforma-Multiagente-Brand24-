@@ -9,6 +9,7 @@ import { ActivityDetail } from "@/components/neural-center/ActivityDetail";
 import { SchedulerStatus } from "@/components/neural-center/SchedulerStatus";
 import { MonitorPipeline } from "@/components/neural-center/MonitorPipeline";
 import type { TelemetryEvent, DivisionHealth } from "@/types/neural-center";
+import { apiUrl } from "@/lib/apiBase";
 
 /* ───────── constants ───────── */
 
@@ -76,7 +77,7 @@ function useRecentAlerts() {
   const [alerts, setAlerts] = useState<MonitorAlert[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    fetch("/api/monitor/alerts/recent")
+    fetch(apiUrl("/api/monitor/alerts/recent"))
       .then((r) => r.json())
       .then((d) => { setAlerts(Array.isArray(d) ? d : []); setLoading(false); })
       .catch(() => setLoading(false));
@@ -88,7 +89,7 @@ function useMonitorItems() {
   const [items, setItems] = useState<MonitorItem[]>([]);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    fetch("/api/monitor/items?limit=20")
+    fetch(apiUrl("/api/monitor/items?limit=20"))
       .then((r) => r.json())
       .then((d) => { setItems(Array.isArray(d) ? d : []); setLoading(false); })
       .catch(() => setLoading(false));
@@ -99,7 +100,7 @@ function useMonitorItems() {
 function useHealthDivisions() {
   const [divisions, setDivisions] = useState<DivisionHealth[] | null>(null);
   useEffect(() => {
-    fetch("/api/agents/health")
+    fetch(apiUrl("/api/agents/health"))
       .then((r) => r.json())
       .then((d) => setDivisions(d?.divisions ?? null))
       .catch(() => {});

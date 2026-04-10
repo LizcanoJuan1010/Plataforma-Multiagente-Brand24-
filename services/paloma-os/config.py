@@ -317,6 +317,12 @@ WHATSAPP_VERIFY_TOKEN: str = os.getenv("WHATSAPP_VERIFY_TOKEN", "")
 # MCP Servers
 MCP_SERVERS_DIR = BASE_DIR / "mcp_servers"
 
+# Terra API (wearables aggregator: Apple Watch, Whoop, Garmin, Fitbit, Oura)
+# https://docs.tryterra.co — used by Salud360 wearables module.
+TERRA_API_KEY: str = os.getenv("TERRA_API_KEY", "")
+TERRA_DEV_ID: str = os.getenv("TERRA_DEV_ID", "")
+TERRA_WEBHOOK_SECRET: str = os.getenv("TERRA_WEBHOOK_SECRET", "")
+
 
 def validate_config():
     """Valida variables de entorno requeridas al inicio."""

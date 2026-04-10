@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { fetchCommentsAction, saveCommentAction, fetchNotesAction, savePrivateNoteAction } from "@/lib/actions";
 import { RecordInteraction } from "@/lib/dataService";
+import { apiUrl } from "@/lib/apiBase";
 import { toast } from "sonner";
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 
@@ -131,7 +132,7 @@ export function RecordModal({ record }: RecordModalProps) {
     try {
       const prompt = `Analiza al siguiente actor politico de forma concisa y estrategica:\n\nNombre: ${record.name}\nDepartamento: ${record.department}\nPartido: ${record.party || "Sin partido"}\nModulo: ${record.module}\nVotos: ${record.votes}\nEstado: ${record.status}\n${record.review ? `Resena existente: ${record.review}` : ""}\n\nGenera un analisis breve con: perfil politico, posible alineacion, relevancia estrategica para la campana, y recomendaciones de acercamiento.`;
 
-      const res = await fetch("/api/chat", {
+      const res = await fetch(apiUrl("/api/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
+import { apiUrl } from "@/lib/apiBase";
 import {
   Bug,
   X,
@@ -133,7 +134,7 @@ export function BugReportButton() {
         environment: env,
       };
 
-      const res = await fetch(`/api/tickets/report?user=${encodeURIComponent(userName)}`, {
+      const res = await fetch(apiUrl(`/api/tickets/report?user=${encodeURIComponent(userName)}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

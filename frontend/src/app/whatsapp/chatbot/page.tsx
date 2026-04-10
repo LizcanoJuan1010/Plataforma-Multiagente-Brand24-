@@ -6,6 +6,7 @@ import { getInboundMessagesAction, takeOverConversationAction, releaseConversati
 import { useSession } from "next-auth/react";
 import type { ChatbotConversation } from "@/types/whatsapp";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { apiUrl } from "@/lib/apiBase";
 
 export default function ChatbotPage() {
   const { data: session } = useSession();
@@ -57,7 +58,7 @@ export default function ChatbotPage() {
   const loadMessages = async (phone: string) => {
     setSelectedPhone(phone);
     try {
-      const res = await fetch(`/api/whatsapp/chatbot/conversation/${phone}`);
+      const res = await fetch(apiUrl(`/api/whatsapp/chatbot/conversation/${phone}`));
       if (res.ok) {
         const data = await res.json();
         setMessages(Array.isArray(data) ? data : []);

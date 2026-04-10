@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { apiUrl } from "@/lib/apiBase";
 import type {
   TelemetryEvent,
   OrchestratorStats,
@@ -104,7 +105,7 @@ export function useOrchestratorStream(): UseOrchestratorStreamReturn {
 
   // Fetch initial stats + divisions
   useEffect(() => {
-    fetch("/api/orchestrator/stats")
+    fetch(apiUrl("/api/orchestrator/stats"))
       .then((r) => r.json())
       .then((data) => {
         if (data.stats) setStats(data.stats);

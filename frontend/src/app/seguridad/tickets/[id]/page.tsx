@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
+import { apiUrl } from "@/lib/apiBase";
 import {
   Bug,
   ArrowLeft,
@@ -108,7 +109,7 @@ export default function TicketDetailPage() {
 
   const fetchTicket = useCallback(async () => {
     try {
-      const res = await fetch(`/api/tickets/${ticketId}`);
+      const res = await fetch(apiUrl(`/api/tickets/${ticketId}`));
       if (!res.ok) throw new Error("Not found");
       const data = await res.json();
       setTicket(data);
@@ -129,7 +130,7 @@ export default function TicketDetailPage() {
     setShowStatusDropdown(false);
     try {
       const userName = session?.user?.name || session?.user?.email || "admin";
-      const res = await fetch(`/api/tickets/${ticketId}/status?user=${encodeURIComponent(userName)}`, {
+      const res = await fetch(apiUrl(`/api/tickets/${ticketId}/status?user=${encodeURIComponent(userName)}`), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: newStatus }),
@@ -150,7 +151,7 @@ export default function TicketDetailPage() {
     setSubmittingComment(true);
     try {
       const userName = session?.user?.name || session?.user?.email || "admin";
-      const res = await fetch(`/api/tickets/${ticketId}/comments?user=${encodeURIComponent(userName)}`, {
+      const res = await fetch(apiUrl(`/api/tickets/${ticketId}/comments?user=${encodeURIComponent(userName)}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: commentText.trim() }),

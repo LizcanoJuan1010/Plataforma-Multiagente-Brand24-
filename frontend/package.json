@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:capacitor": "cross-env BUILD_TARGET=capacitor next build",
+    "cap:sync": "cross-env BUILD_TARGET=capacitor next build && cap sync",
     "start": "next start",
     "lint": "eslint"
   },

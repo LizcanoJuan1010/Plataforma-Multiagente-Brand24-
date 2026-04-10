@@ -5,6 +5,7 @@ import { Eye, Users, Clock, Link2, Radio, MessageSquare, Search } from "lucide-r
 import { getMonitoredGroupsAction, joinGroupAction } from "@/lib/whatsappActions";
 import { useSession } from "next-auth/react";
 import { toast } from "sonner";
+import { apiUrl } from "@/lib/apiBase";
 
 interface GroupInfo {
   id: string;
@@ -59,7 +60,7 @@ export default function MonitoreoPage() {
 
   const loadGroupMessages = async (groupJid: string) => {
     try {
-      const res = await fetch(`/api/whatsapp/monitor/${encodeURIComponent(groupJid)}`);
+      const res = await fetch(apiUrl(`/api/whatsapp/monitor/${encodeURIComponent(groupJid)}`));
       if (res.ok) {
         const data = await res.json();
         const msgArray = Array.isArray(data) ? data : Array.isArray(data.messages) ? data.messages : [];

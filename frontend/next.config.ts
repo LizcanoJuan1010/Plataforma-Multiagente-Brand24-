@@ -1,8 +1,21 @@
 import type { NextConfig } from "next";
 
+// When BUILD_TARGET=capacitor we produce a fully static SPA bundle in `out/`
+// that Capacitor can wrap into an iOS / Android binary. In that mode there is
+// no Node server at runtime, so:
+//   - rewrites() must be empty (server-only feature, ignored in export)
+//   - next/image must be unoptimized (no image optimizer at runtime)
+//   - API routes & middleware are not executed (must be migrated — see
+//     CAPACITOR_MIGRATION.md at the repo root)
+// In any other mode (dev, normal `next build`) behavior stays exactly as
+// before so the existing web deployment is unaffected.
+const isCapacitorBuild = process.env.BUILD_TARGET === "capacitor";
+
 const nextConfig: NextConfig = {
-  output: "standalone",
+  output: isCapacitorBuild ? "export" : "standalone",
+  trailingSlash: isCapacitorBuild ? true : undefined,
   images: {
+    unoptimized: isCapacitorBuild,
     formats: ["image/webp", "image/avif"],
     minimumCacheTTL: 60 * 60 * 24 * 30,
     remotePatterns: [
@@ -22,6 +35,9 @@ const nextConfig: NextConfig = {
   },
   compress: true,
   async rewrites() {
+    // Rewrites are a server feature and are ignored by `output: "export"`.
+    // Skip them entirely in the Capacitor build to avoid Next.js warnings.
+    if (isCapacitorBuild) return [];
     const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
     return [
       // Condor AI API routes (Next.js route handlers like /api/auth take priority over rewrites)

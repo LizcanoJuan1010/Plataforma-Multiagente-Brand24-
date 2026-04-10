@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { getApiBase } from "@/lib/apiBase";
 
 interface ConnectionResult {
   id: string;
@@ -76,7 +77,7 @@ export async function GET() {
   }
 
   const results: ConnectionResult[] = [];
-  const palomaUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
+  const palomaUrl = getApiBase();
 
   // ═══════════════════════════════════════════════════════
   // BACKEND / INFRAESTRUCTURA

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import type { Division } from "@/types/paloma-os";
+import { apiUrl } from "@/lib/apiBase";
 
 const MAX_RETRIES = 5;
 const RETRY_DELAY_MS = 8000;
@@ -24,7 +25,7 @@ export function useAgents() {
         }
         if (cancelled) return;
         try {
-          const res = await fetch("/api/agents", { signal: AbortSignal.timeout(25000) });
+          const res = await fetch(apiUrl("/api/agents"), { signal: AbortSignal.timeout(25000) });
           if (!res.ok) throw new Error("Backend no disponible");
           const data = await res.json();
           if (!cancelled) {

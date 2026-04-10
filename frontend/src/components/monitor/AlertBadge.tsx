@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Bell, X, ExternalLink, Newspaper, BarChart3, Search } from "lucide-react";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { apiUrl } from "@/lib/apiBase";
 import type { MonitorAlert } from "@/types/whatsapp";
 
 const SOURCE_ICONS: Record<string, typeof Newspaper> = {
@@ -51,7 +52,7 @@ export default function AlertBadge() {
 
   const markAllRead = () => {
     setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
-    fetch("/api/alerts/read-all", { method: "POST" }).catch(() => {});
+    fetch(apiUrl("/api/alerts/read-all"), { method: "POST" }).catch(() => {});
   };
 
   return (

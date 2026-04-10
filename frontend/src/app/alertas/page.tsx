@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { CrisisAlert } from "@/types/whatsapp";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { apiUrl } from "@/lib/apiBase";
 import { CandidateSelector, CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
 import { Users } from "lucide-react";
 
@@ -166,8 +167,8 @@ export default function CentroDeAlertasPage() {
 
   const fetchInitialAlerts = useRef(() => {
     Promise.all([
-      fetch("/api/alerts?limit=100").then(r => r.json()).catch(() => []),
-      fetch("/api/whatsapp/alerts/history").then(r => r.json()).catch(() => []),
+      fetch(apiUrl("/api/alerts?limit=100")).then(r => r.json()).catch(() => []),
+      fetch(apiUrl("/api/whatsapp/alerts/history")).then(r => r.json()).catch(() => []),
     ]).then(([alertsData, waHistory]) => {
       const stored = alertsData.alerts || alertsData;
       if (Array.isArray(stored) && stored.length > 0) {
@@ -250,7 +251,7 @@ export default function CentroDeAlertasPage() {
 
       // Registrar en calendario de contenido para auditoria
       if (full && full !== "Error") {
-        fetch("/api/content/register", {
+        fetch(apiUrl("/api/content/register"), {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             platform: selectedPlatform,
@@ -291,7 +292,7 @@ export default function CentroDeAlertasPage() {
 
       // Registrar guion en calendario de contenido
       if (full && full !== "Error") {
-        fetch("/api/content/register", {
+        fetch(apiUrl("/api/content/register"), {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             platform: "tiktok",

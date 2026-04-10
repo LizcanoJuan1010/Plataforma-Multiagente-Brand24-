@@ -26,6 +26,7 @@ import {
   Info,
 } from "lucide-react";
 import { useExamIngestionQueue } from "@/contexts/ExamIngestionQueueContext";
+import { apiUrl } from "@/lib/apiBase";
 
 interface PacienteOption {
   id: string;
@@ -85,12 +86,10 @@ export default function ExamMassUploadModal({
     const search = async () => {
       setLoadingPacientes(true);
       try {
-        const API =
-          process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/salud";
         const qs = pacienteSearch
           ? `?search=${encodeURIComponent(pacienteSearch)}&limit=10`
           : "?limit=20";
-        const res = await fetch(`${API}/pacientes${qs}`);
+        const res = await fetch(apiUrl(`/api/salud/pacientes${qs}`));
         if (!res.ok) throw new Error("Error");
         const data = await res.json();
         const items = data.items || data || [];

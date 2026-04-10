@@ -34,6 +34,7 @@ import {
   Landmark,
   type LucideIcon,
 } from "lucide-react";
+import { apiUrl } from "@/lib/apiBase";
 
 /* ─── Types ──────────────────────────────────────────── */
 
@@ -146,7 +147,7 @@ function ApiModal({
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch("/api/connections/test", {
+      const res = await fetch(apiUrl("/api/connections/test"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -341,7 +342,7 @@ export function ApiConnections() {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     try {
-      const res = await fetch("/api/connections/status");
+      const res = await fetch(apiUrl("/api/connections/status"));
       const data = await res.json();
       setConnections(data.connections || []);
       setLastCheck(data.timestamp);
@@ -361,13 +362,13 @@ export function ApiConnections() {
     setSaving(true);
     try {
       if (editingApi?.id) {
-        await fetch("/api/connections/custom", {
+        await fetch(apiUrl("/api/connections/custom"), {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: editingApi.id, ...data }),
         });
       } else {
-        await fetch("/api/connections/custom", {
+        await fetch(apiUrl("/api/connections/custom"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
@@ -383,7 +384,7 @@ export function ApiConnections() {
   };
 
   const handleDeleteApi = async (id: string) => {
-    await fetch(`/api/connections/custom?id=${id}`, { method: "DELETE" });
+    await fetch(apiUrl(`/api/connections/custom?id=${id}`), { method: "DELETE" });
     fetchStatus(true);
   };
 

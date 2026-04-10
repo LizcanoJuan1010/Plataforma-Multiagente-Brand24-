@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { Send, Bot, User, FileText, Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { apiUrl } from "@/lib/apiBase";
 
 export default function AsistenteSalud() {
   const [messages, setMessages] = useState<{role: 'user' | 'assistant', content: string}[]>([
@@ -24,7 +25,7 @@ export default function AsistenteSalud() {
     setLoading(true);
 
     try {
-      const res = await fetch("http://localhost:8000/api/chat", {
+      const res = await fetch(apiUrl("/api/chat"), {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({

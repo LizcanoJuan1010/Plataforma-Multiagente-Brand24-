@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { NormalizedPoliticalRecord } from "@/lib/dataMapper";
 import { IAProfile } from "@/types/profiler";
 import { InfluenceGauge } from "./InfluenceGauge";
+import { apiUrl } from "@/lib/apiBase";
 
 interface ProfileCardProps {
   record: NormalizedPoliticalRecord;
@@ -100,7 +101,7 @@ export function ProfileCard({ record, cachedProfile, onClose, onProfileUpdated }
       if (e instanceof Error && e.name === "AbortError") return;
       // Profile might have been saved on backend despite response error — try cache
       try {
-        const cacheRes = await fetch(`/api/profiles/batch?ids=${encodeURIComponent(record.record_id)}`);
+        const cacheRes = await fetch(apiUrl(`/api/profiles/batch?ids=${encodeURIComponent(record.record_id)}`));
         if (cacheRes.ok) {
           const cached = await cacheRes.json();
           const p = cached[record.record_id] as IAProfile | undefined;

@@ -1,14 +1,24 @@
 "use client";
 import React, { useState } from "react";
+import { useSession } from "next-auth/react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
-import { 
-  Activity, Pill, CalendarDays, Stethoscope, Users, 
-  MessageSquareText, Heart, Clock, FileWarning, 
-  Utensils, Droplets, Flame 
+import {
+  Activity, Pill, CalendarDays, Stethoscope, Users,
+  MessageSquareText, Heart, Clock, FileWarning,
+  Utensils, Droplets, Flame, Watch
 } from "lucide-react";
 import Link from "next/link";
+import { useWearableStream } from "@/hooks/useWearableStream";
+import { AlertsPanel } from "@/components/salud/AlertsPanel";
 
 export default function SaludDashboard() {
+  const { data: session } = useSession();
+  const userId = session?.user?.email || "";
+  const { samples, alerts, status, setAlerts } = useWearableStream(userId);
+  const hr = samples["heart_rate"]?.value ?? samples["heart_rate_resting"]?.value ?? null;
+  const bpSys = samples["blood_pressure_systolic"]?.value ?? null;
+  const bpDia = samples["blood_pressure_diastolic"]?.value ?? null;
+
   // Rich Mock Data for the Dashboard Landing
   const upcomingAppointments = [
     { id: 1, doc: "Dr. Carlos G. (Cardiología)", date: "Mañana, 09:00 AM", status: "Confirmada", color: "border-blue-500/50" },
@@ -35,6 +45,7 @@ export default function SaludDashboard() {
   const navCards = [
     { title: "Pacientes", icon: Users, href: "/salud/pacientes", color: "text-blue-500", bg: "bg-blue-500/10 hover:bg-blue-500/20" },
     { title: "IA Médica", icon: MessageSquareText, href: "/salud/asistente", color: "text-emerald-500", bg: "bg-emerald-500/10 hover:bg-emerald-500/20" },
+    { title: "Wearables", icon: Watch, href: "/salud/wearables", color: "text-teal-400", bg: "bg-teal-500/10 hover:bg-teal-500/20" },
     { title: "Exámenes", icon: Activity, href: "/salud/examenes", color: "text-purple-500", bg: "bg-purple-500/10 hover:bg-purple-500/20" },
     { title: "Citas", icon: CalendarDays, href: "/salud/citas", color: "text-orange-500", bg: "bg-orange-500/10 hover:bg-orange-500/20" },
     { title: "Medicinas", icon: Pill, href: "/salud/medicamentos", color: "text-red-500", bg: "bg-red-500/10 hover:bg-red-500/20" },
@@ -43,7 +54,7 @@ export default function SaludDashboard() {
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* HEADER HERO */}
-      <div className="flex justify-between items-center bg-gradient-to-tr from-slate-900 to-[#051f16] p-6 rounded-2xl border border-emerald-900/50 shadow-xl overflow-hidden relative">
+      <div className="flex justify-between items-start bg-gradient-to-tr from-slate-900 to-[#051f16] p-6 rounded-2xl border border-emerald-900/50 shadow-xl overflow-hidden relative">
         <div className="relative z-10">
           <h1 className="text-3xl font-black bg-clip-text text-transparent bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-300">
             Salud360 Integral
@@ -51,18 +62,30 @@ export default function SaludDashboard() {
           <p className="text-emerald-200/70 mt-2 font-medium">Panel de control unificado: Clínico, Físico y Nutricional.</p>
           <div className="flex items-center gap-4 mt-4 text-xs font-semibold">
             <span className="flex items-center gap-1.5 bg-rose-500/20 text-rose-300 px-3 py-1.5 rounded-full border border-rose-500/30">
-              <Heart size={14} className="animate-pulse" /> Ritmo: 72 bpm
+              <Heart size={14} className={status === "open" ? "animate-pulse" : ""} />
+              Ritmo: {hr !== null ? `${Math.round(hr)} bpm` : "—"}
             </span>
             <span className="flex items-center gap-1.5 bg-blue-500/20 text-blue-300 px-3 py-1.5 rounded-full border border-blue-500/30">
-              <Activity size={14} /> Presión: 118/76
+              <Activity size={14} />
+              Presión: {bpSys !== null && bpDia !== null ? `${Math.round(bpSys)}/${Math.round(bpDia)}` : "—"}
             </span>
+            {status === "open" && (
+              <span className="flex items-center gap-1.5 text-[10px] text-emerald-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" /> live
+              </span>
+            )}
           </div>
+        </div>
+        <div className="relative z-10 flex items-center gap-3">
+          {userId && (
+            <AlertsPanel userId={userId} liveAlerts={alerts} setLiveAlerts={setAlerts} />
+          )}
         </div>
         <Stethoscope className="w-24 h-24 text-emerald-500/20 absolute -right-4 -bottom-4 transform rotate-12" />
       </div>
 
       {/* QUICK NAV HORIZONTAL */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
         {navCards.map((item, idx) => {
           const Icon = item.icon;
           return (

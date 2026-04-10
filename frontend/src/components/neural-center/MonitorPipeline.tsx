@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Rss, Filter, Brain, Bell, Loader2, ArrowRight } from "lucide-react";
+import { apiUrl } from "@/lib/apiBase";
 
 interface MonitorStatus {
   total_items: number;
@@ -42,7 +43,7 @@ export function MonitorPipeline() {
 
   useEffect(() => {
     const fetchStatus = () => {
-      fetch("/api/monitor/status")
+      fetch(apiUrl("/api/monitor/status"))
         .then((r) => r.json())
         .then((data) => {
           setStatus(data);

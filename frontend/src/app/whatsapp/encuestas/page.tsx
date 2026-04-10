@@ -5,6 +5,7 @@ import { BarChart3, Plus, Send, Users, Clock, CheckCircle2, X } from "lucide-rea
 import { createPollAction, getPollResultsAction } from "@/lib/whatsappActions";
 import { toast } from "sonner";
 import type { PollResult } from "@/types/whatsapp";
+import { apiUrl } from "@/lib/apiBase";
 
 export default function EncuestasPage() {
   const [showCreator, setShowCreator] = useState(false);
@@ -27,7 +28,7 @@ export default function EncuestasPage() {
 
   const loadPolls = async () => {
     try {
-      const res = await fetch("/api/whatsapp/polls");
+      const res = await fetch(apiUrl("/api/whatsapp/polls"));
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) setPolls(data);

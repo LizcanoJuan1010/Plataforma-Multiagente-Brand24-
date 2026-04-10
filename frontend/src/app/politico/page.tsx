@@ -5,6 +5,7 @@ import { PageTransition } from "@/components/motion/PageTransition";
 import { AnimatedCard } from "@/components/motion/AnimatedCard";
 import { CampaignCountdown } from "@/components/dashboard/CampaignCountdown";
 import { DashboardActions, OmissionsReportButton } from "@/components/dashboard/DashboardActions";
+import { getApiBase } from "@/lib/apiBase";
 
 // Forzar renderizado dinamico (datos de Google Sheets no disponibles durante build)
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export default async function PoliticoDashboardPage() {
 
   // Fetch real alerts from Condor AI
   try {
-    const palomaUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
+    const palomaUrl = getApiBase();
     const res = await fetch(`${palomaUrl}/api/alerts?limit=50`, { cache: "no-store" });
     if (res.ok) {
       const alerts = await res.json();

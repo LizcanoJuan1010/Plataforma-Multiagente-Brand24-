@@ -5,6 +5,7 @@ import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, Pa
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { SmartSearch } from "./SmartSearch";
+import { apiUrl } from "@/lib/apiBase";
 
 interface Alert {
   id: string;
@@ -82,7 +83,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
   const fetchAlerts = useCallback(async () => {
     try {
-      const res = await fetch("/api/alerts?limit=30");
+      const res = await fetch(apiUrl("/api/alerts?limit=30"));
       if (!res.ok) return;
       const data = await res.json();
       const alertList: Alert[] = (Array.isArray(data) ? data : data.alerts || []).map((a: Record<string, unknown>) => ({
@@ -125,7 +126,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
   const markAllRead = async () => {
     try {
-      await fetch("/api/alerts/read-all", { method: "POST" });
+      await fetch(apiUrl("/api/alerts/read-all"), { method: "POST" });
       setAlerts(prev => prev.map(a => ({ ...a, read: true })));
       setUnreadCount(0);
     } catch {}
@@ -133,7 +134,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
   const dismissAlert = async (id: string) => {
     try {
-      await fetch(`/api/alerts/${id}`, { method: "DELETE" });
+      await fetch(apiUrl(`/api/alerts/${id}`), { method: "DELETE" });
       setAlerts(prev => prev.filter(a => a.id !== id));
       setUnreadCount(prev => Math.max(0, prev - 1));
     } catch {}

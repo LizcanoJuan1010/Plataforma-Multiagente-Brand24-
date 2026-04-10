@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import { apiUrl } from "@/lib/apiBase";
 import {
   Plus,
   Trash2,
@@ -265,7 +266,7 @@ function ServerModal({
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch("/api/mcp-servers/test", {
+      const res = await fetch(apiUrl("/api/mcp-servers/test"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ command, args: argsText.split(/\s+/).filter(Boolean) }),
@@ -431,7 +432,7 @@ export function McpServers() {
 
   const fetchServers = useCallback(async () => {
     try {
-      const res = await fetch("/api/mcp-servers");
+      const res = await fetch(apiUrl("/api/mcp-servers"));
       const data = await res.json();
       setServers(data.servers || []);
     } catch {
@@ -445,7 +446,7 @@ export function McpServers() {
   }, [fetchServers]);
 
   const handleAdd = async (data: { name: string; description: string; command: string; args: string[]; env: Record<string, string> }) => {
-    await fetch("/api/mcp-servers", {
+    await fetch(apiUrl("/api/mcp-servers"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -457,7 +458,7 @@ export function McpServers() {
 
   const handleUpdate = async (data: { name: string; description: string; command: string; args: string[]; env: Record<string, string> }) => {
     if (!editServer) return;
-    await fetch("/api/mcp-servers", {
+    await fetch(apiUrl("/api/mcp-servers"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: editServer.id, ...data }),
@@ -468,13 +469,13 @@ export function McpServers() {
   };
 
   const handleDelete = async (id: string) => {
-    await fetch(`/api/mcp-servers?id=${id}`, { method: "DELETE" });
+    await fetch(apiUrl(`/api/mcp-servers?id=${id}`), { method: "DELETE" });
     fetchServers();
   };
 
   const handleToggle = async (server: McpServer) => {
     const newStatus = server.status === "active" ? "inactive" : "active";
-    await fetch("/api/mcp-servers", {
+    await fetch(apiUrl("/api/mcp-servers"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: server.id, status: newStatus, lastPing: new Date().toISOString() }),

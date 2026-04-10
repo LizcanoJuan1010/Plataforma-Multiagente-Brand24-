@@ -37,6 +37,11 @@ from .rag.router import router as rag_router
 from .examenes.router import router as examenes_router
 from .examenes.router import patient_router as examenes_patient_router
 from .examenes.router import citas_router as examenes_citas_router
+from .wearables.router import (
+    router as wearables_router,
+    groups_router as wearables_groups_router,
+    alerts_router as wearables_alerts_router,
+)
 
 router = APIRouter()
 router.include_router(alergias_router)
@@ -44,6 +49,9 @@ router.include_router(rag_router)
 router.include_router(examenes_router)
 router.include_router(examenes_patient_router)
 router.include_router(examenes_citas_router)
+router.include_router(wearables_router)
+router.include_router(wearables_groups_router)
+router.include_router(wearables_alerts_router)
 
 
 # ---------------------------------------------------------------------------

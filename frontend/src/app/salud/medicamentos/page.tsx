@@ -2,12 +2,13 @@
 import React, { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Pill, Filter, CheckCircle2, Clock } from "lucide-react";
+import { apiUrl } from "@/lib/apiBase";
 
 export default function MedicamentosDashboard() {
   const [meds, setMeds] = useState<any[]>([]);
 
   useEffect(() => {
-    fetch("http://localhost:8000/api/salud/medications")
+    fetch(apiUrl("/api/salud/medications"))
       .then(r => r.json())
       .then(data => {
         if(Array.isArray(data)) setMeds(data);

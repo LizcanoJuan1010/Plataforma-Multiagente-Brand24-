@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { X, Clock, Cpu, AlertTriangle, CheckCircle, Loader2 } from "lucide-react";
 import type { TelemetryEvent, Activity } from "@/types/neural-center";
+import { apiUrl } from "@/lib/apiBase";
 
 const STATUS_CONFIG = {
   running: { icon: Loader2, color: "text-blue-400", bg: "bg-blue-500/20", label: "En curso" },
@@ -47,7 +48,7 @@ export function ActivityDetail({ event, onClose }: ActivityDetailProps) {
       return;
     }
     setLoading(true);
-    fetch(`/api/activity/${event.activity_id}`)
+    fetch(apiUrl(`/api/activity/${event.activity_id}`))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => setActivity(data))
       .catch(() => setActivity(null))

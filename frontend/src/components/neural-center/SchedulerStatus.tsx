@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { Calendar, CheckCircle, XCircle, Clock, Loader2 } from "lucide-react";
 import type { Activity, SchedulerJob } from "@/types/neural-center";
+import { apiUrl } from "@/lib/apiBase";
 
 const JOB_LABELS: Record<string, string> = {
   daily_brief: "Briefing Diario",
@@ -46,8 +47,8 @@ export function SchedulerStatus() {
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/scheduler/status").then((r) => r.json()).catch(() => ({})),
-      fetch("/api/scheduler/history?limit=10").then((r) => r.json()).catch(() => []),
+      fetch(apiUrl("/api/scheduler/status")).then((r) => r.json()).catch(() => ({})),
+      fetch(apiUrl("/api/scheduler/history?limit=10")).then((r) => r.json()).catch(() => []),
     ]).then(([statusData, historyData]) => {
       setJobs(statusData.jobs ?? []);
       setDaysToElection(statusData.days_to_election ?? null);

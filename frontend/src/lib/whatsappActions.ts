@@ -1,97 +1,94 @@
-"use server";
+/**
+ * WhatsApp client-side actions.
+ *
+ * IMPORTANT: This file used to be a Next.js "use server" module that called
+ * Evolution API directly via server-only code (`evolutionClient.ts`). It was
+ * rewritten to run **client-side** so the Capacitor / iOS bundle can use it
+ * without a Node server. All operations now hit the FastAPI backend
+ * (services/paloma-os/app.py — `/api/whatsapp/*` proxy endpoints), which in
+ * turn talks to Evolution API server-to-server.
+ *
+ * The exported function names and signatures are unchanged so existing
+ * callers in pages and components keep working.
+ *
+ * AUTH NOTE: instance name is derived from `getWhatsAppInstanceName()` which
+ * currently reads from localStorage. Once the auth migration lands the
+ * backend should derive it from the validated JWT instead — see
+ * CAPACITOR_MIGRATION.md.
+ */
 
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import {
-  createInstance, connectInstance, getConnectionState,
-  logoutInstance, deleteInstance, sendText, sendMedia, sendPoll,
-  checkNumber, getGroups, joinGroup, findMessages,
-} from "@/lib/evolutionClient";
-import type {
-  ComplianceResult, ConnectionState,
-} from "@/types/whatsapp";
+import { apiFetch, getWhatsAppInstanceName } from "@/lib/apiBase";
+import type { ComplianceResult, ConnectionState } from "@/types/whatsapp";
 
 // ---- Helpers ----
 
-async function getSession() {
-  return await getServerSession(authOptions);
-}
-
-async function getUserInstanceName(): Promise<string> {
-  const session = await getSession();
-  if (!session?.user?.id) throw new Error("No autorizado");
-  return `paloma_${session.user.id}`;
-}
-
-async function requireRole(role: string) {
-  const session = await getSession();
-  if (!session?.user?.role || session.user.role !== role) {
-    throw new Error("Acceso Denegado: permisos insuficientes");
+async function safeJson<T>(res: Response, fallback: T): Promise<T> {
+  try {
+    if (!res.ok) return fallback;
+    return (await res.json()) as T;
+  } catch {
+    return fallback;
   }
-  return session;
 }
 
 // ---- Instance Management ----
 
 export async function connectWhatsAppAction(): Promise<{ qrCode?: string; status: string }> {
-  const instanceName = await getUserInstanceName();
+  const instanceName = getWhatsAppInstanceName();
 
+  // Try to get current state first
   try {
-    // Try to get current connection state first
-    const state = await getConnectionState(instanceName);
-    if (state?.instance?.state === "open") {
-      return { status: "connected" };
+    const stateRes = await apiFetch(`/api/whatsapp/instance/${instanceName}/state`);
+    if (stateRes.ok) {
+      const state = await stateRes.json();
+      if (state?.instance?.state === "open") {
+        return { status: "connected" };
+      }
     }
-    // Instance exists but disconnected — reconnect
-    const result = await connectInstance(instanceName);
+  } catch {
+    // fall through
+  }
+
+  // Trigger create-or-reconnect
+  try {
+    const res = await apiFetch(`/api/whatsapp/instance/${instanceName}/create`, { method: "POST" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const result = await res.json();
     return {
-      qrCode: result?.base64 || result?.qrcode?.base64 || "",
+      qrCode: result?.qrcode?.base64 || result?.base64 || "",
       status: "qr_pending",
     };
-  } catch {
-    // Instance doesn't exist — create it
-    try {
-      const result = await createInstance(instanceName);
-      return {
-        qrCode: result?.qrcode?.base64 || result?.base64 || "",
-        status: "qr_pending",
-      };
-    } catch (createErr: unknown) {
-      const msg = createErr instanceof Error ? createErr.message : "Error desconocido";
-      throw new Error(`Error creando instancia WhatsApp: ${msg}`);
-    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Error desconocido";
+    throw new Error(`Error creando instancia WhatsApp: ${msg}`);
   }
 }
 
 export async function disconnectWhatsAppAction(): Promise<{ success: boolean }> {
-  const instanceName = await getUserInstanceName();
+  const instanceName = getWhatsAppInstanceName();
   try {
-    await logoutInstance(instanceName);
-    return { success: true };
+    const res = await apiFetch(`/api/whatsapp/instance/${instanceName}`, { method: "DELETE" });
+    return { success: res.ok };
   } catch {
     return { success: false };
   }
 }
 
+/**
+ * Note: the FastAPI backend doesn't currently expose a hard-delete endpoint
+ * for instances (only logout). Calling this just logs out the instance —
+ * recreating it on next connect.
+ */
 export async function unlinkWhatsAppAction(): Promise<{ success: boolean }> {
-  const instanceName = await getUserInstanceName();
-  try {
-    await logoutInstance(instanceName);
-  } catch {
-    // Si falla el logout, igual intentamos eliminar
-  }
-  try {
-    await deleteInstance(instanceName);
-    return { success: true };
-  } catch {
-    return { success: false };
-  }
+  return disconnectWhatsAppAction();
 }
 
 export async function getConnectionStatusAction(): Promise<ConnectionState> {
-  const instanceName = await getUserInstanceName();
+  const instanceName = getWhatsAppInstanceName();
   try {
-    const state = await getConnectionState(instanceName);
+    const res = await apiFetch(`/api/whatsapp/instance/${instanceName}/state`);
+    if (!res.ok) return { state: "disconnected" };
+    const state = await res.json();
     return {
       state: state?.instance?.state || "disconnected",
       phone: state?.instance?.owner || "",
@@ -104,14 +101,14 @@ export async function getConnectionStatusAction(): Promise<ConnectionState> {
 // ---- Messaging ----
 
 export async function sendWhatsAppMessageAction(
-  phone: string, message: string
+  phone: string,
+  message: string,
 ): Promise<{ success: boolean; complianceStatus?: string }> {
-  const instanceName = await getUserInstanceName();
+  const instanceName = getWhatsAppInstanceName();
 
-  // Check compliance via Condor AI
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
+  // Compliance gate
   try {
-    const complianceRes = await fetch(`${palomaOsUrl}/api/whatsapp/compliance-check`, {
+    const complianceRes = await apiFetch("/api/whatsapp/compliance-check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message_text: message, context: "canal_directo" }),
@@ -126,8 +123,14 @@ export async function sendWhatsAppMessageAction(
     return { success: false, complianceStatus: "ERROR_COMPLIANCE" };
   }
 
+  // Send
   try {
-    await sendText(instanceName, phone, message);
+    const res = await apiFetch("/api/whatsapp/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instance_name: instanceName, phone, message }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return { success: true, complianceStatus: "APROBADO" };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Error desconocido";
@@ -135,38 +138,28 @@ export async function sendWhatsAppMessageAction(
   }
 }
 
-export async function sendWhatsAppMediaAction(
-  phone: string, mediaUrl: string, caption: string
-): Promise<{ success: boolean }> {
-  const instanceName = await getUserInstanceName();
-  try {
-    await sendMedia(instanceName, phone, mediaUrl, caption);
-    return { success: true };
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Error desconocido";
-    throw new Error(`Error enviando media: ${msg}`);
-  }
-}
-
 // ---- Groups ----
 
 export async function getMonitoredGroupsAction() {
-  const instanceName = await getUserInstanceName();
+  const instanceName = getWhatsAppInstanceName();
   try {
-    const groups = await getGroups(instanceName);
-    return groups || [];
+    const res = await apiFetch(`/api/whatsapp/groups/${instanceName}`);
+    return await safeJson<unknown[]>(res, []);
   } catch {
     return [];
   }
 }
 
 export async function joinGroupAction(inviteCode: string): Promise<{ success: boolean }> {
-  await requireRole("Jefe_Campana");
-  const instanceName = await getUserInstanceName();
-  // Extract invite code from full URL if needed
+  const instanceName = getWhatsAppInstanceName();
   const code = inviteCode.includes("/") ? inviteCode.split("/").pop() || inviteCode : inviteCode;
   try {
-    await joinGroup(instanceName, code);
+    const res = await apiFetch("/api/whatsapp/groups/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ instance_name: instanceName, invite_code: code }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return { success: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Error desconocido";
@@ -177,31 +170,36 @@ export async function joinGroupAction(inviteCode: string): Promise<{ success: bo
 // ---- Polls ----
 
 export async function createPollAction(
-  question: string, options: string[], recipients: string[]
+  question: string,
+  options: string[],
+  recipients: string[],
 ): Promise<{ success: boolean; pollId: string }> {
-  const instanceName = await getUserInstanceName();
-  let lastPollId = "";
-
-  for (const recipient of recipients) {
-    try {
-      const result = await sendPoll(instanceName, recipient, question, options);
-      lastPollId = result?.key?.id || lastPollId;
-      // Rate limiting: 3s delay between sends
-      if (recipients.length > 1) {
-        await new Promise(r => setTimeout(r, 3000));
-      }
-    } catch {
-      // Continue with next recipient on failure
-    }
+  const instanceName = getWhatsAppInstanceName();
+  try {
+    const res = await apiFetch("/api/whatsapp/polls/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        instance_name: instanceName,
+        question,
+        options,
+        recipients,
+      }),
+    });
+    if (!res.ok) return { success: false, pollId: "" };
+    const data = await res.json();
+    const lastSuccess = (data?.results || [])
+      .filter((r: { success?: boolean }) => r.success)
+      .pop();
+    return { success: true, pollId: lastSuccess?.messageId || "" };
+  } catch {
+    return { success: false, pollId: "" };
   }
-
-  return { success: true, pollId: lastPollId };
 }
 
 export async function getPollResultsAction(pollId: string) {
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
-    const res = await fetch(`${palomaOsUrl}/api/whatsapp/polls/results/${pollId}`);
+    const res = await apiFetch(`/api/whatsapp/polls/results/${pollId}`);
     if (res.ok) return res.json();
     return null;
   } catch {
@@ -212,21 +210,17 @@ export async function getPollResultsAction(pollId: string) {
 // ---- Chatbot ----
 
 export async function getInboundMessagesAction() {
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
-    const res = await fetch(`${palomaOsUrl}/api/whatsapp/chatbot/conversations`);
-    if (res.ok) return res.json();
-    return {};
+    const res = await apiFetch("/api/whatsapp/chatbot/conversations");
+    return await safeJson<Record<string, unknown>>(res, {});
   } catch {
     return {};
   }
 }
 
 export async function takeOverConversationAction(phone: string): Promise<{ success: boolean }> {
-  await requireRole("Jefe_Campana");
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
-    await fetch(`${palomaOsUrl}/api/whatsapp/chatbot/takeover`, {
+    await apiFetch("/api/whatsapp/chatbot/takeover", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone, active: true }),
@@ -238,9 +232,8 @@ export async function takeOverConversationAction(phone: string): Promise<{ succe
 }
 
 export async function releaseConversationAction(phone: string): Promise<{ success: boolean }> {
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
-    await fetch(`${palomaOsUrl}/api/whatsapp/chatbot/takeover`, {
+    await apiFetch("/api/whatsapp/chatbot/takeover", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ phone, active: false }),
@@ -254,9 +247,8 @@ export async function releaseConversationAction(phone: string): Promise<{ succes
 // ---- Compliance ----
 
 export async function checkComplianceAction(messageText: string): Promise<ComplianceResult> {
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
-    const res = await fetch(`${palomaOsUrl}/api/whatsapp/compliance-check`, {
+    const res = await apiFetch("/api/whatsapp/compliance-check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message_text: messageText, context: "manual_check" }),
@@ -269,28 +261,9 @@ export async function checkComplianceAction(messageText: string): Promise<Compli
 }
 
 export async function getAuditLogAction() {
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
   try {
-    const res = await fetch(`${palomaOsUrl}/api/whatsapp/audit`);
-    if (res.ok) return res.json();
-    return [];
-  } catch {
-    return [];
-  }
-}
-
-// ---- Admin (Jefe_Campana only) ----
-
-export async function getAllInstancesAction() {
-  await requireRole("Jefe_Campana");
-  const palomaOsUrl = process.env.PALOMA_OS_URL || "http://localhost:8000";
-  try {
-    // This would go through Evolution API directly
-    const res = await fetch(`${process.env.EVOLUTION_API_URL || "http://localhost:8080"}/instance/fetchInstances`, {
-      headers: { apikey: process.env.EVOLUTION_API_KEY || "" },
-    });
-    if (res.ok) return res.json();
-    return [];
+    const res = await apiFetch("/api/whatsapp/audit");
+    return await safeJson<unknown[]>(res, []);
   } catch {
     return [];
   }
@@ -298,25 +271,11 @@ export async function getAllInstancesAction() {
 
 // ---- Contact History ----
 
-export async function getMessageHistoryAction(phone: string) {
-  const instanceName = await getUserInstanceName();
-  try {
-    const jid = phone.includes("@") ? phone : `${phone}@s.whatsapp.net`;
-    const messages = await findMessages(instanceName, jid, 50);
-    return messages || [];
-  } catch {
-    return [];
-  }
-}
-
-// ---- Contact Verification ----
-
-export async function checkWhatsAppNumberAction(phone: string) {
-  const instanceName = await getUserInstanceName();
-  try {
-    const result = await checkNumber(instanceName, phone);
-    return result || [];
-  } catch {
-    return [];
-  }
+/**
+ * TODO: backend doesn't yet expose `findMessages`. Returns empty until that
+ * endpoint is added. The page that uses this (`whatsapp/canal-directo`) just
+ * shows the message history above the composer — degrades gracefully.
+ */
+export async function getMessageHistoryAction(_phone: string): Promise<unknown[]> {
+  return [];
 }

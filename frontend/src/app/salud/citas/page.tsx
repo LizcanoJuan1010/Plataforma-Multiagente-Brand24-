@@ -2,12 +2,13 @@
 import React, { useState, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { CalendarDays, Clock, MapPin, Plus } from "lucide-react";
+import { apiUrl } from "@/lib/apiBase";
 
 export default function CitasDashboard() {
   const [appointments, setAppointments] = useState<any[]>([]);
 
   useEffect(() => {
-    fetch("http://localhost:8000/api/salud/appointments")
+    fetch(apiUrl("/api/salud/appointments"))
       .then(r => r.json())
       .then(data => {
         if(Array.isArray(data)) setAppointments(data);

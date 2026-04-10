@@ -6,6 +6,7 @@ import {
   Youtube, Facebook, Video, FileText, ExternalLink, X,
   Clock, Check, Loader2, AlertTriangle,
 } from "lucide-react";
+import { apiUrl } from "@/lib/apiBase";
 
 /* ─── Types ─── */
 
@@ -72,7 +73,7 @@ export default function ContenidoPage() {
 
   const fetchData = useCallback(async () => {
     try {
-      const res = await fetch("/api/content/drafts?limit=500");
+      const res = await fetch(apiUrl("/api/content/drafts?limit=500"));
       if (res.ok) {
         const data = await res.json();
         setEntries(Array.isArray(data) ? data : data.items || []);

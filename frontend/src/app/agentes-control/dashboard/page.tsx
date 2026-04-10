@@ -12,8 +12,9 @@ import { ContractDetailModal } from "@/components/agentes-control/ContractDetail
 import type { FiscalStats, FiscalAlert, FiscalContract, AnomalyAnalysis } from "@/types/fiscal";
 import type { CrisisAlert } from "@/types/whatsapp";
 import Link from "next/link";
+import { apiUrl, getApiBase } from "@/lib/apiBase";
 
-const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
+const PALOMA_OS_URL = getApiBase();
 
 /* ─── Helpers ─── */
 
@@ -142,7 +143,7 @@ export default function ControlFiscalDashboard() {
       fetch(`${PALOMA_OS_URL}/api/fiscal/contracts?days=7&limit=500`).then(r => r.json()).catch(() => []),
       fetch(`${PALOMA_OS_URL}/api/fiscal/alerts?days=7&limit=30`).then(r => r.json()).catch(() => []),
       fetch(`${PALOMA_OS_URL}/api/fiscal/anomalies?days=7&limit=30`).then(r => r.json()).catch(() => null),
-      fetch(`/api/alerts?limit=50`).then(r => r.json()).catch(() => []),
+      fetch(apiUrl(`/api/alerts?limit=50`)).then(r => r.json()).catch(() => []),
     ]).then(([statsData, contractsData, alertsData, anomalyData, generalData]) => {
       if (statsData) setStats(statsData);
       if (Array.isArray(contractsData)) setContracts(contractsData);

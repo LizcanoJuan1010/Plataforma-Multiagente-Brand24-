@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { apiUrl } from "@/lib/apiBase";
 import {
   AlertTriangle,
   Video,
@@ -263,9 +264,9 @@ export default function VideoStrategyPage() {
   const fetchData = useCallback(async () => {
     try {
       const [briefsRes, planRes, statsRes, genRes, charsRes, camRes, styleRes, voiceRes] = await Promise.all([
-        fetch("/api/video/briefs?limit=100"), fetch("/api/video/weekly-plan"), fetch("/api/video/stats"),
-        fetch("/api/video/generations?limit=50"), fetch("/api/video/characters"), fetch("/api/video/camera-presets"),
-        fetch("/api/video/visual-styles"), fetch("/api/video/voice-presets"),
+        fetch(apiUrl("/api/video/briefs?limit=100")), fetch(apiUrl("/api/video/weekly-plan")), fetch(apiUrl("/api/video/stats")),
+        fetch(apiUrl("/api/video/generations?limit=50")), fetch(apiUrl("/api/video/characters")), fetch(apiUrl("/api/video/camera-presets")),
+        fetch(apiUrl("/api/video/visual-styles")), fetch(apiUrl("/api/video/voice-presets")),
       ]);
       if (briefsRes.ok) {
         const data = await briefsRes.json();
@@ -274,7 +275,7 @@ export default function VideoStrategyPage() {
         const tasksMap: Record<string, GenerationTask> = {};
         await Promise.all(briefsList.map(async (b) => {
           try {
-            const res = await fetch(`/api/video/briefs/${b.id}/generations`);
+            const res = await fetch(apiUrl(`/api/video/briefs/${b.id}/generations`));
             if (res.ok) { const tasks: GenerationTask[] = await res.json(); if (tasks.length > 0) tasksMap[b.id] = tasks[0]; }
           } catch { /* ignore */ }
         }));
@@ -325,19 +326,19 @@ export default function VideoStrategyPage() {
 
   const handleApprove = async (briefId: string) => {
     setActionLoading((p) => ({ ...p, [briefId]: "approving" }));
-    try { const res = await fetch(`/api/video/briefs/${briefId}/approve`, { method: "POST" }); if (res.ok) { setBriefs((p) => p.map((b) => b.id === briefId ? { ...b, status: "approved" } : b)); fetchData(); } }
+    try { const res = await fetch(apiUrl(`/api/video/briefs/${briefId}/approve`), { method: "POST" }); if (res.ok) { setBriefs((p) => p.map((b) => b.id === briefId ? { ...b, status: "approved" } : b)); fetchData(); } }
     catch { /* ignore */ } finally { setActionLoading((p) => { const n = { ...p }; delete n[briefId]; return n; }); }
   };
 
   const handleReject = async (briefId: string) => {
     setActionLoading((p) => ({ ...p, [briefId]: "rejecting" }));
-    try { const res = await fetch(`/api/video/briefs/${briefId}/reject`, { method: "POST" }); if (res.ok) { setBriefs((p) => p.map((b) => b.id === briefId ? { ...b, status: "rejected" } : b)); fetchData(); } }
+    try { const res = await fetch(apiUrl(`/api/video/briefs/${briefId}/reject`), { method: "POST" }); if (res.ok) { setBriefs((p) => p.map((b) => b.id === briefId ? { ...b, status: "rejected" } : b)); fetchData(); } }
     catch { /* ignore */ } finally { setActionLoading((p) => { const n = { ...p }; delete n[briefId]; return n; }); }
   };
 
   const handleDelete = async (briefId: string) => {
     setActionLoading((p) => ({ ...p, [briefId]: "deleting" }));
-    try { const res = await fetch(`/api/video/briefs/${briefId}`, { method: "DELETE" }); if (res.ok) { setBriefs((p) => p.filter((b) => b.id !== briefId)); fetchData(); } }
+    try { const res = await fetch(apiUrl(`/api/video/briefs/${briefId}`), { method: "DELETE" }); if (res.ok) { setBriefs((p) => p.filter((b) => b.id !== briefId)); fetchData(); } }
     catch { /* ignore */ } finally { setActionLoading((p) => { const n = { ...p }; delete n[briefId]; return n; }); }
   };
 
@@ -345,7 +346,7 @@ export default function VideoStrategyPage() {
     setGenerationTasks((p) => ({ ...p, [briefId]: { id: "", brief_id: briefId, status: "pending", created_at: new Date().toISOString() } }));
     setGenerationProgress((p) => ({ ...p, [briefId]: "Iniciando generacion con Higgsfield AI..." }));
     try {
-      const res = await fetch("/api/video/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief_id: briefId }) });
+      const res = await fetch(apiUrl("/api/video/generate"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brief_id: briefId }) });
       if (res.ok) { const data = await res.json(); setGenerationTasks((p) => ({ ...p, [briefId]: { ...p[briefId], id: data.task_id, status: "processing" } })); }
       else { const err = await res.json().catch(() => ({ detail: "Error desconocido" })); setGenerationTasks((p) => ({ ...p, [briefId]: { ...p[briefId], status: "error", error_message: err.detail } })); setGenerationProgress((p) => { const n = { ...p }; delete n[briefId]; return n; }); }
     } catch { setGenerationTasks((p) => ({ ...p, [briefId]: { ...p[briefId], status: "error", error_message: "Error de conexion" } })); setGenerationProgress((p) => { const n = { ...p }; delete n[briefId]; return n; }); }
@@ -356,7 +357,7 @@ export default function VideoStrategyPage() {
     if (!formData.topic.trim()) return;
     setCreating(true);
     try {
-      const res = await fetch("/api/video/briefs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(formData) });
+      const res = await fetch(apiUrl("/api/video/briefs"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(formData) });
       if (res.ok) {
         const newBrief = await res.json();
         setBriefs((p) => [newBrief, ...p].slice(0, 101));
@@ -371,21 +372,21 @@ export default function VideoStrategyPage() {
   const handleAddFeedback = async (briefId: string) => {
     if (!feedbackText.trim()) return;
     try {
-      const res = await fetch(`/api/video/briefs/${briefId}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: feedbackText }) });
+      const res = await fetch(apiUrl(`/api/video/briefs/${briefId}/feedback`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ feedback: feedbackText }) });
       if (res.ok) { setFeedbackText(""); fetchData(); }
     } catch { /* ignore */ }
   };
 
   const handleUpdateBrief = async (briefId: string, updates: Record<string, unknown>) => {
     try {
-      const res = await fetch(`/api/video/briefs/${briefId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) });
+      const res = await fetch(apiUrl(`/api/video/briefs/${briefId}`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) });
       if (res.ok) { const updated = await res.json(); setBriefs((p) => p.map((b) => b.id === briefId ? updated : b)); }
     } catch { /* ignore */ }
   };
 
   const handleUploadReference = async (briefId: string, file: File) => {
     setUploadingRef(true);
-    try { const fd = new FormData(); fd.append("file", file); const res = await fetch(`/api/video/briefs/${briefId}/upload-reference`, { method: "POST", body: fd }); if (res.ok) fetchData(); }
+    try { const fd = new FormData(); fd.append("file", file); const res = await fetch(apiUrl(`/api/video/briefs/${briefId}/upload-reference`), { method: "POST", body: fd }); if (res.ok) fetchData(); }
     catch { /* ignore */ } finally { setUploadingRef(false); }
   };
 

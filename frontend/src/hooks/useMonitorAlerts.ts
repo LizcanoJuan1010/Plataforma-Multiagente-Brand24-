@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { apiUrl } from "@/lib/apiBase";
 import type { MonitorAlert } from "@/types/whatsapp";
 
 interface UseMonitorAlertsReturn {
@@ -42,12 +43,12 @@ export function useMonitorAlerts(): UseMonitorAlertsReturn {
     setAlerts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, read: true } : a))
     );
-    fetch(`/api/alerts/${id}/read`, { method: "PATCH" }).catch(() => {});
+    fetch(apiUrl(`/api/alerts/${id}/read`), { method: "PATCH" }).catch(() => {});
   }, []);
 
   const markAllRead = useCallback(() => {
     setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
-    fetch("/api/alerts/read-all", { method: "POST" }).catch(() => {});
+    fetch(apiUrl("/api/alerts/read-all"), { method: "POST" }).catch(() => {});
   }, []);
 
   return { alerts, unreadCount, connected, markRead, markAllRead };
