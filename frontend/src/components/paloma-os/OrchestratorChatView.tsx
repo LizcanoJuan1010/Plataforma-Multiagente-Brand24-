@@ -388,7 +388,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
       if (!conv.messages || conv.messages.length === 0) return;
 
       // Reconstruct ChatMessage objects from stored data
-      const restored: ChatMessageType[] = conv.messages.map((m: Record<string, unknown>) => ({
+      const restored: ChatMessageType[] = (conv.messages as Record<string, unknown>[]).map((m) => ({
         role: m.role as "user" | "assistant",
         content: (m.content as string) || "",
         agentSteps: m.agent_steps

@@ -86,7 +86,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
       const res = await fetch(apiUrl("/api/alerts?limit=30"));
       if (!res.ok) return;
       const data = await res.json();
-      const alertList: Alert[] = (Array.isArray(data) ? data : data.alerts || []).map((a: Record<string, unknown>) => ({
+      const alertList: Alert[] = ((Array.isArray(data) ? data : data.alerts || []) as Record<string, unknown>[]).map((a) => ({
         id: String(a.id || ""),
         agent_id: String(a.agent_id || a._source || ""),
         agent_name: String(a.agent_name || a.source_name || ""),

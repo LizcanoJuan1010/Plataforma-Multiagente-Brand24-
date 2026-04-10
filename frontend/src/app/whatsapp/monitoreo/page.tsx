@@ -47,7 +47,7 @@ export default function MonitoreoPage() {
   const loadGroups = async () => {
     const data = await getMonitoredGroupsAction();
     if (Array.isArray(data)) {
-      setGroups(data.map((g: Record<string, unknown>) => ({
+      setGroups((data as Record<string, unknown>[]).map((g) => ({
         id: String(g.id || g.jid || ""),
         subject: String(g.subject || g.name || ""),
         size: Number(g.size || 0),
@@ -64,7 +64,7 @@ export default function MonitoreoPage() {
       if (res.ok) {
         const data = await res.json();
         const msgArray = Array.isArray(data) ? data : Array.isArray(data.messages) ? data.messages : [];
-        setMessages(msgArray.map((m: Record<string, unknown>) => ({
+        setMessages((msgArray as Record<string, unknown>[]).map((m) => ({
           timestamp: String(m.timestamp || ""),
           sender: String(m.sender || ""),
           senderName: String(m.sender_name || m.senderName || ""),

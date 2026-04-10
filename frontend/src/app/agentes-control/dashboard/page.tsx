@@ -151,8 +151,8 @@ export default function ControlFiscalDashboard() {
       if (Array.isArray(alertsData)) setFiscalAlerts(alertsData);
       else if (alertsData?.alerts) setFiscalAlerts(alertsData.alerts);
       if (anomalyData?.entities || anomalyData?.summary) setAnomalies(anomalyData);
-      if (Array.isArray(generalData)) setGeneralAlerts(generalData.map((r: Record<string, unknown>) => mapAlert(r)));
-      else if (generalData?.alerts) setGeneralAlerts(generalData.alerts.map((r: Record<string, unknown>) => mapAlert(r)));
+      if (Array.isArray(generalData)) setGeneralAlerts((generalData as Record<string, unknown>[]).map((r) => mapAlert(r)));
+      else if (generalData?.alerts) setGeneralAlerts((generalData.alerts as Record<string, unknown>[]).map((r) => mapAlert(r)));
       setLastRefresh(new Date());
       setLoading(false);
 

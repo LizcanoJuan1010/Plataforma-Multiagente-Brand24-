@@ -22,7 +22,7 @@ export default function CanalDirectoPage() {
     try {
       const history = await getMessageHistoryAction(phone);
       if (Array.isArray(history)) {
-        setMessages(history.map((m: Record<string, unknown>) => ({
+        setMessages((history as Record<string, unknown>[]).map((m) => ({
           id: (m.key as Record<string, string>)?.id || String(Math.random()),
           content: (m.message as Record<string, string>)?.conversation || (m.message as Record<string, Record<string, string>>)?.extendedTextMessage?.text || "",
           fromMe: (m.key as Record<string, boolean>)?.fromMe || false,

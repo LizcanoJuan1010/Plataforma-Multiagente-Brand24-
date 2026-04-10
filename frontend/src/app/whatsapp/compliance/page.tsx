@@ -70,7 +70,7 @@ export default function CompliancePage() {
   const loadAudit = async () => {
     const data = await getAuditLogAction();
     if (Array.isArray(data)) {
-      setEntries(data.map((d: Record<string, unknown>) => ({
+      setEntries((data as Record<string, unknown>[]).map((d) => ({
         timestamp: String(d.timestamp || ""),
         userId: String(d.user_id || d.userId || ""),
         instance: String(d.instance || ""),
