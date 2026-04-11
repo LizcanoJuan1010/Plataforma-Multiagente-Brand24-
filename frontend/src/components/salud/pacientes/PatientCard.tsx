@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { AlertTriangle, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { AlertTriangle, TrendingUp, TrendingDown, Minus, Bot } from "lucide-react";
 import type { Paciente } from "@/lib/salud/types";
 import { getIniciales, getNombreCompleto, calcularEdad, getEstadoColor, getSeveridadColor, calcularIMC, getIMCClassification, calcularCompletitud } from "@/lib/salud/utils";
 import StatusBadge from "@/components/salud/shared/StatusBadge";
@@ -36,8 +36,17 @@ export default function PatientCard({ paciente }: PatientCardProps) {
   const imcInfo = getIMCClassification(imc);
 
   return (
-    <Link href={`/salud/pacientes/${paciente.id}`}>
-      <div className="rounded-xl border border-slate-800 bg-slate-900/50 hover:border-blue-500/40 hover:bg-slate-900/80 transition-all duration-200 p-4 sm:p-5 group cursor-pointer">
+    <div className="relative group">
+      <Link
+        href={`/salud/asistente?paciente=${paciente.id}`}
+        onClick={(e) => e.stopPropagation()}
+        className="absolute top-2 right-2 z-10 opacity-0 group-hover:opacity-100 transition-opacity bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1 shadow-lg"
+        title="Consultar con asistente médico IA"
+      >
+        <Bot size={12} /> IA
+      </Link>
+      <Link href={`/salud/pacientes/${paciente.id}`}>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50 hover:border-blue-500/40 hover:bg-slate-900/80 transition-all duration-200 p-4 sm:p-5 cursor-pointer">
         {/* Header row */}
         <div className="flex items-start justify-between gap-2 mb-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -126,7 +135,8 @@ export default function PatientCard({ paciente }: PatientCardProps) {
 
         {/* Completeness — always recalculate client-side (backend sends dict) */}
         <CompletenessBar value={calcularCompletitud(paciente)} size="sm" />
-      </div>
-    </Link>
+        </div>
+      </Link>
+    </div>
   );
 }

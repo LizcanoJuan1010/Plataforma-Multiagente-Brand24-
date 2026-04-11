@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ChevronLeft, Loader2 } from "lucide-react";
+import { ChevronLeft, Loader2, Bot } from "lucide-react";
 import type { Paciente } from "@/lib/salud/types";
 import type { AllergyAlert, AllergyClinicalSummary } from "@/lib/salud/allergy-types";
 import { fetchPaciente } from "@/lib/salud/api";
@@ -92,19 +92,28 @@ export default function PacienteDetailPage() {
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-2">
+      {/* Breadcrumb + actions */}
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Link
+            href="/salud/pacientes"
+            className="flex items-center gap-1 text-sm text-slate-400 hover:text-blue-400 transition-colors"
+          >
+            <ChevronLeft size={16} />
+            Pacientes
+          </Link>
+          <span className="text-slate-600">/</span>
+          <span className="text-sm text-slate-300 font-medium">
+            {paciente.primer_nombre} {paciente.primer_apellido}
+          </span>
+        </div>
         <Link
-          href="/salud/pacientes"
-          className="flex items-center gap-1 text-sm text-slate-400 hover:text-blue-400 transition-colors"
+          href={`/salud/asistente?paciente=${paciente.id}`}
+          className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg text-white text-sm font-semibold transition-colors shadow-lg shadow-emerald-900/30"
         >
-          <ChevronLeft size={16} />
-          Pacientes
+          <Bot size={16} />
+          Abrir en Asistente IA
         </Link>
-        <span className="text-slate-600">/</span>
-        <span className="text-sm text-slate-300 font-medium">
-          {paciente.primer_nombre} {paciente.primer_apellido}
-        </span>
       </div>
 
       {/* Allergy Alert Banner (above everything if critical) */}

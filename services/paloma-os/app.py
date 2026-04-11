@@ -631,13 +631,24 @@ class ChatRequest(BaseModel):
     agent_id: str = Field(..., max_length=100)
     message: str = Field(..., max_length=10000)
     history: list[dict] = Field(default_factory=list, max_length=50)
+    file_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest):
+    enriched_message = req.message
+    if req.file_ids:
+        file_context = build_file_context(req.file_ids)
+        file_preamble = format_file_context_for_prompt(file_context)
+        if file_preamble:
+            enriched_message = f"{file_preamble}\n\nMENSAJE DEL USUARIO: {req.message}"
+        if len(file_context) < len(req.file_ids):
+            missing = len(req.file_ids) - len(file_context)
+            logger.warning(f"[Upload] {missing} archivo(s) no encontrado(s) de {len(req.file_ids)} solicitados")
+
     response_text = await orchestrator.run_agent(
         agent_id=req.agent_id,
-        user_message=req.message,
+        user_message=enriched_message,
         history=req.history,
     )
     return JSONResponse(content={"response": response_text})
