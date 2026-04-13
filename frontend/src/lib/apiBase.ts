@@ -20,10 +20,11 @@ const DEFAULT_DEV_URL = "http://localhost:8000";
 
 export function getApiBase(): string {
   // Browser bundle: Next.js inlines NEXT_PUBLIC_* vars at build time.
+  // When empty, return "" so requests use relative URLs through nginx.
   if (typeof window !== "undefined") {
     const publicUrl = process.env.NEXT_PUBLIC_PALOMA_OS_URL;
     if (publicUrl && publicUrl.length > 0) return stripTrailingSlash(publicUrl);
-    return DEFAULT_DEV_URL;
+    return "";
   }
 
   // Server side (SSR, route handlers, server actions).

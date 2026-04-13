@@ -105,7 +105,7 @@ def complete_activity(
     if db is not None and json_result:
         updates = {
             "status": status,
-            "completed_at": json_result.get("completed_at", now),
+            "completed_at": json_result.get("completed_at", _now_iso()),
             "duration_ms": json_result.get("duration_ms", 0),
             "result": result or {},
             "error": error,
