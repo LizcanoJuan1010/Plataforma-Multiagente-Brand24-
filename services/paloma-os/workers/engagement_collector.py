@@ -248,10 +248,21 @@ async def _collect_facebook_official(candidate_id: str, page_slug: str) -> list[
                 },
             )
             if resp.status_code == 200:
-                for post in resp.json().get("data", []):
+                data_list = resp.json().get("data", [])
+                missing_shares = 0
+                for post in data_list:
                     likes = post.get("likes", {}).get("summary", {}).get("total_count", 0)
                     comments_count = post.get("comments", {}).get("summary", {}).get("total_count", 0)
-                    shares = post.get("shares", {}).get("count", 0)
+                    # Graph API v21: 'shares' solo viene si hay al menos 1 share.
+                    # Si el campo esta ausente lo tratamos como 0, pero lo registramos
+                    # para diagnosticar permisos faltantes vs posts sin compartir (fix M4).
+                    shares_field = post.get("shares")
+                    if shares_field is None:
+                        shares = 0
+                        if likes >= 20:  # Post con engagement pero sin shares reportados = sospechoso
+                            missing_shares += 1
+                    else:
+                        shares = shares_field.get("count", 0)
 
                     posts.append({
                         "candidate_id": candidate_id,
@@ -271,6 +282,21 @@ async def _collect_facebook_official(candidate_id: str, page_slug: str) -> list[
                         },
                         "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
                     })
+                if missing_shares >= 3:
+                    logger.warning(
+                        f"[Engagement] Facebook page {page_slug}: {missing_shares}/{len(data_list)} "
+                        "posts con likes>=20 sin campo 'shares'. Posible falta de permiso read_insights "
+                        "en el access token o schema v21+ diferente. Metricas de shares pueden estar subestimadas."
+                    )
+            elif resp.status_code in (401, 403):
+                logger.error(
+                    f"[Engagement] Facebook {page_slug}: {resp.status_code} — "
+                    f"token invalido o permisos insuficientes: {resp.text[:200]}"
+                )
+            elif resp.status_code == 429:
+                logger.warning(f"[Engagement] Facebook {page_slug}: rate limit (429). Skip ciclo.")
+            else:
+                logger.warning(f"[Engagement] Facebook {page_slug}: HTTP {resp.status_code}")
     except Exception as e:
         logger.error(f"[Engagement] Facebook API error for {candidate_id}/{page_slug}: {e}")
 

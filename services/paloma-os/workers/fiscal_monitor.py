@@ -43,8 +43,12 @@ _fiscal_state = {
     "cycle_count": 0,
 }
 
-# Dedup cache: keep last 5000 contract IDs seen
-_seen_contracts: set[str] = set()
+# Dedup cache: keep last N contract IDs seen (LRU, FIFO eviction).
+# Antes era un set() y se llamaba .pop() al desbordar, que en Python elimina
+# un elemento ARBITRARIO — causaba que contratos ya vistos volvieran como
+# "nuevos" al azar, disparando alertas duplicadas (bug C3 audit).
+from collections import OrderedDict
+_seen_contracts: "OrderedDict[str, None]" = OrderedDict()
 _MAX_SEEN = 5000
 
 # ---- Umbrales legales Colombia 2026 (Ley 80/1150/1882, Decreto 1082) ----
@@ -323,14 +327,14 @@ async def _collect_recent_contracts() -> list[dict]:
                 or str(c)[:100]
             )
             if cid not in _seen_contracts:
-                _seen_contracts.add(cid)
+                _seen_contracts[cid] = None  # OrderedDict preserva insertion order
                 new_contracts.append(c)
+            else:
+                _seen_contracts.move_to_end(cid)  # refresh LRU
 
-        # Trim dedup cache
-        if len(_seen_contracts) > _MAX_SEEN:
-            excess = len(_seen_contracts) - _MAX_SEEN
-            for _ in range(excess):
-                _seen_contracts.pop()
+        # Trim dedup cache con eviction FIFO (el mas viejo primero)
+        while len(_seen_contracts) > _MAX_SEEN:
+            _seen_contracts.popitem(last=False)
 
         return new_contracts
     except Exception as e:
@@ -922,6 +926,11 @@ async def fiscal_monitor_loop(orchestrator):
     recent_window: list[dict] = []
     MAX_WINDOW = 2000
 
+    # Backoff exponencial ante fallos consecutivos (fix A12 audit).
+    # Antes: sleep(INTERVAL) fijo aunque SECOP estuviera caido → martilleo.
+    consecutive_errors = 0
+    MAX_BACKOFF = 3600  # 1 hora tope
+
     while True:
         try:
             _fiscal_state["cycle_count"] += 1
@@ -994,7 +1003,17 @@ async def fiscal_monitor_loop(orchestrator):
                 alerts = await _analyze_flagged(flagged, orchestrator)
                 _fiscal_state["total_alerts"] += len(alerts)
 
-        except Exception as e:
-            logger.error(f"[FiscalMonitor] Error en ciclo {_fiscal_state['cycle_count']}: {e}", exc_info=True)
+            consecutive_errors = 0  # Ciclo exitoso: reset backoff
+            sleep_time = FISCAL_MONITOR_INTERVAL
 
-        await asyncio.sleep(FISCAL_MONITOR_INTERVAL)
+        except Exception as e:
+            consecutive_errors += 1
+            # Backoff exponencial: INTERVAL * 2^(errors-1), cap 1h
+            sleep_time = min(MAX_BACKOFF, FISCAL_MONITOR_INTERVAL * (2 ** (consecutive_errors - 1)))
+            logger.error(
+                f"[FiscalMonitor] Error ciclo {_fiscal_state['cycle_count']} "
+                f"(#{consecutive_errors} consecutivo, backoff={sleep_time}s): {e}",
+                exc_info=True,
+            )
+
+        await asyncio.sleep(sleep_time)

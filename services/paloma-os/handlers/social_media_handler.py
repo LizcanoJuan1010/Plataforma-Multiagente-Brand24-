@@ -452,18 +452,51 @@ _SENTIMENT_PROMPT = (
 
 _NEUTRAL_FALLBACK = {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
 
+# Pool compartido para analyze_sentiment cuando se invoca desde async context.
+# Antes se creaba un ThreadPoolExecutor NUEVO por llamada + asyncio.run dentro,
+# lo que bajo carga (cientos de items/minuto) explotaba en cientos de threads
+# + event loops ad-hoc. Ahora un pool estable de 4 workers por proceso.
+import concurrent.futures as _futures
+_SENTIMENT_POOL: _futures.ThreadPoolExecutor | None = None
+
+
+def _get_sentiment_pool() -> _futures.ThreadPoolExecutor:
+    global _SENTIMENT_POOL
+    if _SENTIMENT_POOL is None:
+        _SENTIMENT_POOL = _futures.ThreadPoolExecutor(
+            max_workers=4, thread_name_prefix="sentiment"
+        )
+    return _SENTIMENT_POOL
+
+
+def _sentiment_run_in_new_loop(text: str) -> dict:
+    """Corre _analyze_sentiment_async en un loop fresco (del thread del pool)."""
+    loop = asyncio.new_event_loop()
+    try:
+        asyncio.set_event_loop(loop)
+        return loop.run_until_complete(_analyze_sentiment_async(text))
+    finally:
+        loop.close()
+
 
 def analyze_sentiment(text: str) -> dict:
     """Analiza sentimiento de un texto via DeepSeek (sync wrapper). Retorna {label, scores}."""
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            # Dentro de async context (FastAPI/uvicorn): correr en thread con loop nuevo
-            import concurrent.futures
-            with concurrent.futures.ThreadPoolExecutor() as pool:
-                return pool.submit(lambda t: asyncio.run(_analyze_sentiment_async(t)), text).result(timeout=15)
-        return loop.run_until_complete(_analyze_sentiment_async(text))
-    except Exception:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None and loop.is_running():
+            # Dentro de async context: delegar al pool compartido, no crear uno nuevo.
+            fut = _get_sentiment_pool().submit(_sentiment_run_in_new_loop, text)
+            return fut.result(timeout=15)
+        # Contexto sync puro: asyncio.run es seguro
+        return asyncio.run(_analyze_sentiment_async(text))
+    except _futures.TimeoutError:
+        logger.warning("[Social] analyze_sentiment timeout >15s; neutral fallback")
+        return _NEUTRAL_FALLBACK.copy()
+    except Exception as e:
+        logger.warning(f"[Social] analyze_sentiment fallo: {e}; neutral fallback")
         return _NEUTRAL_FALLBACK.copy()
 
 

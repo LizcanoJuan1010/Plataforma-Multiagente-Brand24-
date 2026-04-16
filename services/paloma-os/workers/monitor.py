@@ -971,6 +971,10 @@ async def monitor_loop(orchestrator):
     _monitor_state["running"] = True
     cycle_count = 0
 
+    # Backoff exponencial ante fallos (fix A12). Reset al primer ciclo OK.
+    consecutive_errors = 0
+    MAX_BACKOFF = 3600
+
     while True:
         try:
             cycle_count += 1
@@ -1037,7 +1041,16 @@ async def monitor_loop(orchestrator):
                 await loop.run_in_executor(None, _save_json, ITEMS_FILE, all_items)
                 _monitor_state["pending_analysis"] = max(0, _monitor_state["pending_analysis"] - len(analyzed_ids))
 
-        except Exception as e:
-            logger.error(f"[Monitor] Error en ciclo {cycle_count}: {e}", exc_info=True)
+            consecutive_errors = 0  # ciclo OK: reset backoff
+            sleep_time = MONITOR_INTERVAL
 
-        await asyncio.sleep(MONITOR_INTERVAL)
+        except Exception as e:
+            consecutive_errors += 1
+            sleep_time = min(MAX_BACKOFF, MONITOR_INTERVAL * (2 ** (consecutive_errors - 1)))
+            logger.error(
+                f"[Monitor] Error ciclo {cycle_count} (#{consecutive_errors} consecutivo, "
+                f"backoff={sleep_time}s): {e}",
+                exc_info=True,
+            )
+
+        await asyncio.sleep(sleep_time)
