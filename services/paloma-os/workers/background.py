@@ -56,6 +56,15 @@ class BackgroundWorkerManager:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             try:
+                # Crear cliente Mongo atado a ESTE loop.
+                # Sin esto, el worker usa el cliente del loop principal y
+                # todas las ops Mongo fallan con "attached to a different loop".
+                from db import connect_db as _connect_db
+                try:
+                    loop.run_until_complete(_connect_db())
+                except Exception as e:
+                    logger.error(f"[BG:{name}] Mongo connect fallo en thread: {e}")
+
                 if needs_orchestrator:
                     orch = _create_orchestrator()
                     loop.run_until_complete(coro_func(orch, *args))
@@ -73,6 +82,11 @@ class BackgroundWorkerManager:
                     loop.run_until_complete(
                         asyncio.gather(*pending, return_exceptions=True)
                     )
+                try:
+                    from db import close_db as _close_db
+                    loop.run_until_complete(_close_db())
+                except Exception:
+                    pass
                 loop.close()
 
         thread = threading.Thread(
