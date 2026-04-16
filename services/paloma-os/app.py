@@ -1,0 +1,4431 @@
+"""
+PalomaOS - Aplicacion principal.
+Servidor FastAPI con Jinja2, SSE streaming y memoria persistente.
+Herramientas (web search, file reader) integradas directamente — sin MCP.
+Optimizado para free-tier deployment (Railway, Render, Fly.io).
+"""
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+from contextlib import asynccontextmanager
+
+logger = logging.getLogger("paloma.app")
+
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Query, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
+
+from config import TEMPLATES_DIR, STATIC_DIR, MCP_SERVERS_DIR, AGENTS_ASTROLOGY_DIR, MAX_UPLOAD_FILES
+from core.file_storage import (
+    save_uploaded_file, get_file_metadata, get_file_thumbnail,
+    build_file_context, format_file_context_for_prompt, cleanup_old_uploads,
+)
+from core.file_processing import ALLOWED_CONTENT_TYPES
+from core.agents import AgentOrchestrator, DIVISIONS
+from core.mcp_client import MCPManager, MCPServerConfig
+from core.tools import set_mcp_manager
+from core.memory import add_memory, get_memories, clear_memories
+from handlers.whatsapp_handler import (
+    handle_webhook_event, alert_subscribers, inbound_subscribers,
+    recent_alerts, qr_cache, connection_cache, compliance_gate,
+)
+from clients.evolution_client import evolution_client
+from storage.whatsapp_storage import (
+    get_alerts, get_audit_log, get_group_messages_range,
+    get_all_chatbot_conversations, get_chatbot_conversation,
+    get_poll_results, get_active_polls, get_monitored_groups,
+    set_human_override,
+)
+from features.territorial import fetch_territorial_data
+from handlers.social_media_handler import (
+    collection_loop, collect_social_mentions,
+    social_media_subscribers, pending_response_subscribers,
+    recent_social_items, handle_approve, handle_reject,
+    extract_word_frequencies, extract_hashtag_frequencies,
+    CANDIDATE_IDS as SM_CANDIDATE_IDS,
+)
+from storage.social_media_storage import (
+    get_comments as sm_get_comments, get_pending_responses,
+    get_sentiment_history, get_response_audit,
+    get_settings as sm_get_settings, update_settings as sm_update_settings,
+    get_comments_async as sm_get_comments_async,
+    get_comments_stats_async as sm_get_comments_stats_async,
+    get_sentiment_history_async as sm_get_sentiment_async,
+    get_pending_responses_async,
+    get_response_audit_async,
+    approve_response_async, reject_response_async,
+    get_metrics_history_async,
+)
+from features.activity_log import (
+    get_activity, get_activities, get_activity_stats,
+)
+from core.orchestrator_telemetry import (
+    telemetry_subscribers, recent_telemetry,
+    emit_event, get_stats_with_divisions,
+)
+from workers.scheduler import (
+    scheduler_loop, get_scheduler_status, get_scheduler_history,
+)
+from workers.monitor import (
+    monitor_loop, get_monitor_status, get_monitor_items,
+    get_monitor_alerts, monitor_alert_subscribers,
+)
+from workers.fiscal_monitor import (
+    fiscal_monitor_loop, get_fiscal_monitor_status,
+    fiscal_alert_subscribers, fiscal_contract_subscribers,
+    _detect_anomalies,
+)
+from storage.fiscal_storage import (
+    get_contracts as fiscal_get_contracts,
+    get_fiscal_alerts as fiscal_get_alerts_storage,
+    get_fiscal_stats as fiscal_get_stats_storage,
+    get_contractor_profile as fiscal_get_contractor,
+    get_fiscal_reports as fiscal_get_reports_storage,
+    get_report as fiscal_get_report,
+    get_contracts_async as fiscal_get_contracts_async,
+    get_fiscal_alerts_async as fiscal_get_alerts_async,
+    get_fiscal_stats_async as fiscal_get_stats_async,
+)
+from storage.strategy_storage import (
+    get_latest_strategy, get_strategies as get_all_strategies,
+    get_strategy_directives as get_strategy_directives_text,
+)
+from storage.content_storage import (
+    get_drafts as content_get_drafts,
+    get_content_calendar as content_get_calendar,
+    approve_draft as content_approve_draft,
+    reject_draft as content_reject_draft,
+    mark_published as content_mark_published,
+    get_content_stats as content_get_stats,
+    create_draft as content_create_draft,
+)
+from storage.video_storage import (
+    get_video_briefs as video_get_briefs,
+    get_weekly_plan as video_get_weekly_plan,
+    get_video_brief_by_id,
+    approve_video_brief,
+    reject_video_brief,
+    create_video_generation_task,
+    update_video_generation_task,
+    get_video_generation_task,
+    get_video_generation_tasks_for_brief,
+    create_video_brief as video_create_brief,
+    get_all_video_generations,
+    delete_video_brief as video_delete_brief,
+    get_video_stats,
+    update_video_brief,
+    add_script_feedback,
+    add_reference_image,
+    remove_reference_image,
+)
+from core.higgsfield_client import (
+    generate_video as higgsfield_generate_video,
+    build_video_prompt,
+    get_available_characters,
+    get_character_images,
+    get_camera_presets as hf_camera_presets,
+    get_visual_styles as hf_visual_styles,
+    get_voice_presets as hf_voice_presets,
+    upload_file_to_higgsfield,
+    create_character as hf_create_character,
+    generate_speech as hf_generate_speech,
+    generate_lipsync as hf_generate_lipsync,
+)
+from config import VIDEO_OUTPUT_DIR, REFERENCE_IMAGES_DIR
+from clients.calendar_client import (
+    get_upcoming_events as calendar_get_events,
+    get_daily_agenda as calendar_get_agenda,
+    get_electoral_calendar as calendar_get_electoral,
+)
+from storage.analytics_storage import get_daily_metrics, get_metrics_summary
+from db import connect_db, close_db, ensure_indexes, get_db as _get_db
+from features.salud.indexes import ensure_salud_indexes
+from features.alerts import (
+    get_alerts as alerts_get_all, mark_alert_read, mark_all_read,
+    delete_alert as alerts_delete, get_unread_count,
+)
+from features.calendar_events import (
+    create_event as ce_create, update_event as ce_update,
+    delete_event as ce_delete,
+)
+from features.daily_brief import (
+    get_briefs, get_brief_by_id, send_existing_brief, DailyBriefGenerator,
+    get_subscribers, add_subscriber, toggle_subscriber, remove_subscriber,
+)
+from features.compliance_engine import ComplianceEngine
+from features.compliance_audit import get_latest_audit
+from features.profiler import PoliticalProfiler
+from features.conversations import (
+    save_conversation, get_conversation, list_conversations,
+    delete_conversation,
+)
+from handlers.legal_handler import (
+    legal_scan_loop, get_legal_monitor_status, legal_alert_subscribers,
+    get_opponent_legal_actions_map, get_weekly_legal_report,
+)
+from handlers.telegram_handler import process_telegram_update, set_orchestrator as tg_set_orchestrator
+from clients.telegram_service import (
+    get_bot_info as tg_get_bot_info,
+    set_webhook as tg_set_webhook,
+    delete_webhook as tg_delete_webhook,
+    get_webhook_info as tg_get_webhook_info,
+    send_message as tg_send_message,
+)
+from storage.telegram_storage import (
+    get_all_subscribers as tg_get_all_subs,
+    add_subscriber as tg_add_sub,
+    remove_subscriber_by_id as tg_remove_sub,
+    update_preferences_by_id as tg_update_prefs,
+)
+from storage.legal_storage import (
+    get_alerts as legal_get_alerts, get_norms as legal_get_norms,
+    get_risks as legal_get_risks, get_communications as legal_get_communications,
+    update_communication_status as legal_update_comm_status,
+    get_cases as legal_get_cases, get_legal_stats,
+    get_alerts_async as legal_get_alerts_async,
+    get_norms_async as legal_get_norms_async,
+    get_risks_async as legal_get_risks_async,
+    get_legal_stats_async,
+)
+
+
+# ---- Application Lifespan ----
+
+orchestrator: AgentOrchestrator | None = None
+astrology_orchestrator: AgentOrchestrator | None = None
+mcp_manager: MCPManager | None = None
+_warmup_complete: bool = False
+
+
+def _fix_data_permissions():
+    """Fix files created by Docker root with 0o600 so any user can read them."""
+    from pathlib import Path
+    import stat
+    data_dirs = [
+        "social_media_data", "fiscal_data", "legal_data", "proactive_data",
+        "whatsapp_data", "memory", "briefs_data", "crisis_data", "calendar_data",
+        "content_data", "strategy_data", "video_data", "conversations", "profiles",
+        "compliance_audit_data", "alerts", "features/calendar_events_data",
+    ]
+    base = Path(__file__).resolve().parent
+    fixed = 0
+    for d in data_dirs:
+        dpath = base / d
+        if not dpath.exists():
+            continue
+        for f in dpath.rglob("*.json"):
+            try:
+                mode = f.stat().st_mode
+                if not (mode & stat.S_IROTH):
+                    f.chmod(0o644)
+                    fixed += 1
+            except OSError:
+                pass
+    if fixed:
+        print(f"[Startup] Fixed permissions on {fixed} data files")
+
+
+async def warmup_caches():
+    """Pre-load persisted data into memory caches so the first API request is fast."""
+    global _warmup_complete
+    import time
+    t0 = time.time()
+    _fix_data_permissions()
+    steps = [
+        ("alerts", lambda: alerts_get_all(limit=100)),
+        ("monitor_items", lambda: get_monitor_items(limit=50)),
+        ("monitor_alerts", lambda: get_monitor_alerts(limit=20)),
+        ("fiscal_stats", lambda: fiscal_get_stats_storage(hours=24)),
+        ("fiscal_alerts", lambda: fiscal_get_alerts_storage(limit=20)),
+        ("legal_stats", lambda: get_legal_stats()),
+        ("social_comments", lambda: sm_get_comments(days=7, limit=50)),
+        ("briefs", lambda: get_briefs(limit=5)),
+        ("monitored_groups", lambda: get_monitored_groups()),
+    ]
+    for name, fn in steps:
+        try:
+            result = fn()
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as e:
+            logger.warning(f"[Warmup] {name} failed: {e}")
+    _warmup_complete = True
+    print(f"[Warmup] Caches pre-cargados en {time.time() - t0:.1f}s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global orchestrator, astrology_orchestrator, mcp_manager
+
+    from config import validate_config
+    validate_config()
+
+    await connect_db()
+    await ensure_indexes()
+    await ensure_salud_indexes(_get_db())
+
+    # Rotar activity logs viejos y limpiar .tmp huerfanos
+    try:
+        from features.activity_log import rotate_activity_files
+        rot = rotate_activity_files()
+        if rot["removed_old"] or rot["removed_tmp"]:
+            print(f"[Startup] Activity log rotation: {rot}")
+    except Exception as e:
+        print(f"[Startup] rotate_activity_files fallo: {e}")
+
+    # Load persisted state from MongoDB
+    from storage.whatsapp_storage import _load_human_overrides
+    await _load_human_overrides()
+
+    orchestrator = AgentOrchestrator()
+    orchestrator.load_agents()
+
+    # Inject orchestrator into Telegram handler for bidirectional chat
+    tg_set_orchestrator(orchestrator)
+
+    # Astrology orchestrator (agentes astrologicos separados)
+    astrology_orchestrator = AgentOrchestrator(fallback_agent="hermes_astro")
+    if AGENTS_ASTROLOGY_DIR.exists():
+        astrology_orchestrator.load_agents(agents_dir=AGENTS_ASTROLOGY_DIR)
+        logger.info(f"[Astrology] {len(astrology_orchestrator.get_all_agents())} agentes cargados")
+
+    # Initialize MCP Manager with Twitter server
+    import shutil
+    mcp_manager = MCPManager()
+    twitter_server = MCP_SERVERS_DIR / "twitter_server.py"
+    python_cmd = shutil.which("python3") or shutil.which("python") or "python3"
+    if twitter_server.exists():
+        mcp_manager.register_server(MCPServerConfig(
+            name="twitter",
+            command=python_cmd,
+            args=[str(twitter_server)],
+        ))
+
+    # Firecrawl MCP server (web scraping avanzado, self-hosted)
+    firecrawl_server = MCP_SERVERS_DIR / "firecrawl_server.py"
+    if firecrawl_server.exists():
+        mcp_manager.register_server(MCPServerConfig(
+            name="firecrawl",
+            command=python_cmd,
+            args=[str(firecrawl_server)],
+        ))
+
+    # Connect all registered MCP servers (con timeout agresivo)
+    if mcp_manager._server_configs:
+        try:
+            await asyncio.wait_for(mcp_manager.connect_all(timeout=15.0), timeout=20.0)
+            print(f"[MCP] Servers conectados ({len(mcp_manager._tools)} tools)")
+            set_mcp_manager(mcp_manager)
+        except (Exception, asyncio.TimeoutError) as e:
+            print(f"[MCP] Servers no disponibles (no critico): {e}")
+    else:
+        print(f"[MCP] No hay MCP servers registrados en {MCP_SERVERS_DIR}")
+
+    # Telegram Bot setup: load credentials from DB (platform_accounts)
+    from clients.telegram_service import load_credentials_from_db as tg_load_creds
+    await tg_load_creds()
+    bot_info = await tg_get_bot_info()
+    if bot_info.get("ok"):
+        print(f"[Telegram] Bot configurado: @{bot_info.get('username', '?')}")
+        # Auto-set bot profile photo from image.png
+        from clients.telegram_service import set_bot_photo
+        photo_result = await set_bot_photo()
+        if photo_result.get("ok") and photo_result.get("reason") != "already_set":
+            print("[Telegram] Foto de perfil configurada automaticamente")
+    elif bot_info.get("status") == "skipped":
+        print("[Telegram] Bot no configurado — configure desde Seguridad > Cuentas")
+    else:
+        print(f"[Telegram] Bot token invalido: {bot_info.get('reason', '?')}")
+
+    # Pre-load persisted data into memory caches
+    await warmup_caches()
+
+    # Registrar main loop en event_bus (necesario para SSE thread-safe desde workers)
+    from event_bus import set_main_loop as _set_main_loop
+    _set_main_loop(asyncio.get_running_loop())
+
+    # ---- Background Workers ----
+    # Workers pesados corren en THREADS SEPARADOS para no bloquear el chat.
+    # Solo dispatcher y telegram quedan en el event loop principal (son livianos y necesitan
+    # acceso directo al loop para SSE/streaming).
+    from workers.background import BackgroundWorkerManager
+    bg_manager = BackgroundWorkerManager()
+
+    # HEAVY workers → threads separados (nunca bloquean el chat)
+    # Workers con needs_orchestrator=True reciben su propio AgentOrchestrator
+    bg_manager.start_worker("social", collection_loop)
+    bg_manager.start_worker("scheduler", scheduler_loop, needs_orchestrator=True)
+    bg_manager.start_worker("monitor", monitor_loop, needs_orchestrator=True)
+    bg_manager.start_worker("legal", legal_scan_loop, needs_orchestrator=True)
+    bg_manager.start_worker("fiscal", fiscal_monitor_loop, needs_orchestrator=True)
+
+    from workers.engagement_collector import engagement_collection_loop
+    bg_manager.start_worker("engagement", engagement_collection_loop)
+
+    from workers.interview_scanner import interview_scanner_loop
+    bg_manager.start_worker("interviews", interview_scanner_loop)
+
+    # Worker de mantenimiento: purga datos viejos de colecciones volátiles
+    # para sostener ingesta continua durante semanas/meses sin bloat.
+    from workers.maintenance import maintenance_loop
+    bg_manager.start_worker("maintenance", maintenance_loop)
+
+    # LIGHT workers → event loop principal (necesitan acceso a SSE/streaming)
+    from features.alert_dispatcher import alert_dispatcher_loop
+    dispatcher_task = asyncio.create_task(alert_dispatcher_loop())
+
+    from workers.telegram_polling import telegram_polling_loop
+    telegram_task = asyncio.create_task(telegram_polling_loop())
+
+    port = os.getenv("PORT", "8000")
+    print(f"\n[PalomaOS] Sistema listo. Workers pesados en threads separados. http://localhost:{port}\n")
+
+    yield
+
+    # Cleanup
+    from workers.telegram_polling import request_shutdown as tg_shutdown
+    from clients.telegram_service import close_client as tg_close_client
+
+    tg_shutdown()
+
+    # Cancel main-loop tasks
+    for t in [dispatcher_task, telegram_task]:
+        t.cancel()
+    await asyncio.gather(dispatcher_task, telegram_task, return_exceptions=True)
+
+    # Shutdown background threads (daemon — die with process)
+    await bg_manager.shutdown()
+
+    await tg_close_client()
+    if mcp_manager:
+        await mcp_manager.shutdown()
+    await evolution_client.close()
+    await close_db()
+
+
+# ---- API Key Auth ----
+
+async def verify_api_key(request: Request):
+    """Validates API key. Skipped for internal (proxied), webhook and health endpoints."""
+    import secrets as _secrets
+    # Public endpoints - no auth required
+    public_paths = {"/api/whatsapp/webhook", "/api/telegram/webhook", "/api/health", "/api/health/ready", "/health", "/", "/api/whatsapp/qr", "/api/auth/login", "/api/auth/refresh", "/api/auth/me"}
+    if request.url.path in public_paths:
+        return
+    # Trust requests from internal Docker network (via nginx/frontend proxy)
+    client_ip = request.client.host if request.client else ""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    is_internal = client_ip.startswith(("10.", "172.", "192.168.", "127."))
+    if is_internal or forwarded:
+        return
+    expected = os.getenv("API_SECRET_KEY", "")
+    if not expected:
+        return  # No key configured — allow all
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer ") or len(auth) < 8:
+        raise HTTPException(status_code=401, detail="API key requerida")
+    token = auth.split(" ", 1)[1]
+    if not _secrets.compare_digest(token, expected):
+        raise HTTPException(status_code=403, detail="API key invalida")
+
+
+# ---- FastAPI App ----
+
+app = FastAPI(
+    title="PalomaOS",
+    description="Plataforma multi-agente para la campana presidencial",
+    version="1.0.0",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    dependencies=[Depends(verify_api_key)],
+)
+
+_origins = [
+    o.strip()
+    for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",")
+    if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_origins,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.mount("/uploads", StaticFiles(directory=str(STATIC_DIR.parent / "uploads")), name="uploads")
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+# ---- Routes ----
+
+from features.salud.router import router as salud_router
+app.include_router(salud_router, prefix="/api/salud", tags=["Salud360"])
+
+from features.tickets.router import router as tickets_router
+app.include_router(tickets_router)
+
+from features.financiero.router import router as financiero_router
+app.include_router(financiero_router, prefix="/api/financiero", tags=["Financiero"])
+
+# ---- JWT Auth Endpoints ----
+
+from features.auth import (
+    authenticate_user,
+    create_access_token,
+    create_refresh_token,
+    decode_access_token,
+    decode_refresh_token,
+    UserPayload,
+)
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/auth/login")
+async def auth_login(body: LoginRequest):
+    user = authenticate_user(body.email, body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Credenciales invalidas")
+    return {
+        "access_token": create_access_token(user),
+        "refresh_token": create_refresh_token(user),
+        "user": user.model_dump(),
+    }
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
+
+
+@app.post("/api/auth/refresh")
+async def auth_refresh(body: RefreshRequest):
+    data = decode_refresh_token(body.refresh_token)
+    if not data:
+        raise HTTPException(status_code=401, detail="Refresh token invalido o expirado")
+    user = UserPayload(
+        id=data["sub"],
+        email=data["email"],
+        name=data.get("name", data["sub"]),
+        role=data.get("role", ""),
+    )
+    # Fetch current role from source of truth (in case it changed)
+    try:
+        from features.auth import _fetch_users
+        for row in _fetch_users():
+            if len(row) >= 4 and (row[1] or "").strip().lower() == user.email.strip().lower():
+                user = UserPayload(id=row[0], email=row[1], name=row[0], role=row[3])
+                break
+    except Exception:
+        pass  # Use role from token if Sheets unavailable
+    return {
+        "access_token": create_access_token(user),
+        "user": user.model_dump(),
+    }
+
+
+@app.get("/api/auth/me")
+async def auth_me(request: Request):
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Token requerido")
+    token = auth_header.split(" ", 1)[1]
+    data = decode_access_token(token)
+    if not data:
+        raise HTTPException(status_code=401, detail="Token invalido o expirado")
+    return {
+        "user": {
+            "id": data["sub"],
+            "email": data["email"],
+            "name": data.get("name", data["sub"]),
+            "role": data.get("role", ""),
+        }
+    }
+
+
+@app.get("/", response_class=HTMLResponse)
+async def index(request: Request):
+    response = templates.TemplateResponse(request, "index.html")
+    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
+@app.get("/health")
+async def health():
+    agents_loaded = len(orchestrator._agents) if orchestrator else 0
+    return {"status": "ok", "agents_loaded": agents_loaded}
+
+
+@app.get("/api/health")
+async def health_check():
+    """Health check for all system components."""
+    agents_count = len(orchestrator.get_all_agents()) if orchestrator else 0
+    checks = {
+        "status": "ok" if agents_count > 0 else "degraded",
+        "agents_loaded": agents_count,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    status_code = 200 if agents_count > 0 else 503
+    return JSONResponse(checks, status_code=status_code)
+
+
+@app.get("/api/health/ready")
+async def health_ready():
+    """Returns whether startup warmup is complete and data caches are loaded."""
+    return JSONResponse({"ready": _warmup_complete})
+
+
+@app.get("/api/health/workers")
+async def health_workers():
+    """Returns status of background worker threads."""
+    try:
+        from workers.background import BackgroundWorkerManager
+        # bg_manager is in lifespan scope — access via app.state if needed
+        # For now, check threads directly
+        import threading
+        worker_threads = {
+            t.name: t.is_alive()
+            for t in threading.enumerate()
+            if t.name.startswith("paloma-")
+        }
+        return {"workers": worker_threads, "count": len(worker_threads)}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.get("/api/health/ingest")
+async def health_ingest():
+    """Observabilidad de la ingesta: stats de escritura a Mongo, subscribers SSE
+    activos, per-loop clients Mongo, estado de workers."""
+    from storage._mongo_helpers import get_stats as _mff_stats
+    from db import get_clients_stats as _db_stats
+
+    # Subscribers SSE activos
+    from event_bus import orchestrator_subscribers, monitor_item_subscribers
+    subs = {
+        "orchestrator_telemetry": len(orchestrator_subscribers),
+        "monitor_items": len(monitor_item_subscribers),
+    }
+    # Otros subscribers locales
+    try:
+        from app import monitor_alert_subscribers as _mas
+        subs["monitor_alerts"] = len(_mas)
+    except Exception:
+        pass
+
+    # Workers status
+    workers_status = {}
+    try:
+        import threading
+        for t in threading.enumerate():
+            if t.name.startswith("paloma-"):
+                workers_status[t.name] = t.is_alive()
+    except Exception:
+        pass
+
+    return JSONResponse({
+        "mongo_fire_and_forget": _mff_stats(),
+        "mongo_clients_per_loop": _db_stats(),
+        "sse_subscribers": subs,
+        "workers": workers_status,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+@app.get("/territorial", response_class=HTMLResponse)
+async def territorial(request: Request):
+    return templates.TemplateResponse(request, "territorial.html")
+
+
+@app.get("/api/territorial/data")
+async def territorial_data(force: bool = Query(False)):
+    """Devuelve datos de puestos de votacion desde Google Sheets."""
+    try:
+        data = await fetch_territorial_data(force=force)
+        return JSONResponse(content=data)
+    except Exception as e:
+        return JSONResponse(content={"error": str(e)}, status_code=502)
+
+
+@app.get("/api/agents")
+async def get_agents():
+    grouped = orchestrator.get_agents_by_division()
+    result = []
+    for div_id, agents in grouped.items():
+        div_meta = DIVISIONS.get(div_id, {})
+        result.append({
+            "id": div_id,
+            "name": div_meta.get("name", div_id),
+            "color": div_meta.get("color", "#6B7280"),
+            "agents": [
+                {
+                    "id": a.id,
+                    "name": a.name,
+                    "description": a.description,
+                    "color": a.color,
+                    "has_tools": bool(a.tools),
+                    "quick_actions": a.quick_actions,
+                }
+                for a in agents
+            ],
+        })
+    return JSONResponse(content=result)
+
+
+class ChatRequest(BaseModel):
+    agent_id: str = Field(..., max_length=100)
+    message: str = Field(..., max_length=10000)
+    history: list[dict] = Field(default_factory=list, max_length=50)
+    file_ids: list[str] = Field(default_factory=list, max_length=10)
+
+
+@app.post("/api/chat")
+async def chat(req: ChatRequest):
+    enriched_message = req.message
+    if req.file_ids:
+        file_context = build_file_context(req.file_ids)
+        file_preamble = format_file_context_for_prompt(file_context)
+        if file_preamble:
+            enriched_message = f"{file_preamble}\n\nMENSAJE DEL USUARIO: {req.message}"
+        if len(file_context) < len(req.file_ids):
+            missing = len(req.file_ids) - len(file_context)
+            logger.warning(f"[Upload] {missing} archivo(s) no encontrado(s) de {len(req.file_ids)} solicitados")
+
+    response_text = await orchestrator.run_agent(
+        agent_id=req.agent_id,
+        user_message=enriched_message,
+        history=req.history,
+    )
+    return JSONResponse(content={"response": response_text})
+
+
+@app.get("/api/chat/stream")
+async def chat_stream(
+    agent_id: str = Query(...),
+    message: str = Query(...),
+    history: str = Query("[]"),
+    file_ids: str = Query("[]"),
+):
+    parsed_history = json.loads(history)
+    parsed_file_ids = json.loads(file_ids)
+
+    # Enriquecer mensaje con archivos adjuntos
+    enriched_message = message
+    if parsed_file_ids:
+        file_context = build_file_context(parsed_file_ids)
+        file_preamble = format_file_context_for_prompt(file_context)
+        if file_preamble:
+            enriched_message = f"{file_preamble}\n\nMENSAJE DEL USUARIO: {message}"
+
+    async def event_generator():
+        async for evt in orchestrator.run_agent_stream(
+            agent_id=agent_id,
+            user_message=enriched_message,
+            history=parsed_history,
+        ):
+            yield {"event": evt["event"], "data": evt["data"]}
+        yield {"event": "done", "data": "[DONE]"}
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/chat/orchestrator/stream")
+async def orchestrator_stream(
+    message: str = Query(...),
+    history: str = Query("[]"),
+    file_ids: str = Query("[]"),
+    user_id: str = Query("default"),
+    agent_divisions: str = Query("[]"),
+    kb_filter: str = Query("[]"),
+    roles_context: str = Query("[]"),
+    rag_categories: str = Query("[]"),
+    generation_caps: str = Query("[]"),
+):
+    """Chat unificado: clasifica el intent y rutea al agente correcto."""
+    parsed_history = json.loads(history)
+    parsed_file_ids = json.loads(file_ids)
+    parsed_agent_divisions = json.loads(agent_divisions) if agent_divisions != "[]" else None
+    parsed_kb_filter = json.loads(kb_filter) if kb_filter != "[]" else None
+    parsed_roles = json.loads(roles_context) if roles_context != "[]" else None
+    parsed_rag_cats = json.loads(rag_categories) if rag_categories != "[]" else None
+    parsed_gen_caps = json.loads(generation_caps) if generation_caps != "[]" else None
+
+    # Cargar contexto de archivos adjuntos
+    file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
+
+    # Advertir si algunos archivos no se encontraron
+    if parsed_file_ids and len(file_context) < len(parsed_file_ids):
+        missing = len(parsed_file_ids) - len(file_context)
+        logger.warning(f"[Upload] {missing} archivo(s) no encontrado(s) de {len(parsed_file_ids)} solicitados")
+
+    async def event_generator():
+        async for evt in orchestrator.run_orchestrator_stream(
+            user_message=message,
+            history=parsed_history,
+            file_context=file_context,
+            agent_divisions=parsed_agent_divisions,
+            kb_filter=parsed_kb_filter,
+            roles_context=parsed_roles,
+            rag_categories=parsed_rag_cats,
+            generation_caps=parsed_gen_caps,
+        ):
+            yield {"event": evt["event"], "data": evt["data"]}
+        yield {"event": "done", "data": "[DONE]"}
+
+    return EventSourceResponse(event_generator())
+
+
+# ---- File Upload API ----
+
+
+@app.post("/api/chat/upload")
+async def upload_chat_files(files: list[UploadFile] = File(...)):
+    """Sube archivos para adjuntar al chat del orquestador."""
+    if len(files) > MAX_UPLOAD_FILES:
+        raise HTTPException(400, f"Maximo {MAX_UPLOAD_FILES} archivos por mensaje")
+
+    results = []
+    errors = []
+
+    for file in files:
+        content_type = file.content_type or "application/octet-stream"
+        if content_type not in ALLOWED_CONTENT_TYPES:
+            errors.append({
+                "name": file.filename,
+                "error": f"Tipo no permitido: {content_type}",
+            })
+            continue
+
+        try:
+            metadata = await save_uploaded_file(file)
+            results.append({
+                "id": metadata["id"],
+                "name": metadata["original_name"],
+                "size": metadata["size"],
+                "content_type": metadata["content_type"],
+                "char_count": metadata["char_count"],
+                "page_count": metadata.get("page_count"),
+                "thumbnail_url": metadata.get("thumbnail_url"),
+            })
+        except ValueError as e:
+            errors.append({"name": file.filename, "error": str(e)})
+        except Exception as e:
+            logger.error(f"Error subiendo {file.filename}: {e}", exc_info=True)
+            errors.append({"name": file.filename, "error": "Error interno"})
+
+    return JSONResponse(content={"files": results, "errors": errors})
+
+
+@app.get("/api/chat/uploads/{file_id}/thumbnail")
+async def get_upload_thumbnail(file_id: str):
+    """Sirve el thumbnail de un archivo subido."""
+    thumb_path = get_file_thumbnail(file_id)
+    if not thumb_path:
+        raise HTTPException(404, "Thumbnail no encontrado")
+    return FileResponse(thumb_path, media_type="image/webp")
+
+
+# ---- Astrology API ----
+
+ASTROLOGY_DIVISIONS: dict[str, dict] = {
+    "astrologia_core": {
+        "name": "Orquestacion Astrologica",
+        "color": "#C084FC",
+        "order": 1,
+    },
+    "astrologia_especialistas": {
+        "name": "Especialistas Astrologicos",
+        "color": "#818CF8",
+        "order": 2,
+    },
+}
+
+
+@app.get("/api/astrology/agents")
+async def get_astrology_agents():
+    """Lista agentes astrologicos agrupados por division."""
+    grouped = astrology_orchestrator.get_agents_by_division()
+    result = []
+    for div_id, agents in grouped.items():
+        div_meta = ASTROLOGY_DIVISIONS.get(div_id, {})
+        result.append({
+            "id": div_id,
+            "name": div_meta.get("name", div_id),
+            "color": div_meta.get("color", "#6B7280"),
+            "agents": [
+                {
+                    "id": a.id,
+                    "name": a.name,
+                    "emoji": a.emoji,
+                    "description": a.description,
+                    "color": a.color,
+                    "has_tools": bool(a.tools),
+                }
+                for a in agents
+            ],
+        })
+    return JSONResponse(content=result)
+
+
+@app.get("/api/chat/astrology/stream")
+async def astrology_stream(
+    message: str = Query(...),
+    history: str = Query("[]"),
+    file_ids: str = Query("[]"),
+    lat: float | None = Query(None),
+    lng: float | None = Query(None),
+    tz: str = Query("America/Bogota"),
+):
+    """Chat astrologico: clasifica el intent y rutea al agente astrologico correcto."""
+    parsed_history = json.loads(history)
+    parsed_file_ids = json.loads(file_ids)
+
+    # Enrich message with device geolocation for astrology calculations
+    enriched_message = message
+    if lat is not None and lng is not None:
+        enriched_message = (
+            f"[UBICACION_DISPOSITIVO: lat={lat}, lng={lng}, timezone={tz}. "
+            f"Usa estas coordenadas directamente en las herramientas de efemerides "
+            f"en lugar de depender del geocoding por ciudad.]\n\n{message}"
+        )
+
+    file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
+
+    if not astrology_orchestrator or not astrology_orchestrator.get_all_agents():
+        async def error_gen():
+            yield {"event": "error", "data": "El sistema astrologico no esta disponible. Reinicie el servidor."}
+            yield {"event": "done", "data": "[DONE]"}
+        return EventSourceResponse(error_gen())
+
+    async def event_generator():
+        try:
+            async for evt in astrology_orchestrator.run_orchestrator_stream(
+                user_message=enriched_message,
+                history=parsed_history,
+                file_context=file_context,
+            ):
+                yield {"event": evt["event"], "data": evt["data"]}
+        except Exception as e:
+            logger.error(f"[Astrology] Error en stream: {e}", exc_info=True)
+            yield {"event": "error", "data": f"Error en consulta astrologica: {str(e)}"}
+        yield {"event": "done", "data": "[DONE]"}
+
+    return EventSourceResponse(event_generator())
+
+
+# ---- Memory API ----
+
+class MemoryRequest(BaseModel):
+    agent_id: str
+    content: str
+    category: str = "general"
+
+
+@app.post("/api/memory")
+async def save_memory(req: MemoryRequest):
+    """Guarda un recuerdo para un agente."""
+    await add_memory(req.agent_id, req.content, req.category)
+    return JSONResponse(content={"status": "ok"})
+
+
+@app.get("/api/memory/{agent_id}")
+async def get_agent_memories(agent_id: str):
+    """Obtiene las memorias de un agente."""
+    memories = await get_memories(agent_id)
+    return JSONResponse(content=memories)
+
+
+@app.delete("/api/memory/{agent_id}")
+async def delete_agent_memories(agent_id: str):
+    """Limpia las memorias de un agente."""
+    await clear_memories(agent_id)
+    return JSONResponse(content={"status": "cleared"})
+
+
+# ---- WhatsApp API ----
+
+@app.post("/api/whatsapp/webhook")
+async def whatsapp_webhook(request: Request):
+    """Recibe eventos de Evolution API (mensajes, QR, conexion, grupos)."""
+    body = await request.json()
+    asyncio.create_task(handle_webhook_event(body))
+    return JSONResponse(content={"status": "received"})
+
+
+@app.get("/api/whatsapp/alerts")
+async def whatsapp_alerts_stream():
+    """SSE stream de alertas de crisis en tiempo real para War Room."""
+    queue = asyncio.Queue(maxsize=100)
+    alert_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Send recent alerts on connect
+            for alert in recent_alerts:
+                yield {"event": "alert", "data": json.dumps(alert)}
+            # Stream new alerts
+            while True:
+                alert = await queue.get()
+                yield {"event": "alert", "data": json.dumps(alert)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in alert_subscribers:
+                alert_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/whatsapp/inbound")
+async def whatsapp_inbound_stream():
+    """SSE stream de mensajes entrantes (chatbot + grupos)."""
+    queue = asyncio.Queue(maxsize=100)
+    inbound_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            while True:
+                msg = await queue.get()
+                yield {"event": "message", "data": json.dumps(msg)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in inbound_subscribers:
+                inbound_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/whatsapp/monitor/{group_jid:path}")
+async def whatsapp_monitor_group(group_jid: str, days: int = Query(7)):
+    """Obtiene mensajes de un grupo monitoreado."""
+    import re as _re
+    if not _re.match(r'^[\w@.\-]+$', group_jid):
+        raise HTTPException(status_code=400, detail="group_jid invalido")
+    messages = get_group_messages_range(group_jid, days)
+    return JSONResponse(content=messages)
+
+
+@app.get("/api/whatsapp/monitor")
+async def whatsapp_monitor_list():
+    """Lista todos los grupos monitoreados."""
+    groups = get_monitored_groups()
+    return JSONResponse(content=groups)
+
+
+@app.get("/api/whatsapp/chatbot/conversations")
+async def whatsapp_chatbot_conversations():
+    """Lista todas las conversaciones del chatbot."""
+    conversations = get_all_chatbot_conversations()
+    return JSONResponse(content=conversations)
+
+
+@app.get("/api/whatsapp/chatbot/conversation/{phone}")
+async def whatsapp_chatbot_conversation_detail(phone: str):
+    """Obtiene el historial de una conversacion del chatbot."""
+    messages = get_chatbot_conversation(phone)
+    return JSONResponse(content=messages)
+
+
+class TakeoverRequest(BaseModel):
+    phone: str
+    active: bool = True
+
+
+@app.post("/api/whatsapp/chatbot/takeover")
+async def whatsapp_chatbot_takeover(req: TakeoverRequest):
+    """Activa/desactiva el control humano sobre una conversacion del chatbot."""
+    set_human_override(req.phone, req.active)
+    return JSONResponse(content={
+        "status": "ok",
+        "phone": req.phone,
+        "human_override": req.active,
+    })
+
+
+@app.get("/api/whatsapp/polls/results/{poll_id}")
+async def whatsapp_poll_results(poll_id: str):
+    """Obtiene los resultados de una encuesta."""
+    results = get_poll_results(poll_id)
+    return JSONResponse(content=results)
+
+
+@app.get("/api/whatsapp/polls")
+async def whatsapp_polls_list():
+    """Lista todas las encuestas activas."""
+    polls = get_active_polls()
+    return JSONResponse(content=polls)
+
+
+class ComplianceCheckRequest(BaseModel):
+    message_text: str
+    context: str = "general"
+
+
+@app.post("/api/whatsapp/compliance-check")
+async def whatsapp_compliance_check(req: ComplianceCheckRequest):
+    """Verifica cumplimiento legal de un mensaje antes de enviarlo."""
+    result = await compliance_gate(req.message_text, req.context)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/whatsapp/alerts/history")
+async def whatsapp_alerts_history(days: int = Query(3)):
+    """Obtiene el historial de alertas de crisis."""
+    alerts = get_alerts(days)
+    return JSONResponse(content=alerts)
+
+
+@app.get("/api/whatsapp/audit")
+async def whatsapp_audit_log(days: int = Query(7)):
+    """Obtiene el audit log de mensajes enviados."""
+    log = get_audit_log(days)
+    return JSONResponse(content=log)
+
+
+@app.get("/api/whatsapp/qr/{instance_name}")
+async def whatsapp_get_qr(instance_name: str):
+    """Obtiene el QR code cacheado de una instancia."""
+    qr = qr_cache.get(instance_name, "")
+    state = connection_cache.get(instance_name, {}).get("state", "disconnected")
+    return JSONResponse(content={"qr": qr, "state": state})
+
+
+# ---- WhatsApp Instance / Messaging Proxy ---------------------------------
+# These endpoints expose the operations that previously lived in the Next.js
+# server-only routes (frontend/src/app/api/whatsapp/**). They are required so
+# the Capacitor iOS / Android build can hit them directly — the static SPA has
+# no Node server to proxy through.
+#
+# Auth note: instance_name is currently passed in by the client. Once the
+# auth migration lands (JWT / Clerk replacing NextAuth), this should be
+# derived from the validated session token instead of trusting the client.
+
+@app.post("/api/whatsapp/instance/{instance_name}/create")
+async def whatsapp_instance_create(instance_name: str):
+    """Crea una instancia de WhatsApp (o reconecta si ya existe)."""
+    try:
+        result = await evolution_client.create_instance(instance_name)
+        return JSONResponse(content=result)
+    except Exception:
+        try:
+            result = await evolution_client.connect_instance(instance_name)
+            return JSONResponse(content=result)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whatsapp/instance/{instance_name}/state")
+async def whatsapp_instance_state(instance_name: str):
+    """Devuelve el estado de conexion de una instancia."""
+    try:
+        return JSONResponse(content=await evolution_client.get_connection_state(instance_name))
+    except Exception:
+        return JSONResponse(content={"state": "disconnected"})
+
+
+@app.delete("/api/whatsapp/instance/{instance_name}")
+async def whatsapp_instance_logout(instance_name: str):
+    """Cierra sesion de una instancia."""
+    try:
+        return JSONResponse(content=await evolution_client.logout_instance(instance_name))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whatsapp/instance/{instance_name}/qr-live")
+async def whatsapp_instance_qr_live(instance_name: str):
+    """Pide a Evolution un QR fresco (no usa cache)."""
+    try:
+        result = await evolution_client.connect_instance(instance_name)
+        return JSONResponse(content={
+            "qr": result.get("base64") or (result.get("qrcode") or {}).get("base64") or "",
+            "state": result.get("state") or "qr_pending",
+        })
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": str(e), "qr": "", "state": "error"},
+        )
+
+
+class WhatsAppCheckNumberRequest(BaseModel):
+    instance_name: str
+    phone: str
+
+
+@app.post("/api/whatsapp/contacts/check")
+async def whatsapp_check_number(req: WhatsAppCheckNumberRequest):
+    """Verifica si un numero esta registrado en WhatsApp."""
+    if not req.phone:
+        raise HTTPException(status_code=400, detail="Se requiere phone")
+    try:
+        return JSONResponse(content=await evolution_client.check_number(req.instance_name, req.phone))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/whatsapp/groups/{instance_name}")
+async def whatsapp_get_groups(instance_name: str):
+    """Lista los grupos de la instancia."""
+    try:
+        groups = await evolution_client.get_groups(instance_name)
+        return JSONResponse(content=groups or [])
+    except Exception:
+        return JSONResponse(content=[])
+
+
+class WhatsAppJoinGroupRequest(BaseModel):
+    instance_name: str
+    invite_code: str
+
+
+@app.post("/api/whatsapp/groups/join")
+async def whatsapp_join_group(req: WhatsAppJoinGroupRequest):
+    """Une la instancia a un grupo via invite code."""
+    if not req.invite_code:
+        raise HTTPException(status_code=400, detail="Se requiere invite_code")
+    code = req.invite_code.split("/")[-1] if "/" in req.invite_code else req.invite_code
+    try:
+        result = await evolution_client.join_group(req.instance_name, code)
+        return JSONResponse(content={"success": True, "result": result})
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class WhatsAppSendRequest(BaseModel):
+    instance_name: str
+    phone: str
+    message: str | None = None
+    media_url: str | None = None
+    caption: str | None = None
+    media_type: str | None = "image"
+
+
+@app.post("/api/whatsapp/send")
+async def whatsapp_send(req: WhatsAppSendRequest):
+    """Envia mensaje de texto o media a un numero."""
+    if not req.phone:
+        raise HTTPException(status_code=400, detail="Se requiere phone")
+    try:
+        if req.media_url:
+            result = await evolution_client.send_media(
+                req.instance_name, req.phone, req.media_url,
+                req.caption or "", req.media_type or "image",
+            )
+            return JSONResponse(content={"success": True, "result": result})
+        elif req.message:
+            result = await evolution_client.send_text(req.instance_name, req.phone, req.message)
+            return JSONResponse(content={"success": True, "result": result})
+        else:
+            raise HTTPException(status_code=400, detail="Se requiere message o media_url")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class WhatsAppSendPollRequest(BaseModel):
+    instance_name: str
+    question: str
+    options: list[str]
+    recipients: list[str]
+
+
+@app.post("/api/whatsapp/polls/send")
+async def whatsapp_polls_send(req: WhatsAppSendPollRequest):
+    """Envia una encuesta a multiples destinatarios con rate limit."""
+    if not req.question or len(req.options) < 2 or not req.recipients:
+        raise HTTPException(status_code=400, detail="Se requiere question, options (min 2) y recipients")
+
+    results = []
+    for i, recipient in enumerate(req.recipients):
+        try:
+            r = await evolution_client.send_poll(req.instance_name, recipient, req.question, req.options)
+            results.append({"recipient": recipient, "success": True, "messageId": (r.get("key") or {}).get("id")})
+        except Exception as e:
+            results.append({"recipient": recipient, "success": False, "error": str(e)})
+        if len(req.recipients) > 1 and i < len(req.recipients) - 1:
+            await asyncio.sleep(3)
+
+    return JSONResponse(content={"success": True, "results": results})
+
+
+# ---- Social Media API ----
+
+@app.get("/api/social/comments")
+async def social_comments(
+    days: int = Query(1),
+    platform: str = Query("all"),
+    sentiment: str = Query("all"),
+    source_type: str = Query("all"),
+    news_source: str = Query("all"),
+    candidate: str = Query("all"),
+    limit: int = Query(500),
+    offset: int = Query(0),
+    sort_by: str = Query("relevance"),
+):
+    """Obtiene comentarios de redes sociales filtrados.
+    sort_by: 'relevance' (engagement + recencia) o 'recent' (solo por tiempo).
+    limit=0 devuelve todos los documentos que matchean (cap seguridad 100k).
+    Header X-Total-Count incluye el total del universo para paginación."""
+    comments = await sm_get_comments_async(
+        days=days, platform=platform, sentiment=sentiment,
+        source_type=source_type, news_source=news_source,
+        candidate=candidate, limit=limit, offset=offset, sort_by=sort_by,
+    )
+    # Total universo para paginación
+    total = 0
+    try:
+        stats = await sm_get_comments_stats_async(
+            days=days, platform=platform, source_type=source_type,
+            news_source=news_source, candidate=candidate,
+        )
+        total = stats.get("total", 0)
+    except Exception:
+        total = len(comments)
+    return JSONResponse(
+        content=comments,
+        headers={
+            "X-Total-Count": str(total),
+            "X-Returned-Count": str(len(comments)),
+            "X-Offset": str(offset),
+            "Access-Control-Expose-Headers": "X-Total-Count, X-Returned-Count, X-Offset",
+        },
+    )
+
+
+@app.get("/api/social/stats")
+async def social_stats(
+    days: int = Query(1),
+    platform: str = Query("all"),
+    source_type: str = Query("all"),
+    news_source: str = Query("all"),
+    candidate: str = Query("all"),
+):
+    """Estadisticas agregadas del universo de comments en la ventana dada.
+    Usa count_documents + aggregate — sin cargar documentos. Este endpoint
+    alimenta las stat cards del dashboard con los totales REALES (no el
+    conteo del array truncado)."""
+    stats = await sm_get_comments_stats_async(
+        days=days, platform=platform, source_type=source_type,
+        news_source=news_source, candidate=candidate,
+    )
+    return JSONResponse(content=stats)
+
+
+@app.get("/api/social/comments/stream")
+async def social_comments_stream():
+    """SSE stream de nuevos comentarios en tiempo real."""
+    queue = asyncio.Queue(maxsize=100)
+    social_media_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Enviar items recientes al conectar
+            for item in recent_social_items:
+                yield {"event": "comment", "data": json.dumps(item)}
+            # Stream nuevos
+            while True:
+                item = await queue.get()
+                yield {"event": "comment", "data": json.dumps(item)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in social_media_subscribers:
+                social_media_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/social/sentiment")
+async def social_sentiment(
+    days: int = Query(1),
+    platform: str = Query("all"),
+    source_type: str = Query("all"),
+):
+    """Obtiene historial de sentimiento para graficas, con filtro opcional por plataforma/fuente.
+    Si los agregados pre-calculados no tienen desglose, recalcula desde comentarios crudos."""
+    from handlers.social_media_handler import _calc_sentiment_stats
+    from collections import defaultdict
+
+    # Sin filtro: devolver agregados directamente
+    if platform == "all" and source_type == "all":
+        history = await sm_get_sentiment_async(days=days)
+        return JSONResponse(content=history)
+
+    # Con filtro: intentar extraer de agregados pre-calculados primero
+    history = await sm_get_sentiment_async(days=days)
+    filtered = []
+
+    if platform != "all":
+        for day_data in history:
+            bp = day_data.get("by_platform", {})
+            if platform in bp:
+                entry = dict(bp[platform])
+                entry["date"] = day_data["date"]
+                entry["updated_at"] = day_data.get("updated_at", "")
+                filtered.append(entry)
+    elif source_type != "all":
+        for day_data in history:
+            bst = day_data.get("by_source_type", {})
+            if source_type in bst:
+                entry = dict(bst[source_type])
+                entry["date"] = day_data["date"]
+                entry["updated_at"] = day_data.get("updated_at", "")
+                filtered.append(entry)
+
+    # Fallback: si no hay datos pre-calculados, recalcular desde comentarios crudos
+    if not filtered:
+        raw = await sm_get_comments_async(
+            days=days,
+            platform=platform if platform != "all" else "all",
+            limit=10000,
+        )
+        if source_type != "all":
+            raw = [c for c in raw if c.get("source_type", "social") == source_type]
+
+        by_date: dict[str, list] = defaultdict(list)
+        for c in raw:
+            ts = c.get("timestamp", c.get("collected_at", ""))
+            date_str = ts[:10] if ts else ""
+            if date_str:
+                by_date[date_str].append(c)
+
+        for date_str in sorted(by_date.keys()):
+            stats = _calc_sentiment_stats(by_date[date_str])
+            stats["date"] = date_str
+            stats["updated_at"] = ""
+            filtered.append(stats)
+
+    return JSONResponse(content=filtered)
+
+
+@app.get("/api/social/sentiment/entities")
+async def social_sentiment_entities(days: int = Query(1)):
+    """Sentimiento desglosado por entidad politica (Paloma, Petro, etc.)."""
+    from handlers.social_media_handler import POLITICAL_ENTITIES
+    history = await sm_get_sentiment_async(days=days)
+    # Agregar info de entidades disponibles
+    entities_meta = {
+        eid: einfo["label"] for eid, einfo in POLITICAL_ENTITIES.items()
+    }
+    return JSONResponse(content={
+        "entities": entities_meta,
+        "history": history,
+    })
+
+
+@app.get("/api/social/sentiment/candidates")
+async def social_sentiment_candidates(
+    days: int = Query(1),
+    source_type: str = Query("all"),
+    platform: str = Query("all"),
+    candidates: str = Query(""),
+):
+    """Lineas de tiempo de sentimiento por candidato presidencial.
+    Cuando se filtra por plataforma o fuente, recalcula desde comentarios crudos."""
+    from handlers.social_media_handler import (
+        POLITICAL_ENTITIES, CANDIDATE_IDS, detect_entities, _calc_sentiment_stats
+    )
+
+    requested = [c.strip() for c in candidates.split(",") if c.strip()] if candidates else CANDIDATE_IDS
+
+    # Si hay filtro de plataforma o fuente, recalcular desde comentarios crudos
+    if platform != "all" or source_type != "all":
+        from collections import defaultdict
+
+        raw = await sm_get_comments_async(days=days, platform=platform if platform != "all" else "all", limit=10000)
+        if source_type != "all":
+            raw = [c for c in raw if c.get("source_type", "social") == source_type]
+
+        # Agrupar por fecha y entidad
+        day_entity: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+        for c in raw:
+            ts = c.get("timestamp", c.get("collected_at", ""))
+            date_str = ts[:10] if ts else ""
+            if not date_str:
+                continue
+            entities = c.get("entities") or detect_entities(c.get("text", ""))
+            for eid in requested:
+                if eid in entities:
+                    day_entity[date_str][eid].append(c)
+
+        timeline = []
+        for date_str in sorted(day_entity.keys()):
+            for eid in requested:
+                clist = day_entity[date_str].get(eid, [])
+                if clist:
+                    stats = _calc_sentiment_stats(clist)
+                    timeline.append({
+                        "date": date_str,
+                        "entity_id": eid,
+                        "label": POLITICAL_ENTITIES.get(eid, {}).get("label", eid),
+                        "positive_pct": stats["positive_pct"],
+                        "negative_pct": stats["negative_pct"],
+                        "neutral_pct": stats["neutral_pct"],
+                        "total": stats["total"],
+                    })
+    else:
+        # Sin filtro: usar agregados pre-calculados
+        history = get_sentiment_history(days=days)
+        timeline = []
+        for day_data in history:
+            by_entity = day_data.get("by_entity", {})
+            for eid in requested:
+                if eid in by_entity:
+                    entry = by_entity[eid]
+                    timeline.append({
+                        "date": day_data["date"],
+                        "entity_id": eid,
+                        "label": entry.get("label", POLITICAL_ENTITIES.get(eid, {}).get("label", eid)),
+                        "positive_pct": entry.get("positive_pct", 0),
+                        "negative_pct": entry.get("negative_pct", 0),
+                        "neutral_pct": entry.get("neutral_pct", 0),
+                        "total": entry.get("total", 0),
+                    })
+
+    candidates_meta = {
+        eid: POLITICAL_ENTITIES[eid]["label"]
+        for eid in requested if eid in POLITICAL_ENTITIES
+    }
+
+    return JSONResponse(content={
+        "candidates": candidates_meta,
+        "timeline": timeline,
+    })
+
+
+@app.get("/api/social/news-sources")
+async def social_news_sources(days: int = Query(1)):
+    """Lista fuentes de noticias con conteo de articulos para filtros."""
+    comments = await sm_get_comments_async(days=days, platform="news", limit=10000)
+    sources: dict[str, int] = {}
+    for c in comments:
+        ns = c.get("news_source", "unknown")
+        sources[ns] = sources.get(ns, 0) + 1
+    return JSONResponse(content=sources)
+
+
+@app.get("/api/social/metrics-history")
+async def social_metrics_history(days: int = Query(365)):
+    """Historial de metricas a largo plazo (hasta 365 dias).
+    Retorna snapshot diario con: sentimiento, engagement, alcance,
+    desglose por candidato, plataforma y medio.
+    Ideal para graficas de evolucion temporal."""
+    history = await get_metrics_history_async(days=days)
+    return JSONResponse(content=history)
+
+
+@app.get("/api/social/trends/candidates")
+async def social_trends_candidates():
+    """Interes de busqueda en Google Trends para los candidatos presidenciales.
+    Consulta en batches de 5 (limite de Google Trends) y devuelve ranking."""
+    import asyncio as _asyncio
+
+    candidate_names = [
+        "Paloma Valencia", "Claudia Lopez", "Ivan Cepeda",
+        "Sergio Fajardo", "Miguel Uribe", "Roy Barreras",
+        "Clara Lopez", "Oscar Lizcano", "Abelardo Espriella",
+        "Sondra Macollins", "Pipe Cordoba",
+    ]
+    candidate_ids = [
+        "paloma_valencia", "claudia_lopez", "ivan_cepeda",
+        "sergio_fajardo", "miguel_uribe", "roy_barreras",
+        "clara_lopez", "oscar_lizcano", "abelardo_espriella",
+        "sondra_macollins", "pipe_cordoba",
+    ]
+
+    results: dict[str, int] = {}
+    try:
+        from core.tools import _build_pytrends
+        loop = _asyncio.get_running_loop()
+        # Batch 1: top 5
+        batch1 = candidate_names[:5]
+        pytrends = _build_pytrends()
+        await loop.run_in_executor(None, lambda: pytrends.build_payload(batch1, timeframe="now 7-d", geo="CO"))
+        df1 = await loop.run_in_executor(None, pytrends.interest_over_time)
+        if not df1.empty:
+            for name in batch1:
+                if name in df1.columns:
+                    results[name] = int(df1[name].mean())
+
+        await _asyncio.sleep(2)  # Rate limit
+
+        # Batch 2: remaining
+        batch2 = candidate_names[5:]
+        if batch2:
+            pytrends2 = _build_pytrends()
+            await loop.run_in_executor(None, lambda: pytrends2.build_payload(batch2, timeframe="now 7-d", geo="CO"))
+            df2 = await loop.run_in_executor(None, pytrends2.interest_over_time)
+            if not df2.empty:
+                for name in batch2:
+                    if name in df2.columns:
+                        results[name] = int(df2[name].mean())
+    except Exception as e:
+        # Fallback: SerpApi
+        from config import SERPAPI_KEY
+        if SERPAPI_KEY:
+            try:
+                import httpx
+                async with httpx.AsyncClient(timeout=15) as client:
+                    for name in candidate_names:
+                        resp = await client.get(
+                            "https://serpapi.com/search.json",
+                            params={"engine": "google_trends", "q": name, "geo": "CO", "api_key": SERPAPI_KEY, "data_type": "TIMESERIES"},
+                        )
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            tl = data.get("interest_over_time", {}).get("timeline_data", [])
+                            if tl:
+                                vals = [int(p.get("values", [{}])[0].get("extracted_value", 0)) for p in tl[-7:]]
+                                results[name] = int(sum(vals) / max(len(vals), 1))
+            except Exception:
+                pass
+        if not results:
+            return JSONResponse(content={"error": str(e), "candidates": [], "updated_at": ""})
+
+    # Map names to IDs and sort by interest
+    ranking = []
+    for i, name in enumerate(candidate_names):
+        cid = candidate_ids[i] if i < len(candidate_ids) else name.lower().replace(" ", "_")
+        score = results.get(name, 0)
+        ranking.append({"id": cid, "name": name, "interest": score})
+    ranking.sort(key=lambda x: x["interest"], reverse=True)
+
+    from datetime import datetime, timezone
+    return JSONResponse(content={
+        "candidates": ranking,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+
+
+@app.get("/api/social/trends/timeline")
+async def social_trends_timeline():
+    """Timeline diaria de Google Trends con volumenes estimados."""
+    import asyncio as _asyncio
+
+    batches = [
+        {
+            "names": ["Paloma Valencia", "Ivan Cepeda", "Abelardo Espriella", "Claudia Lopez", "Sergio Fajardo"],
+            "ids": ["paloma_valencia", "ivan_cepeda", "abelardo_espriella", "claudia_lopez", "sergio_fajardo"],
+        },
+        {
+            "names": ["Miguel Uribe", "Pipe Cordoba", "Roy Barreras", "Clara Lopez", "Oscar Lizcano"],
+            "ids": ["miguel_uribe", "pipe_cordoba", "roy_barreras", "clara_lopez", "oscar_lizcano"],
+        },
+    ]
+
+    VOLUME_FACTOR = 1500
+    timeline: list[dict] = []
+    name_to_id: dict[str, str] = {}
+
+    try:
+        from core.tools import _build_pytrends
+        loop = _asyncio.get_running_loop()
+
+        for batch in batches:
+            for n, cid in zip(batch["names"], batch["ids"]):
+                name_to_id[n] = cid
+            pt = _build_pytrends()
+            bnames = batch["names"]
+            await loop.run_in_executor(None, lambda: pt.build_payload(bnames, timeframe="now 7-d", geo="CO"))
+            df = await loop.run_in_executor(None, pt.interest_over_time)
+            if not df.empty:
+                daily = df.drop(columns=["isPartial"], errors="ignore").resample("D").mean()
+                for date_idx, row in daily.iterrows():
+                    date_str = date_idx.strftime("%Y-%m-%d")
+                    day_entry = next((t for t in timeline if t["date"] == date_str), None)
+                    if not day_entry:
+                        day_entry = {"date": date_str}
+                        timeline.append(day_entry)
+                    for name in bnames:
+                        if name in row.index:
+                            day_entry[name_to_id[name]] = {
+                                "interest": int(round(row[name])),
+                                "volume": int(round(row[name])) * VOLUME_FACTOR,
+                            }
+            await _asyncio.sleep(2)
+        timeline.sort(key=lambda t: t["date"])
+    except Exception as e:
+        return JSONResponse(content={"error": str(e), "timeline": [], "updated_at": ""})
+
+    from datetime import datetime as _dt, timezone as _tz
+    return JSONResponse(content={
+        "timeline": timeline,
+        "volume_factor": VOLUME_FACTOR,
+        "note": "Volumenes estimados. 1 punto indice ~ 1,500 busquedas/dia en Colombia.",
+        "updated_at": _dt.now(_tz.utc).isoformat(),
+    })
+
+
+# ---- Brand24-style analytics endpoints ----
+
+@app.get("/api/social/mentions-reach")
+async def social_mentions_reach(
+    days: int = Query(7),
+    candidate: str = Query("all"),
+    platform: str = Query("all"),
+    granularity: str = Query("day"),
+):
+    """Time series of mentions count + reach estimate, grouped by day/week."""
+    from datetime import timedelta
+    from collections import defaultdict
+
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, platform=platform, limit=50000,
+    )
+
+    buckets: dict[str, dict] = defaultdict(lambda: {"mentions": 0, "reach": 0, "engagement": 0})
+
+    for c in comments:
+        ts = c.get("timestamp") or c.get("collected_at", "")
+        try:
+            dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except (ValueError, TypeError, AttributeError):
+            continue
+
+        if granularity == "week":
+            # ISO week start (Monday)
+            key = (dt - timedelta(days=dt.weekday())).strftime("%Y-%m-%d")
+        else:
+            key = dt.strftime("%Y-%m-%d")
+
+        buckets[key]["mentions"] += 1
+        buckets[key]["reach"] += c.get("reach_estimate", 0)
+        buckets[key]["engagement"] += c.get("engagement_score", 0)
+
+    result = [
+        {"date": k, **v}
+        for k, v in sorted(buckets.items())
+    ]
+    return JSONResponse(content=result)
+
+
+@app.get("/api/social/overview")
+async def social_overview(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+):
+    """Brand24-style overview metrics with % change vs previous period."""
+    from datetime import timedelta
+
+    current = await sm_get_comments_async(days=days, candidate=candidate, limit=50000)
+    previous = await sm_get_comments_async(days=days * 2, candidate=candidate, limit=50000)
+
+    # Filter previous to only the previous period (exclude current)
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    prev_only = [c for c in previous if (c.get("collected_at") or "") < cutoff]
+
+    def _metrics(comments):
+        total = len(comments)
+        pos = sum(1 for c in comments if c.get("sentiment") == "positive")
+        neg = sum(1 for c in comments if c.get("sentiment") == "negative")
+        reach = sum(c.get("reach_estimate", 0) for c in comments)
+        engagement = sum(c.get("engagement_score", 0) for c in comments)
+        reactions = sum((c.get("likes", 0) or 0) + (c.get("shares", 0) or 0) for c in comments)
+        social = sum(1 for c in comments if c.get("source_type", "social") == "social")
+        news = sum(1 for c in comments if c.get("source_type") == "news")
+        social_reach = sum(c.get("reach_estimate", 0) for c in comments if c.get("source_type", "social") == "social")
+        nonsocial_reach = sum(c.get("reach_estimate", 0) for c in comments if c.get("source_type") == "news")
+        return {
+            "total_mentions": total, "positive_count": pos, "negative_count": neg,
+            "total_reach": reach, "total_engagement": engagement,
+            "reactions_count": reactions, "social_mentions": social, "news_mentions": news,
+            "social_reach": social_reach, "nonsocial_reach": nonsocial_reach,
+        }
+
+    def _pct_change(cur, prev):
+        if prev == 0:
+            return 100 if cur > 0 else 0
+        return round((cur - prev) / prev * 100, 1)
+
+    cur = _metrics(current)
+    prev = _metrics(prev_only)
+
+    # Presence score (latest)
+    presence_score = 0
+    try:
+        from db import get_db
+        db = get_db()
+        if db is not None:
+            if candidate != "all":
+                doc = await db["presence_scores"].find_one(
+                    {"candidate_id": candidate}, sort=[("date", -1)]
+                )
+                if doc:
+                    presence_score = doc.get("score", 0)
+            else:
+                # Average presence score across all candidates
+                cursor = db["presence_scores"].aggregate([
+                    {"$sort": {"date": -1}},
+                    {"$group": {"_id": "$candidate_id", "score": {"$first": "$score"}}},
+                    {"$group": {"_id": None, "avg": {"$avg": "$score"}}},
+                ])
+                result = await cursor.to_list(length=1)
+                if result:
+                    presence_score = round(result[0].get("avg", 0))
+    except Exception:
+        pass
+
+    result = {
+        **cur,
+        "mentions_change_pct": _pct_change(cur["total_mentions"], prev["total_mentions"]),
+        "reach_change_pct": _pct_change(cur["total_reach"], prev["total_reach"]),
+        "positive_change_pct": _pct_change(cur["positive_count"], prev["positive_count"]),
+        "negative_change_pct": _pct_change(cur["negative_count"], prev["negative_count"]),
+        "presence_score": presence_score,
+    }
+    return JSONResponse(content=result)
+
+
+@app.get("/api/social/presence-score")
+async def social_presence_score(
+    candidate: str = Query("all"),
+    days: int = Query(30),
+):
+    """Presence score history per candidate."""
+    from db import get_db
+    db = get_db()
+    results = []
+
+    if db is not None:
+        try:
+            query = {}
+            if candidate != "all":
+                query["candidate_id"] = candidate
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+            query["date"] = {"$gte": cutoff}
+
+            cursor = db["presence_scores"].find(
+                query, {"_id": 0}
+            ).sort("date", -1).limit(500)
+            results = await cursor.to_list(length=500)
+        except Exception as e:
+            logger.error(f"[API] presence-score error: {e}")
+
+    return JSONResponse(content=results)
+
+
+@app.get("/api/social/top-influencers")
+async def social_top_influencers(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    page: int = Query(1),
+):
+    """Top accounts mentioning candidates, ordered by follower count."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+
+    author_stats: dict[str, dict] = {}
+    for c in comments:
+        author = c.get("author", "?")
+        if author in ("?", "desconocido", ""):
+            continue
+        if author not in author_stats:
+            author_stats[author] = {
+                "author": author,
+                "platform": c.get("platform", "unknown"),
+                "mention_count": 0,
+                "reach": 0,
+                "follower_count": c.get("follower_count", 0) or 0,
+            }
+        author_stats[author]["mention_count"] += 1
+        author_stats[author]["reach"] += c.get("reach_estimate", 0)
+        fc = c.get("follower_count", 0) or 0
+        if fc > author_stats[author]["follower_count"]:
+            author_stats[author]["follower_count"] = fc
+
+    sorted_influencers = sorted(
+        author_stats.values(),
+        key=lambda a: a["follower_count"],
+        reverse=True,
+    )
+
+    start = (page - 1) * limit
+    end = start + limit
+    page_results = sorted_influencers[start:end]
+
+    return JSONResponse(content={
+        "influencers": page_results,
+        "total": len(sorted_influencers),
+        "page": page,
+        "pages": (len(sorted_influencers) + limit - 1) // limit,
+    })
+
+
+@app.get("/api/social/influencer-scores")
+async def social_influencer_scores(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    page: int = Query(1),
+    sort_by: str = Query("score"),
+):
+    """Top influencers ranked by composite Influencer Score (0-100)."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"influencers": [], "total": 0, "page": 1, "pages": 1})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    match_filter: dict = {"date": {"$gte": cutoff}}
+    if candidate != "all":
+        match_filter["candidate_id"] = candidate
+
+    pipeline = [
+        {"$match": match_filter},
+        {"$sort": {"date": -1}},
+        {"$group": {
+            "_id": {"author": "$author", "candidate_id": "$candidate_id"},
+            "score": {"$first": "$score"},
+            "components": {"$first": "$components"},
+            "mention_count": {"$sum": "$mention_count"},
+            "total_engagement": {"$sum": "$total_engagement"},
+            "total_reach": {"$sum": "$total_reach"},
+            "follower_count": {"$max": "$follower_count"},
+            "platforms": {"$first": "$platforms"},
+            "primary_platform": {"$first": "$primary_platform"},
+            "avg_sentiment": {"$avg": "$avg_sentiment"},
+            "latest_date": {"$first": "$date"},
+        }},
+        {"$project": {
+            "_id": 0,
+            "author": "$_id.author",
+            "candidate_id": "$_id.candidate_id",
+            "score": 1, "components": 1, "mention_count": 1,
+            "total_engagement": 1, "total_reach": 1, "follower_count": 1,
+            "platforms": 1, "primary_platform": 1, "avg_sentiment": 1, "latest_date": 1,
+        }},
+    ]
+
+    sort_field_map = {
+        "score": "score", "engagement": "total_engagement",
+        "reach": "total_reach", "mentions": "mention_count",
+    }
+    sort_key = sort_field_map.get(sort_by, "score")
+    pipeline.append({"$sort": {sort_key: -1}})
+
+    try:
+        all_results = await db["influencer_scores"].aggregate(pipeline).to_list(length=5000)
+    except Exception:
+        all_results = []
+
+    total = len(all_results)
+    start = (page - 1) * limit
+    page_results = all_results[start:start + limit]
+
+    return JSONResponse(content={
+        "influencers": page_results,
+        "total": total,
+        "page": page,
+        "pages": max(1, (total + limit - 1) // limit),
+    })
+
+
+@app.get("/api/social/influencer-scores/{author}/history")
+async def social_influencer_score_history(
+    author: str,
+    candidate: str = Query("all"),
+    days: int = Query(30),
+):
+    """Historical influencer score for a specific author."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"history": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    query: dict = {"author": author, "date": {"$gte": cutoff}}
+    if candidate != "all":
+        query["candidate_id"] = candidate
+
+    try:
+        cursor = db["influencer_scores"].find(query, {"_id": 0}).sort("date", 1)
+        history = await cursor.to_list(length=days * 12)
+    except Exception:
+        history = []
+
+    return JSONResponse(content={"history": history})
+
+
+@app.get("/api/social/media-coverage")
+async def social_media_coverage(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+):
+    """Daily media coverage analysis per candidate (share of voice, sentiment, sources)."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"data": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["media_analysis"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0}
+        ).sort("date", -1)
+        data = await cursor.to_list(length=days)
+    except Exception:
+        data = []
+
+    # If filtering by candidate, trim each doc
+    if candidate != "all" and data:
+        for doc in data:
+            cands = doc.get("candidates", {})
+            if candidate in cands:
+                doc["candidates"] = {candidate: cands[candidate]}
+            else:
+                doc["candidates"] = {}
+            corrs = doc.get("agenda_correlations", [])
+            doc["agenda_correlations"] = [c for c in corrs if c.get("candidate_id") == candidate]
+
+    return JSONResponse(content={"data": data})
+
+
+@app.get("/api/social/agenda-setting")
+async def social_agenda_setting(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+):
+    """Agenda-setting analysis: who drives the conversation — media or social?"""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"correlations": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["media_analysis"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0, "agenda_correlations": 1, "date": 1}
+        ).sort("date", -1)
+        docs = await cursor.to_list(length=days)
+    except Exception:
+        docs = []
+
+    correlations = []
+    for doc in docs:
+        for corr in doc.get("agenda_correlations", []):
+            if candidate == "all" or corr.get("candidate_id") == candidate:
+                corr["date"] = doc.get("date")
+                correlations.append(corr)
+
+    return JSONResponse(content={"correlations": correlations})
+
+
+# ---- Candidate Engagement (official account content) ----
+
+
+@app.get("/api/social/candidate-engagement")
+async def social_candidate_engagement(
+    candidate: str = Query("all"),
+    platform: str = Query("all"),
+    days: int = Query(7),
+):
+    """Daily engagement aggregates for candidate official accounts."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"data": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    query: dict = {"date": {"$gte": cutoff}}
+    if candidate != "all":
+        query["candidate_id"] = candidate
+    if platform != "all":
+        query["platform"] = platform
+
+    try:
+        cursor = db["candidate_engagement_daily"].find(query, {"_id": 0}).sort("date", -1)
+        data = await cursor.to_list(length=days * 12 * 7)
+    except Exception:
+        data = []
+
+    return JSONResponse(content={"data": data})
+
+
+@app.get("/api/social/candidate-engagement/comparison")
+async def social_candidate_engagement_comparison(
+    days: int = Query(7),
+    metric: str = Query("total_likes"),
+):
+    """Cross-candidate engagement comparison aggregated over date range."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"candidates": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    valid_metric = metric if metric in (
+        "total_likes", "total_shares", "total_views", "avg_engagement_rate", "total_comments"
+    ) else "total_likes"
+
+    pipeline = [
+        {"$match": {"date": {"$gte": cutoff}}},
+        {"$group": {
+            "_id": "$candidate_id",
+            "total_likes": {"$sum": "$total_likes"},
+            "total_shares": {"$sum": "$total_shares"},
+            "total_comments": {"$sum": "$total_comments"},
+            "total_views": {"$sum": "$total_views"},
+            "avg_engagement_rate": {"$avg": "$avg_engagement_rate"},
+            "total_posts": {"$sum": "$post_count"},
+        }},
+        {"$sort": {valid_metric: -1}},
+    ]
+    try:
+        results = await db["candidate_engagement_daily"].aggregate(pipeline).to_list(length=20)
+    except Exception:
+        results = []
+
+    candidates = []
+    for r in results:
+        r["candidate_id"] = r.pop("_id")
+        r["avg_engagement_rate"] = round(r.get("avg_engagement_rate", 0), 2)
+        candidates.append(r)
+
+    return JSONResponse(content={"candidates": candidates})
+
+
+@app.get("/api/social/candidate-engagement/posts")
+async def social_candidate_engagement_posts(
+    candidate: str = Query(...),
+    platform: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    sort_by: str = Query("engagement"),
+):
+    """Individual posts from a candidate's official accounts."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"posts": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    query: dict = {"candidate_id": candidate, "date": {"$gte": cutoff}}
+    if platform != "all":
+        query["platform"] = platform
+
+    sort_map = {
+        "engagement": [("metrics.likes", -1)],
+        "likes": [("metrics.likes", -1)],
+        "views": [("metrics.views", -1)],
+        "recent": [("published_at", -1)],
+    }
+    sort_spec = sort_map.get(sort_by, [("metrics.likes", -1)])
+
+    try:
+        cursor = db["candidate_engagement"].find(query, {"_id": 0}).sort(sort_spec).limit(limit)
+        posts = await cursor.to_list(length=limit)
+    except Exception:
+        posts = []
+
+    return JSONResponse(content={"posts": posts})
+
+
+@app.get("/api/social/candidate-engagement/status")
+async def social_engagement_status():
+    """Status of the engagement collection worker."""
+    from workers.engagement_collector import get_engagement_status
+    return JSONResponse(content=get_engagement_status())
+
+
+# ---- YouTube Interview Analysis ----
+
+
+@app.get("/api/social/interviews")
+async def social_interviews(
+    candidate: str = Query("all"),
+    days: int = Query(180),
+    limit: int = Query(50),
+    sort: str = Query("recent"),
+    search: str = Query(""),
+    tone: str = Query(""),
+    min_views: int = Query(0),
+):
+    """List analyzed interviews with filtering, search, and sorting.
+
+    Params:
+        candidate: candidate_id or "all"
+        days: lookback window (default 180 = 6 months)
+        limit: max results
+        sort: "recent" (by analyzed_at), "views" (by views), "relevance" (by positions count)
+        search: text search in video_title, channel
+        tone: filter by tone (agresivo, conciliador, técnico, populista, defensivo)
+        min_views: minimum view count filter
+    """
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"interviews": [], "total": 0})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    query: dict = {"analyzed_at": {"$gte": cutoff}}
+    if candidate != "all":
+        # Support comma-separated candidate list
+        cids = [c.strip() for c in candidate.split(",") if c.strip()]
+        if len(cids) == 1:
+            query["candidate_id"] = cids[0]
+        elif len(cids) > 1:
+            query["candidate_id"] = {"$in": cids}
+    if search:
+        query["$or"] = [
+            {"video_title": {"$regex": search, "$options": "i"}},
+            {"channel": {"$regex": search, "$options": "i"}},
+        ]
+    if tone:
+        query["tone"] = tone
+    if min_views > 0:
+        query["views"] = {"$gte": min_views}
+
+    # Sorting
+    sort_field = {
+        "recent": [("analyzed_at", -1)],
+        "views": [("views", -1)],
+        "published": [("published_at", -1)],
+        "relevance": [("views", -1)],  # fallback, re-sort in Python below
+    }.get(sort, [("analyzed_at", -1)])
+
+    try:
+        # Get total count for pagination info
+        total = await db["interview_analyses"].count_documents(query)
+        cursor = db["interview_analyses"].find(query, {"_id": 0}).sort(sort_field).limit(limit)
+        interviews = await cursor.to_list(length=limit)
+
+        # Re-sort by "relevance" = positions + promises + attacks count
+        if sort == "relevance":
+            interviews.sort(
+                key=lambda iv: (
+                    len(iv.get("positions", []))
+                    + len(iv.get("promises", []))
+                    + len(iv.get("opponent_attacks", []))
+                ),
+                reverse=True,
+            )
+    except Exception:
+        interviews = []
+        total = 0
+
+    return JSONResponse(content={"interviews": interviews, "total": total})
+
+
+@app.get("/api/social/candidate-positions")
+async def social_candidate_positions(
+    candidate: str = Query(...),
+):
+    """Consolidated positions for a candidate (or all) across all analyzed interviews."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"positions": []})
+
+    query: dict = {}
+    if candidate != "all":
+        cids = [c.strip() for c in candidate.split(",") if c.strip()]
+        if len(cids) == 1:
+            query["candidate_id"] = cids[0]
+        elif len(cids) > 1:
+            query["candidate_id"] = {"$in": cids}
+
+    try:
+        cursor = db["candidate_positions"].find(
+            query, {"_id": 0}
+        ).sort("updated_at", -1)
+        positions = await cursor.to_list(length=200)
+    except Exception:
+        positions = []
+
+    return JSONResponse(content={"positions": positions})
+
+
+@app.get("/api/social/candidate-positions/compare")
+async def social_candidate_positions_compare(
+    topic: str = Query(...),
+    candidates: str = Query(""),
+):
+    """Compare positions of multiple candidates on a specific topic."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"topic": topic, "candidates": {}})
+
+    query: dict = {"topic": {"$regex": topic, "$options": "i"}}
+    if candidates:
+        cid_list = [c.strip() for c in candidates.split(",") if c.strip()]
+        if cid_list:
+            query["candidate_id"] = {"$in": cid_list}
+
+    try:
+        cursor = db["candidate_positions"].find(query, {"_id": 0})
+        docs = await cursor.to_list(length=50)
+    except Exception:
+        docs = []
+
+    result: dict = {}
+    for doc in docs:
+        result[doc["candidate_id"]] = {
+            "current_stance": doc.get("current_stance", ""),
+            "history_count": len(doc.get("history", [])),
+            "updated_at": doc.get("updated_at", ""),
+        }
+
+    return JSONResponse(content={"topic": topic, "candidates": result})
+
+
+@app.post("/api/social/interviews/analyze")
+async def social_interviews_analyze(request: Request):
+    """Trigger manual interview analysis for a candidate."""
+    from features.youtube_interviews import InterviewAnalyzer
+    from handlers.social_media_handler import CANDIDATE_IDS
+
+    body = await request.json()
+    candidate_id = body.get("candidate_id", "")
+
+    if not candidate_id or candidate_id not in CANDIDATE_IDS:
+        return JSONResponse(
+            status_code=400,
+            content={"error": f"Invalid candidate_id. Valid: {CANDIDATE_IDS}"},
+        )
+
+    # Get candidate name from POLITICAL_ENTITIES
+    from handlers.social_media_handler import POLITICAL_ENTITIES
+    entity = POLITICAL_ENTITIES.get(candidate_id, {})
+    candidate_name = entity.get("label", candidate_id)
+
+    analyzer = InterviewAnalyzer()
+
+    async def _run():
+        try:
+            results = await analyzer.run_full_pipeline(
+                candidate_id, candidate_name, max_interviews=10, days=180
+            )
+            return len(results)
+        except Exception as e:
+            logger.error(f"[Interviews] Pipeline error: {e}")
+            return 0
+
+    # Run in background
+    asyncio.create_task(_run())
+
+    return JSONResponse(content={"status": "queued", "candidate_id": candidate_id})
+
+
+@app.get("/api/social/interviews/scanner-status")
+async def social_interviews_scanner_status():
+    """Status of the automatic interview scanner worker."""
+    from workers.interview_scanner import get_interview_scanner_status
+    return JSONResponse(content=get_interview_scanner_status())
+
+
+# ---- Electoral Nowcasting (Daily Prediction) ----
+
+
+@app.get("/api/prediction/electoral")
+async def prediction_electoral(
+    days: int = Query(30),
+):
+    """Latest electoral nowcast prediction + history."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"latest": None, "history": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["nowcast_predictions"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0}
+        ).sort("date", -1)
+        history = await cursor.to_list(length=days)
+    except Exception:
+        history = []
+
+    latest = history[0] if history else None
+    return JSONResponse(content={"latest": latest, "history": history})
+
+
+@app.post("/api/prediction/polls")
+async def prediction_polls_input(request: Request):
+    """Input polling data manually."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(status_code=503, content={"error": "No database connection"})
+
+    body = await request.json()
+    source = body.get("source", "manual")
+    date = body.get("date", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    candidates = body.get("candidates", [])
+
+    if not candidates:
+        return JSONResponse(status_code=400, content={"error": "Missing candidates data"})
+
+    doc = {
+        "source": source,
+        "date": date,
+        "candidates": candidates,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    try:
+        await db["polling_data"].insert_one(doc)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+    return JSONResponse(content={"status": "ok", "date": date, "source": source})
+
+
+@app.get("/api/prediction/polls")
+async def prediction_polls_history(
+    days: int = Query(90),
+):
+    """Historical polling data."""
+    from db import get_db as _get_db
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"polls": []})
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["polling_data"].find(
+            {"date": {"$gte": cutoff}}, {"_id": 0}
+        ).sort("date", -1)
+        polls = await cursor.to_list(length=100)
+    except Exception:
+        polls = []
+
+    return JSONResponse(content={"polls": polls})
+
+
+@app.get("/api/prediction/model-info")
+async def prediction_model_info():
+    """Information about the current nowcasting model."""
+    from db import get_db as _get_db
+    db = _get_db()
+
+    info = {
+        "model_version": "heuristic_v1",
+        "training_samples": 0,
+        "feature_importance": {},
+        "last_retrain": None,
+    }
+
+    if db is not None:
+        try:
+            count = await db["polling_data"].count_documents({})
+            info["training_samples"] = count
+            if count >= 30:
+                info["model_version"] = "gbm_v1"
+            elif count >= 10:
+                info["model_version"] = "ridge_v1"
+        except Exception:
+            pass
+
+    return JSONResponse(content=info)
+
+
+@app.get("/api/social/top-mentions")
+async def social_top_mentions(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(20),
+    sort_by: str = Query("engagement_score"),
+):
+    """Top mentions sorted by engagement or reach."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+
+    valid_sort = sort_by if sort_by in ("engagement_score", "reach_estimate", "views", "likes") else "engagement_score"
+    sorted_comments = sorted(
+        comments,
+        key=lambda c: c.get(valid_sort, 0),
+        reverse=True,
+    )
+
+    return JSONResponse(content=sorted_comments[:limit])
+
+
+@app.get("/api/social/wordcloud")
+async def social_wordcloud(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(100),
+):
+    """Word frequencies for word cloud visualization."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+    words = extract_word_frequencies(comments, limit=limit)
+    return JSONResponse(content=words)
+
+
+@app.get("/api/social/hashtags")
+async def social_hashtags(
+    candidate: str = Query("all"),
+    days: int = Query(7),
+    limit: int = Query(30),
+):
+    """Trending hashtags extracted from mentions."""
+    comments = await sm_get_comments_async(
+        days=days, candidate=candidate, limit=50000,
+    )
+    hashtags = extract_hashtag_frequencies(comments, limit=limit)
+    return JSONResponse(content=hashtags)
+
+
+@app.get("/api/social/status")
+async def social_status():
+    """Data collection status: last run and next scheduled."""
+    from config import SOCIAL_MEDIA_POLL_INTERVAL
+    from storage.social_media_storage import get_settings as _sm_settings
+    settings = _sm_settings()
+    interval = settings.get("poll_interval_seconds", SOCIAL_MEDIA_POLL_INTERVAL)
+    # Get last collection timestamp from recent items
+    last_at = None
+    if recent_social_items:
+        last_item = recent_social_items[-1] if recent_social_items else None
+        if last_item:
+            last_at = last_item.get("collected_at") or last_item.get("timestamp")
+    return JSONResponse(content={
+        "last_collection_at": last_at,
+        "poll_interval_seconds": interval,
+    })
+
+
+@app.get("/api/social/pending")
+async def social_pending():
+    """Lista respuestas pendientes de aprobacion."""
+    pending = await get_pending_responses_async()
+    return JSONResponse(content=pending)
+
+
+@app.get("/api/social/pending/stream")
+async def social_pending_stream():
+    """SSE stream de respuestas pendientes en tiempo real."""
+    queue = asyncio.Queue(maxsize=100)
+    pending_response_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Enviar pendientes actuales al conectar
+            for item in get_pending_responses():
+                yield {"event": "pending", "data": json.dumps(item)}
+            # Stream nuevas
+            while True:
+                item = await queue.get()
+                yield {"event": "pending", "data": json.dumps(item)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in pending_response_subscribers:
+                pending_response_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.post("/api/social/approve/{response_id}")
+async def social_approve(response_id: str):
+    """Aprueba una respuesta pendiente."""
+    result = await handle_approve(response_id)
+    if result is None:
+        return JSONResponse(content={"error": "Respuesta no encontrada"}, status_code=404)
+    return JSONResponse(content=result)
+
+
+@app.post("/api/social/reject/{response_id}")
+async def social_reject(response_id: str, reason: str = Query("")):
+    """Rechaza una respuesta pendiente."""
+    result = await handle_reject(response_id, reason)
+    if result is None:
+        return JSONResponse(content={"error": "Respuesta no encontrada"}, status_code=404)
+    return JSONResponse(content=result)
+
+
+@app.post("/api/social/collect")
+async def social_collect(query: str = Query("")):
+    """Trigger manual para recolectar menciones. Sin query usa todos los keywords configurados."""
+    keywords = [query] if query else None  # None = usa los keywords de settings/config
+    comments = await collect_social_mentions(keywords=keywords)
+    return JSONResponse(content={
+        "collected": len(comments),
+        "comments": comments[:20],
+    })
+
+
+@app.get("/api/social/audit")
+async def social_audit(days: int = Query(7)):
+    """Audit log de respuestas aprobadas y rechazadas."""
+    audit = await get_response_audit_async(days=days)
+    return JSONResponse(content=audit)
+
+
+@app.get("/api/social/settings")
+async def social_settings_get():
+    """Obtiene la configuracion de redes sociales."""
+    return JSONResponse(content=sm_get_settings())
+
+
+# ---- Intelligence API (Advanced Analytics) ----
+
+@app.get("/api/intelligence/narratives")
+async def intelligence_narratives(
+    hours: int = Query(24),
+    n_topics: int = Query(10),
+    candidate: str = Query(""),
+):
+    """Extrae narrativas/temas de los comentarios recientes usando NLP clustering."""
+    from core.narratives import extract_narratives
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate, limit=10000)
+    texts = [c.get("text", "") for c in comments if c.get("text")]
+    timestamps = [c.get("timestamp", "") for c in comments if c.get("text")]
+    result = extract_narratives(texts, timestamps, n_topics=n_topics)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/intelligence/stance")
+async def intelligence_stance(
+    hours: int = Query(24),
+    candidate: str = Query(""),
+    limit: int = Query(50),
+):
+    """Analiza postura sobre temas politicos de los comentarios recientes."""
+    from core.stance import detect_stance_batch, aggregate_stances, get_narrative_distribution
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate)
+    texts = [c.get("text", "") for c in comments if c.get("text")][:limit]
+    stances = await detect_stance_batch(texts, max_concurrent=3)
+    aggregated = aggregate_stances(stances)
+    narrative_dist = get_narrative_distribution(stances)
+    return JSONResponse(content={
+        "topic_stances": aggregated,
+        "narrative_distribution": narrative_dist,
+        "total_analyzed": len(texts),
+    })
+
+
+@app.get("/api/intelligence/sov")
+async def intelligence_share_of_voice(hours: int = Query(24)):
+    """Calcula Share of Voice (participacion de voz) por candidato."""
+    from handlers.social_media_handler import CANDIDATE_IDS, POLITICAL_ENTITIES
+    comments = await sm_get_comments_async(hours=hours)
+    total = len(comments)
+    candidate_counts: dict[str, dict] = {}
+    for cid in CANDIDATE_IDS:
+        entity = POLITICAL_ENTITIES.get(cid, {})
+        label = entity.get("label", cid)
+        matching = [c for c in comments if cid in c.get("entities", [])]
+        count = len(matching)
+        if count == 0:
+            continue
+        sentiments = [c.get("sentiment", "neutral") for c in matching]
+        pos = sentiments.count("positive")
+        neg = sentiments.count("negative")
+        engagement = sum(c.get("engagement_score", 0) or 0 for c in matching)
+        candidate_counts[cid] = {
+            "candidate_id": cid,
+            "candidate_name": label,
+            "mention_count": count,
+            "share_of_voice_pct": round(count / max(total, 1) * 100, 1),
+            "positive_pct": round(pos / max(count, 1) * 100, 1),
+            "negative_pct": round(neg / max(count, 1) * 100, 1),
+            "engagement_total": engagement,
+            "avg_engagement": round(engagement / max(count, 1), 1),
+        }
+    sorted_candidates = sorted(candidate_counts.values(), key=lambda x: x["mention_count"], reverse=True)
+    return JSONResponse(content={
+        "period_hours": hours,
+        "total_mentions": total,
+        "candidates": sorted_candidates,
+    })
+
+
+@app.get("/api/intelligence/manipulation")
+async def intelligence_manipulation(hours: int = Query(24)):
+    """Detecta comportamiento coordinado inautentico, bots, y astroturfing."""
+    from core.manipulation_detector import run_full_analysis
+    comments = await sm_get_comments_async(hours=hours)
+    result = run_full_analysis(comments)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/intelligence/influence")
+async def intelligence_influence_network(hours: int = Query(24), top_n: int = Query(30)):
+    """Construye grafo de influencia y retorna nodos, edges, y comunidades."""
+    from core.influence_network import build_interaction_graph, get_top_influencers, detect_echo_chambers, get_bridge_accounts
+    comments = await sm_get_comments_async(hours=hours)
+    graph = build_interaction_graph(comments)
+    influencers = get_top_influencers(graph, top_n=top_n)
+    echo_chambers = detect_echo_chambers(graph)
+    bridges = get_bridge_accounts(graph)
+    return JSONResponse(content={
+        "graph": {"nodes": graph["nodes"][:200], "edges": graph["edges"][:500]},
+        "stats": graph["stats"],
+        "top_influencers": influencers,
+        "echo_chambers": echo_chambers,
+        "bridge_accounts": bridges,
+    })
+
+
+@app.get("/api/intelligence/credibility")
+async def intelligence_credibility(hours: int = Query(24)):
+    """Evalua credibilidad de fuentes en los comentarios recientes."""
+    from core.credibility import score_source_credibility, compute_content_credibility
+    comments = await sm_get_comments_async(hours=hours)
+    source_scores: dict[str, dict] = {}
+    low_credibility = []
+    for c in comments:
+        url = c.get("url", "")
+        if not url:
+            continue
+        from core.credibility import _extract_domain
+        domain = _extract_domain(url)
+        if domain not in source_scores:
+            source_scores[domain] = score_source_credibility(url)
+            source_scores[domain]["mention_count"] = 0
+        source_scores[domain]["mention_count"] += 1
+        if source_scores[domain]["score"] < 0.4:
+            low_credibility.append({
+                "text": c.get("text", "")[:200],
+                "url": url,
+                "source": domain,
+                "credibility_score": source_scores[domain]["score"],
+            })
+    sorted_sources = sorted(source_scores.values(), key=lambda x: x.get("mention_count", 0), reverse=True)
+    return JSONResponse(content={
+        "sources": sorted_sources[:50],
+        "low_credibility_content": low_credibility[:20],
+        "total_sources": len(source_scores),
+    })
+
+
+@app.post("/api/intelligence/report")
+async def intelligence_generate_report(hours: int = Query(24)):
+    """Genera un reporte de inteligencia politica (HTML + PDF si disponible)."""
+    from features.report_generator import generate_daily_report
+    result = await generate_daily_report(hours=hours)
+    return JSONResponse(content={
+        "html_path": result.get("html_path"),
+        "pdf_path": result.get("pdf_path"),
+        "data": {
+            "executive_summary": result.get("data", {}).get("executive_summary", ""),
+            "metrics": result.get("data", {}).get("metrics", []),
+            "period": result.get("data", {}).get("period", ""),
+        },
+    })
+
+
+@app.get("/api/intelligence/report/download/{filename}")
+async def intelligence_download_report(filename: str):
+    """Descarga un reporte generado (PDF o HTML)."""
+    from fastapi.responses import FileResponse
+    from features.report_generator import REPORTS_DIR
+    filepath = REPORTS_DIR / filename
+    if not filepath.exists():
+        return JSONResponse(content={"error": "Reporte no encontrado"}, status_code=404)
+    media_type = "application/pdf" if filename.endswith(".pdf") else "text/html"
+    return FileResponse(str(filepath), media_type=media_type, filename=filename)
+
+
+@app.get("/api/intelligence/emotions")
+async def intelligence_emotions(hours: int = Query(24), candidate: str = Query("")):
+    """Distribucion de emociones, hate speech, ironia, y perfiles VAD."""
+    comments = await sm_get_comments_async(hours=hours, candidate=candidate)
+    from collections import Counter
+    emotion_dist = Counter()
+    hate_count = 0
+    ironic_count = 0
+    voter_profiles = Counter()
+    vad_sums = {"valence": 0.0, "arousal": 0.0, "dominance": 0.0}
+    total = 0
+    for c in comments:
+        emo = c.get("emotion", "others")
+        emotion_dist[emo] += 1
+        if c.get("is_hate_speech"):
+            hate_count += 1
+        if c.get("is_ironic"):
+            ironic_count += 1
+        vp = c.get("voter_profile", "mixto")
+        voter_profiles[vp] += 1
+        vad = c.get("vad", {})
+        for k in vad_sums:
+            vad_sums[k] += vad.get(k, 0)
+        total += 1
+    avg_vad = {k: round(v / max(total, 1), 3) for k, v in vad_sums.items()}
+    return JSONResponse(content={
+        "total_analyzed": total,
+        "emotion_distribution": dict(emotion_dist),
+        "hate_speech_count": hate_count,
+        "hate_speech_pct": round(hate_count / max(total, 1) * 100, 1),
+        "ironic_count": ironic_count,
+        "ironic_pct": round(ironic_count / max(total, 1) * 100, 1),
+        "voter_profiles": dict(voter_profiles),
+        "avg_vad": avg_vad,
+    })
+
+
+# ---- MCP Tools API ----
+
+@app.get("/api/mcp/tools")
+async def mcp_tools_list():
+    """Lista las herramientas disponibles via MCP servers."""
+    if not mcp_manager:
+        return JSONResponse(content={"tools": []})
+    tools = [
+        {"name": t.name, "server": t.server_name, "description": t.description}
+        for t in mcp_manager._tools.values()
+    ]
+    return JSONResponse(content={"tools": tools})
+
+
+class MCPToolCallRequest(BaseModel):
+    tool_name: str
+    arguments: dict = {}
+
+
+@app.post("/api/mcp/call")
+async def mcp_tool_call(req: MCPToolCallRequest):
+    """Ejecuta una herramienta MCP."""
+    if not mcp_manager:
+        return JSONResponse(content={"error": "MCP Manager no inicializado"}, status_code=503)
+    result = await mcp_manager.call_tool(req.tool_name, req.arguments)
+    return JSONResponse(content={"result": result})
+
+
+class SocialSettingsRequest(BaseModel):
+    human_approval_enabled: bool | None = None
+    keywords: list[str] | None = None
+    poll_interval_seconds: int | None = None
+    auto_respond_to_positive: bool | None = None
+
+
+@app.post("/api/social/settings")
+async def social_settings_update(req: SocialSettingsRequest):
+    """Actualiza la configuracion de redes sociales."""
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    settings = sm_update_settings(updates)
+    return JSONResponse(content=settings)
+
+
+# ---- Orchestrator Telemetry API (Centro Neural) ----
+
+@app.get("/api/orchestrator/stream")
+async def orchestrator_stream():
+    """SSE stream de telemetria del orquestador en tiempo real."""
+    queue = asyncio.Queue(maxsize=200)
+    telemetry_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Enviar eventos recientes al conectar
+            for evt in recent_telemetry:
+                yield {"event": "telemetry", "data": json.dumps(evt)}
+            # Stream nuevos
+            while True:
+                evt = await queue.get()
+                yield {"event": "telemetry", "data": json.dumps(evt)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in telemetry_subscribers:
+                telemetry_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/orchestrator/stats")
+async def orchestrator_stats():
+    """Retorna stats del orquestador + divisiones para el Centro Neural."""
+    return JSONResponse(content=get_stats_with_divisions(orchestrator))
+
+
+# ---- Agents Health API ----
+
+@app.get("/api/agents/health")
+async def agents_health_endpoint(hours: int = Query(24)):
+    """Salud de todos los agentes: definicion + metricas + estado activo."""
+    if not orchestrator:
+        return JSONResponse({"error": "Orchestrator no disponible"}, status_code=503)
+
+    # Get all agent definitions
+    all_agents = orchestrator.get_all_agents()
+
+    # Get activity stats with division map
+    agent_division_map = {a.id: a.division for a in all_agents}
+    stats = get_activity_stats(hours=hours, agent_division_map=agent_division_map)
+    by_agent = stats.get("by_agent", {})
+
+    # Get active agents from telemetry
+    telemetry_stats = get_stats_with_divisions(orchestrator)
+    active_set = set(telemetry_stats.get("active_agents", []))
+
+    # Build per-agent health response
+    agents_health = []
+    for agent in all_agents:
+        agent_stats = by_agent.get(agent.id, {})
+        agents_health.append({
+            "id": agent.id,
+            "name": agent.name,
+            "emoji": agent.emoji,
+            "division": agent.division,
+            "division_name": agent.division_name,
+            "color": agent.color,
+            "is_active": agent.id in active_set,
+            "last_activity_at": agent_stats.get("last_activity_at"),
+            "last_status": agent_stats.get("last_status"),
+            "last_24h": {
+                "total": agent_stats.get("total", 0),
+                "success": agent_stats.get("success", 0),
+                "error": agent_stats.get("error", 0),
+                "tokens": agent_stats.get("tokens", 0),
+                "avg_duration": agent_stats.get("avg_duration_ms"),
+                "success_rate": agent_stats.get("success_rate", 100.0),
+            },
+        })
+
+    # Build per-division health
+    by_division = stats.get("by_division", {})
+    divisions_health = []
+    grouped = orchestrator.get_agents_by_division()
+    for div_id, div_agents in grouped.items():
+        div_meta = DIVISIONS.get(div_id, {})
+        dstats = by_division.get(div_id, {})
+        error_count = dstats.get("error", 0)
+        success_rate = dstats.get("success_rate", 100.0)
+        status_label = "healthy"
+        if error_count > 0 and success_rate < 70:
+            status_label = "critical"
+        elif error_count > 0 or success_rate < 90:
+            status_label = "warning"
+        divisions_health.append({
+            "id": div_id,
+            "name": div_meta.get("name", div_id),
+            "color": div_meta.get("color", "#6B7280"),
+            "agent_count": len(div_agents),
+            "total": dstats.get("total", 0),
+            "success": dstats.get("success", 0),
+            "error": error_count,
+            "success_rate": success_rate,
+            "tokens": dstats.get("tokens", 0),
+            "status": status_label,
+        })
+
+    return JSONResponse({
+        "agents": agents_health,
+        "divisions": divisions_health,
+        "summary": {
+            "total_agents": len(all_agents),
+            "active_agents": len(active_set),
+            "total_activities": stats.get("total_activities", 0),
+            "total_tokens": stats.get("total_tokens", 0),
+            "success_rate": stats.get("success_rate", 0),
+            "avg_duration_ms": stats.get("avg_duration_ms", 0),
+        },
+    })
+
+
+# ---- Activity Log API ----
+
+@app.get("/api/activity")
+async def activity_list(
+    hours: int = Query(24),
+    limit: int = Query(100),
+    agent_id: str = Query(None),
+    division: str = Query(None),
+    status: str = Query(None),
+):
+    """Lista las actividades proactivas recientes con filtros opcionales."""
+    # Si se filtra por division, resolver agent_ids de esa division
+    filter_agent_ids = None
+    if division and orchestrator:
+        grouped = orchestrator.get_agents_by_division()
+        division_agents = grouped.get(division, [])
+        filter_agent_ids = [a.id for a in division_agents]
+
+    activities = get_activities(
+        hours=hours, limit=limit,
+        agent_id=agent_id,
+        agent_ids=filter_agent_ids,
+        status=status,
+    )
+    return JSONResponse(content=activities)
+
+
+@app.get("/api/activity/stats")
+async def activity_stats_endpoint(hours: int = Query(24)):
+    """Estadisticas agregadas de actividad proactiva con breakdown por division."""
+    # Build agent→division map
+    agent_division_map = {}
+    if orchestrator:
+        for agent in orchestrator.get_all_agents():
+            agent_division_map[agent.id] = agent.division
+    stats = get_activity_stats(hours=hours, agent_division_map=agent_division_map)
+    return JSONResponse(content=stats)
+
+
+@app.get("/api/activity/{activity_id}")
+async def activity_detail(activity_id: str):
+    """Detalle de una actividad especifica."""
+    act = get_activity(activity_id)
+    if act is None:
+        return JSONResponse(content={"error": "Actividad no encontrada"}, status_code=404)
+    return JSONResponse(content=act)
+
+
+# ---- Scheduler API ----
+
+@app.get("/api/scheduler/status")
+async def scheduler_status():
+    """Estado del scheduler: jobs y proximas ejecuciones."""
+    return JSONResponse(content=get_scheduler_status())
+
+
+@app.get("/api/scheduler/history")
+async def scheduler_history(limit: int = Query(10)):
+    """Historial de ejecuciones del scheduler."""
+    return JSONResponse(content=get_scheduler_history(limit=limit))
+
+
+# ---- Monitor Proactivo API ----
+
+@app.get("/api/monitor/status")
+async def monitor_status():
+    """Estado del pipeline de monitoreo proactivo."""
+    return JSONResponse(content=get_monitor_status())
+
+
+@app.get("/api/monitor/items")
+async def monitor_items(limit: int = Query(50)):
+    """Items recolectados por el monitor. Lee de Mongo si hay conexion, JSON fallback."""
+    from storage.monitor_store import get_recent_items as _mongo_get_items
+    from db import get_db as _gdb
+    if _gdb() is not None:
+        try:
+            return JSONResponse(content=await _mongo_get_items(limit=limit))
+        except Exception as e:
+            logger.warning(f"[Monitor] Mongo read fallo, fallback JSON: {e}")
+    return JSONResponse(content=get_monitor_items(limit=limit))
+
+
+@app.get("/api/monitor/alerts/recent")
+async def monitor_alerts_recent(limit: int = Query(10)):
+    """Alertas recientes del monitor (REST, no SSE)."""
+    return JSONResponse(content=get_monitor_alerts(limit=limit))
+
+
+@app.post("/api/monitor/_debug_inject_item")
+async def _debug_inject_item():
+    """TEST ONLY: inyecta un item sintetico via workers.monitor._save_item_async
+    y verifica que el push SSE llegue a los subscribers. No es thread-safe; usarlo
+    solo para testing local."""
+    import hashlib, time, uuid, threading
+    from workers.monitor import _save_item_async
+    from event_bus import monitor_item_subscribers
+
+    result = {"main_loop": {}, "thread_loop": {}}
+
+    # --- Test 1: inyeccion desde main loop ---
+    h1 = hashlib.md5(f"main-{time.time()}".encode()).hexdigest()[:16]
+    item1 = {
+        "id": uuid.uuid4().hex[:12], "title": f"DEBUG_MAIN_{int(time.time())}",
+        "url": f"http://debug/{h1}", "source": "debug", "text": "main loop inject",
+        "content_hash": h1, "collected_at": "2026-04-16T19:00:00+00:00",
+        "analyzed": False,
+    }
+    ok1 = await _save_item_async(item1)
+    result["main_loop"] = {"saved": ok1, "hash": h1, "subs_count": len(monitor_item_subscribers)}
+
+    # --- Test 2: inyeccion desde un thread con su propio loop ---
+    h2 = hashlib.md5(f"thread-{time.time()}".encode()).hexdigest()[:16]
+    item2 = {
+        "id": uuid.uuid4().hex[:12], "title": f"DEBUG_THREAD_{int(time.time())}",
+        "url": f"http://debug/{h2}", "source": "debug", "text": "thread loop inject",
+        "content_hash": h2, "collected_at": "2026-04-16T19:00:00+00:00",
+        "analyzed": False,
+    }
+
+    def _thread_inject():
+        import asyncio as _a
+        loop = _a.new_event_loop()
+        _a.set_event_loop(loop)
+        async def _run():
+            from db import connect_db as _cdb
+            await _cdb()
+            return await _save_item_async(item2)
+        try:
+            ok = loop.run_until_complete(_run())
+            result["thread_loop"] = {"saved": ok, "hash": h2, "subs_count": len(monitor_item_subscribers)}
+        finally:
+            loop.close()
+
+    t = threading.Thread(target=_thread_inject)
+    t.start()
+    t.join(timeout=10)
+
+    from event_bus import get_main_loop
+    result["main_loop_registered"] = get_main_loop() is not None
+    return JSONResponse(content=result)
+
+
+@app.get("/api/monitor/items/stream")
+async def monitor_items_stream():
+    """SSE stream de items del monitor proactivo (live feed)."""
+    from event_bus import monitor_item_subscribers
+    from storage.monitor_store import get_recent_items as _mongo_get_items
+    from db import get_db as _gdb
+
+    queue = asyncio.Queue(maxsize=200)
+    monitor_item_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Snapshot inicial (ultimos 30 items)
+            try:
+                if _gdb() is not None:
+                    initial = await _mongo_get_items(limit=30)
+                else:
+                    initial = get_monitor_items(limit=30)
+                for it in reversed(initial):
+                    yield {"event": "item", "data": json.dumps(it, default=str, ensure_ascii=False)}
+            except Exception as e:
+                logger.warning(f"[MonitorStream] snapshot inicial fallo: {e}")
+
+            # Stream live
+            while True:
+                item = await queue.get()
+                yield {"event": "item", "data": json.dumps(item, default=str, ensure_ascii=False)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in monitor_item_subscribers:
+                monitor_item_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/monitor/alerts")
+async def monitor_alerts_stream():
+    """SSE stream de alertas del monitor proactivo."""
+    queue = asyncio.Queue(maxsize=50)
+    monitor_alert_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Enviar alertas recientes al conectar
+            for alert in get_monitor_alerts(limit=10):
+                yield {"event": "alert", "data": json.dumps(alert)}
+            # Stream nuevas
+            while True:
+                alert = await queue.get()
+                yield {"event": "alert", "data": json.dumps(alert)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in monitor_alert_subscribers:
+                monitor_alert_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+# ---- Legal API ----
+
+@app.get("/api/legal/stats")
+async def legal_stats_endpoint():
+    return JSONResponse(await get_legal_stats_async())
+
+
+@app.get("/api/legal/alerts")
+async def legal_alerts_endpoint(
+    limit: int = Query(50), severity: str | None = Query(None),
+):
+    return JSONResponse(await legal_get_alerts_async(limit=limit, severity=severity))
+
+
+@app.get("/api/legal/norms")
+async def legal_norms_endpoint(
+    limit: int = Query(50), status: str | None = Query(None),
+):
+    return JSONResponse(await legal_get_norms_async(limit=limit, status=status))
+
+
+@app.get("/api/legal/risks")
+async def legal_risks_endpoint(
+    limit: int = Query(50), status: str | None = Query(None),
+):
+    return JSONResponse(await legal_get_risks_async(limit=limit, status=status))
+
+
+@app.get("/api/legal/communications")
+async def legal_communications_endpoint(
+    limit: int = Query(50), status: str | None = Query(None),
+):
+    return JSONResponse(legal_get_communications(limit=limit, status=status))
+
+
+class LegalCommAction(BaseModel):
+    reviewer: str | None = None
+
+
+@app.post("/api/legal/communications/{comm_id}/approve")
+async def legal_approve_communication(comm_id: str, body: LegalCommAction | None = None):
+    reviewer = body.reviewer if body else None
+    result = legal_update_comm_status(comm_id, "aprobado", reviewer)
+    if not result:
+        return JSONResponse({"error": "Comunicacion no encontrada"}, status_code=404)
+    return JSONResponse(result)
+
+
+@app.post("/api/legal/communications/{comm_id}/reject")
+async def legal_reject_communication(comm_id: str, body: LegalCommAction | None = None):
+    reviewer = body.reviewer if body else None
+    result = legal_update_comm_status(comm_id, "rechazado", reviewer)
+    if not result:
+        return JSONResponse({"error": "Comunicacion no encontrada"}, status_code=404)
+    return JSONResponse(result)
+
+
+@app.get("/api/legal/cases")
+async def legal_cases_endpoint(
+    limit: int = Query(50),
+    tipo: str | None = Query(None),
+    status: str | None = Query(None),
+):
+    return JSONResponse(legal_get_cases(limit=limit, tipo=tipo, status=status))
+
+
+@app.get("/api/legal/monitor/status")
+async def legal_monitor_status_endpoint():
+    return JSONResponse(get_legal_monitor_status())
+
+
+@app.get("/api/legal/opponent-actions")
+async def legal_opponent_actions_endpoint():
+    """Output 3: Mapa de acciones legales de opositores (semanal)."""
+    return JSONResponse(get_opponent_legal_actions_map())
+
+
+@app.get("/api/legal/weekly-report")
+async def legal_weekly_report_endpoint():
+    """Output 4: Reporte semanal consolidado del panorama juridico-politico."""
+    return JSONResponse(get_weekly_legal_report())
+
+
+@app.get("/api/legal/alerts/stream")
+async def legal_alerts_stream():
+    queue: asyncio.Queue = asyncio.Queue(maxsize=50)
+    legal_alert_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            while True:
+                alert = await queue.get()
+                yield {
+                    "event": "legal_alert",
+                    "data": json.dumps(alert, ensure_ascii=False),
+                }
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in legal_alert_subscribers:
+                legal_alert_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+# ---- Fiscal API ----
+
+@app.get("/api/fiscal/stats")
+async def fiscal_stats_endpoint(hours: int = Query(24)):
+    return JSONResponse(await fiscal_get_stats_async(hours=hours))
+
+
+@app.get("/api/fiscal/contracts")
+async def fiscal_contracts_endpoint(
+    days: int = Query(7),
+    entity: str | None = Query(None),
+    contractor_nit: str | None = Query(None),
+    min_value: float | None = Query(None),
+    limit: int = Query(50),
+):
+    return JSONResponse(await fiscal_get_contracts_async(
+        days=days, entity=entity, contractor_nit=contractor_nit,
+        min_value=min_value, limit=limit,
+    ))
+
+
+@app.get("/api/fiscal/contracts/stream")
+async def fiscal_contracts_stream():
+    """SSE stream de nuevos contratos recolectados."""
+    queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+    fiscal_contract_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            while True:
+                contracts = await queue.get()
+                yield {
+                    "event": "contracts",
+                    "data": json.dumps(contracts, ensure_ascii=False),
+                }
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in fiscal_contract_subscribers:
+                fiscal_contract_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/fiscal/alerts")
+async def fiscal_alerts_endpoint(
+    days: int = Query(7),
+    severity: str | None = Query(None),
+    limit: int = Query(50),
+):
+    return JSONResponse(await fiscal_get_alerts_async(
+        days=days, severity=severity, limit=limit,
+    ))
+
+
+@app.get("/api/fiscal/alerts/stream")
+async def fiscal_alerts_stream():
+    """SSE stream de alertas fiscales."""
+    queue: asyncio.Queue = asyncio.Queue(maxsize=50)
+    fiscal_alert_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            while True:
+                alert = await queue.get()
+                yield {
+                    "event": "fiscal_alert",
+                    "data": json.dumps(alert, ensure_ascii=False),
+                }
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in fiscal_alert_subscribers:
+                fiscal_alert_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/fiscal/contractor/{nit}")
+async def fiscal_contractor_endpoint(nit: str):
+    profile = fiscal_get_contractor(nit)
+    if not profile:
+        return JSONResponse({"error": "Contratista no encontrado"}, status_code=404)
+    return JSONResponse(profile)
+
+
+@app.get("/api/fiscal/reports")
+async def fiscal_reports_endpoint(limit: int = Query(20)):
+    return JSONResponse(fiscal_get_reports_storage(limit=limit))
+
+
+@app.get("/api/fiscal/reports/{report_id}")
+async def fiscal_report_detail_endpoint(report_id: str):
+    report = fiscal_get_report(report_id)
+    if not report:
+        return JSONResponse({"error": "Reporte no encontrado"}, status_code=404)
+    return JSONResponse(report)
+
+
+@app.get("/api/fiscal/monitor/status")
+async def fiscal_monitor_status_endpoint():
+    return JSONResponse(get_fiscal_monitor_status())
+
+
+@app.get("/api/fiscal/anomalies")
+async def fiscal_anomalies_endpoint(days: int = Query(7), limit: int = Query(30)):
+    """Ejecuta deteccion de anomalias sobre contratos almacenados y devuelve resultados agrupados por entidad."""
+    contracts = await fiscal_get_contracts_async(days=days, limit=2000)
+    if not contracts:
+        return JSONResponse({"entities": [], "summary": {"total_flagged": 0, "total_critical": 0, "total_medium": 0, "total_entities": 0, "total_value_flagged": 0}})
+
+    flagged = _detect_anomalies(contracts, contracts)
+
+    # Persist flags back to storage so the monitor page shows them
+    if flagged:
+        from storage.fiscal_storage import update_contract_flags_batch
+        update_contract_flags_batch(flagged)
+
+    # Agrupar por entidad - single-pass: acumula stats mientras agrupa
+    from collections import defaultdict
+
+    # Estructuras de acumulacion para evitar multiples pasadas
+    by_entity: dict[str, list] = defaultdict(list)
+    entity_stats: dict[str, dict] = defaultdict(lambda: {
+        "max_score": 0, "total_val": 0.0, "criticos": 0,
+        "all_flags": set(), "proveedores": {},
+    })
+
+    for c in flagged:
+        ent_name = c.get("nombre_entidad", "Desconocida")
+        by_entity[ent_name].append(c)
+        st = entity_stats[ent_name]
+        score = c.get("anomaly_score", 0)
+        if score > st["max_score"]:
+            st["max_score"] = score
+        st["total_val"] += float(c.get("valor_del_contrato", 0) or 0)
+        if c.get("anomaly_severity") == "critica":
+            st["criticos"] += 1
+        st["all_flags"].update(f.split(":")[0] for f in c.get("anomaly_flags", []))
+        nit = c.get("documento_proveedor", "")
+        if nit and nit != "No Definido":
+            st["proveedores"][nit] = c.get("proveedor_adjudicado", nit)
+
+    entities = []
+    for ent_name, ent_contracts in by_entity.items():
+        st = entity_stats[ent_name]
+        max_score = st["max_score"]
+        total_val = st["total_val"]
+        criticos = st["criticos"]
+        all_flags = st["all_flags"]
+        proveedores = st["proveedores"]
+
+        entities.append({
+            "entity_name": ent_name,
+            "max_score": max_score,
+            "severity": "critica" if criticos > 0 else "media",
+            "flagged_count": len(ent_contracts),
+            "critical_count": criticos,
+            "total_value": total_val,
+            "flag_types": sorted(all_flags),
+            "contractors": [{"nit": k, "name": v} for k, v in list(proveedores.items())[:5]],
+            "contracts": [
+                {
+                    "proceso": c.get("proceso_de_compra", ""),
+                    "proveedor": c.get("proveedor_adjudicado", "N/A"),
+                    "documento_proveedor": c.get("documento_proveedor", ""),
+                    "valor": float(c.get("valor_del_contrato", 0) or 0),
+                    "modalidad": c.get("modalidad_de_contratacion", ""),
+                    "objeto": (c.get("objeto_del_contrato", "") or "")[:200],
+                    "fecha_firma": (c.get("fecha_de_firma", "") or "").split("T")[0],
+                    "duracion": c.get("duraci_n_del_contrato", ""),
+                    "score": c.get("anomaly_score", 0),
+                    "severity": c.get("anomaly_severity", "media"),
+                    "flags": c.get("anomaly_flags", []),
+                }
+                for c in sorted(ent_contracts, key=lambda x: x.get("anomaly_score", 0), reverse=True)[:10]
+            ],
+        })
+
+    entities.sort(key=lambda x: x["max_score"], reverse=True)
+    entities = entities[:limit]
+
+    total_flagged = len(flagged)
+    total_critical = sum(1 for c in flagged if c.get("anomaly_severity") == "critica")
+    total_medium = total_flagged - total_critical
+    total_value = sum(float(c.get("valor_del_contrato", 0) or 0) for c in flagged)
+
+    return JSONResponse({
+        "entities": entities,
+        "summary": {
+            "total_flagged": total_flagged,
+            "total_critical": total_critical,
+            "total_medium": total_medium,
+            "total_entities": len(by_entity),
+            "total_value_flagged": total_value,
+            "analyzed_contracts": len(contracts),
+        },
+    })
+
+
+# ---- Strategy Endpoints ----
+
+@app.get("/api/strategy/latest")
+async def strategy_latest_endpoint():
+    strategy = get_latest_strategy()
+    if not strategy:
+        return JSONResponse({"message": "No hay estrategia definida"}, status_code=404)
+    return JSONResponse(strategy)
+
+
+@app.get("/api/strategy/history")
+async def strategy_history_endpoint(limit: int = Query(10)):
+    return JSONResponse(get_all_strategies(limit=limit))
+
+
+@app.get("/api/strategy/directives")
+async def strategy_directives_endpoint():
+    return JSONResponse({"directives": get_strategy_directives_text()})
+
+
+# ---- Content Endpoints ----
+
+@app.get("/api/content/calendar")
+async def content_calendar_endpoint(date: str = Query(None)):
+    return JSONResponse(content_get_calendar(date=date))
+
+
+@app.get("/api/content/drafts")
+async def content_drafts_endpoint(
+    platform: str = Query(None),
+    date: str = Query(None),
+    limit: int = Query(50),
+):
+    return JSONResponse(content_get_drafts(platform=platform, date=date, limit=limit))
+
+
+@app.post("/api/content/approve/{draft_id}")
+async def content_approve_endpoint(draft_id: str):
+    result = content_approve_draft(draft_id)
+    if not result:
+        return JSONResponse({"error": "Borrador no encontrado"}, status_code=404)
+    return JSONResponse(result)
+
+
+@app.post("/api/content/reject/{draft_id}")
+async def content_reject_endpoint(draft_id: str, reason: str = Query("")):
+    result = content_reject_draft(draft_id, reason=reason)
+    if not result:
+        return JSONResponse({"error": "Borrador no encontrado"}, status_code=404)
+    return JSONResponse(result)
+
+
+@app.post("/api/content/publish/{draft_id}")
+async def content_publish_endpoint(draft_id: str):
+    result = content_mark_published(draft_id)
+    if not result:
+        return JSONResponse({"error": "Borrador no encontrado o no aprobado"}, status_code=404)
+    return JSONResponse(result)
+
+
+@app.get("/api/content/stats")
+async def content_stats_endpoint(days: int = Query(7)):
+    return JSONResponse(content_get_stats(days=days))
+
+
+@app.post("/api/content/register")
+async def content_register_endpoint(request: Request):
+    """Registra contenido generado desde alertas para auditoria."""
+    body = await request.json()
+    draft = content_create_draft(
+        platform=body.get("platform", "twitter"),
+        content=body.get("content", ""),
+        media_suggestions=body.get("source_url", ""),
+        post_type=body.get("type", "post"),
+        scheduled_time=body.get("scheduled_time", ""),
+    )
+    # Add extra audit fields
+    if draft:
+        from storage.content_storage import _load_json, _save_json, DRAFTS_FILE
+        drafts = _load_json(DRAFTS_FILE)
+        for d in drafts:
+            if d.get("id") == draft.get("id"):
+                d["source_alert"] = body.get("alert_title", "")
+                d["source_url"] = body.get("source_url", "")
+                d["source_type"] = body.get("source_type", "alert")
+                d["generated_by"] = "ai_agent"
+                break
+        _save_json(DRAFTS_FILE, drafts)
+    return JSONResponse(draft or {"error": "No se pudo crear"})
+
+
+# ---- Video Endpoints ----
+
+@app.get("/api/video/briefs")
+async def video_briefs_endpoint(platform: str = Query(None), limit: int = Query(20)):
+    return JSONResponse(video_get_briefs(platform=platform, limit=limit))
+
+
+class CreateVideoBriefRequest(BaseModel):
+    platform: str
+    topic: str
+    format: str = "short"
+    duration: str = "30s"
+    hook: str = ""
+    script: str = ""
+    shot_list: str = ""
+    music_suggestions: str = ""
+    visual_description: str = ""
+    tone: str = ""
+    cta: str = ""
+    character_id: str = ""
+    character_slug: str = ""
+    camera_preset: str = "static"
+    motion_strength: float = 0.7
+    style_id: str = "realistic"
+    voice_id: str = ""
+    reference_images: list[str] = []
+
+
+@app.post("/api/video/briefs")
+async def video_create_brief_endpoint(req: CreateVideoBriefRequest):
+    brief = video_create_brief(
+        platform=req.platform,
+        topic=req.topic,
+        format=req.format,
+        duration=req.duration,
+        hook=req.hook,
+        script=req.script,
+        shot_list=req.shot_list,
+        music_suggestions=req.music_suggestions,
+        visual_description=req.visual_description,
+        tone=req.tone,
+        cta=req.cta,
+        character_id=req.character_id,
+        character_slug=req.character_slug,
+        camera_preset=req.camera_preset,
+        motion_strength=req.motion_strength,
+        style_id=req.style_id,
+        voice_id=req.voice_id,
+        reference_images=req.reference_images,
+    )
+    return JSONResponse(brief, status_code=201)
+
+
+@app.delete("/api/video/briefs/{brief_id}")
+async def video_delete_brief_endpoint(brief_id: str):
+    if video_delete_brief(brief_id):
+        return JSONResponse({"status": "deleted"})
+    raise HTTPException(status_code=404, detail="Brief no encontrado")
+
+
+@app.get("/api/video/generations")
+async def video_all_generations(limit: int = Query(50)):
+    return JSONResponse(get_all_video_generations(limit=limit))
+
+
+@app.get("/api/video/stats")
+async def video_stats_endpoint():
+    return JSONResponse(get_video_stats())
+
+
+@app.get("/api/video/weekly-plan")
+async def video_weekly_plan_endpoint(week_start: str = Query(None)):
+    plan = video_get_weekly_plan(week_start=week_start)
+    if not plan:
+        return JSONResponse({"message": "No hay plan de video para esta semana"}, status_code=404)
+    return JSONResponse(plan)
+
+
+@app.post("/api/video/briefs/{brief_id}/approve")
+async def video_approve_brief(brief_id: str):
+    brief = approve_video_brief(brief_id)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse({"status": "approved", "brief": brief})
+
+
+@app.post("/api/video/briefs/{brief_id}/reject")
+async def video_reject_brief(brief_id: str):
+    brief = reject_video_brief(brief_id)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse({"status": "rejected", "brief": brief})
+
+
+# SSE subscribers para progreso de generación de video
+video_gen_subscribers: list[asyncio.Queue] = []
+
+
+class VideoGenerateRequest(BaseModel):
+    brief_id: str
+
+
+@app.post("/api/video/generate")
+async def video_generate_endpoint(req: VideoGenerateRequest):
+    brief = get_video_brief_by_id(req.brief_id)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    if brief.get("status") != "approved":
+        raise HTTPException(status_code=400, detail="El guión debe estar aprobado antes de generar el video")
+
+    prompt = build_video_prompt(brief)
+    task = create_video_generation_task(req.brief_id, prompt)
+    task_id = task["id"]
+
+    async def run_generation():
+        update_video_generation_task(task_id, "processing")
+        _broadcast_video_event({"type": "progress", "task_id": task_id, "brief_id": req.brief_id, "stage": "processing", "message": "Iniciando generación..."})
+        try:
+            async def on_progress(info):
+                _broadcast_video_event({"type": "progress", "task_id": task_id, "brief_id": req.brief_id, **info})
+
+            result = await higgsfield_generate_video(brief, on_progress=on_progress)
+            update_video_generation_task(
+                task_id, "completed",
+                video_path=result["video_path"],
+                video_filename=result["video_filename"],
+                aspect_ratio=result["aspect_ratio"],
+            )
+            _broadcast_video_event({"type": "completed", "task_id": task_id, "brief_id": req.brief_id, "video_filename": result["video_filename"]})
+        except Exception as e:
+            logger.error(f"Error generando video para brief {req.brief_id}: {e}")
+            update_video_generation_task(task_id, "error", error_message=str(e))
+            _broadcast_video_event({"type": "error", "task_id": task_id, "brief_id": req.brief_id, "message": str(e)})
+
+    asyncio.create_task(run_generation())
+    return JSONResponse({"task_id": task_id, "status": "pending", "message": "Generación de video iniciada"})
+
+
+def _broadcast_video_event(event: dict):
+    for q in list(video_gen_subscribers):
+        try:
+            q.put_nowait(event)
+        except asyncio.QueueFull:
+            pass
+
+
+@app.get("/api/video/generation/stream")
+async def video_generation_stream():
+    queue: asyncio.Queue = asyncio.Queue(maxsize=100)
+    video_gen_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            while True:
+                event = await queue.get()
+                yield {"event": event.get("type", "message"), "data": json.dumps(event, ensure_ascii=False)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in video_gen_subscribers:
+                video_gen_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/video/generation/{task_id}/status")
+async def video_generation_status(task_id: str):
+    task = get_video_generation_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Tarea no encontrada")
+    return JSONResponse(task)
+
+
+@app.get("/api/video/briefs/{brief_id}/generations")
+async def video_brief_generations(brief_id: str):
+    tasks = get_video_generation_tasks_for_brief(brief_id)
+    return JSONResponse(tasks)
+
+
+@app.get("/api/video/generated/{task_id}/download")
+async def video_download(task_id: str):
+    task = get_video_generation_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Tarea no encontrada")
+    if task.get("status") != "completed" or not task.get("video_path"):
+        raise HTTPException(status_code=400, detail="Video no disponible")
+    from pathlib import Path
+    video_path = Path(task["video_path"])
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Archivo de video no encontrado")
+    return FileResponse(
+        str(video_path),
+        media_type="video/mp4",
+        filename=task.get("video_filename", f"{task_id}.mp4"),
+    )
+
+
+# ---- Higgsfield Video Endpoints (characters, presets, feedback, upload) ----
+
+
+@app.get("/api/video/characters")
+async def video_characters_endpoint():
+    """Lista personajes pre-cargados con imagenes de referencia."""
+    characters = get_available_characters()
+    # Sanitizar paths para frontend
+    for c in characters:
+        c["images"] = [f"/api/video/reference-image/{c['slug']}/{Path(img).name}" for img in c.get("images", [])]
+    return JSONResponse(characters)
+
+
+@app.get("/api/video/reference-image/{slug}/{filename}")
+async def video_reference_image(slug: str, filename: str):
+    """Sirve una imagen de referencia de un personaje."""
+    img_path = REFERENCE_IMAGES_DIR / slug / filename
+    if not img_path.exists():
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    suffix = img_path.suffix.lower()
+    media_types = {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
+    return FileResponse(str(img_path), media_type=media_types.get(suffix, "image/jpeg"))
+
+
+@app.get("/api/video/camera-presets")
+async def video_camera_presets():
+    return JSONResponse(hf_camera_presets())
+
+
+@app.get("/api/video/visual-styles")
+async def video_visual_styles():
+    return JSONResponse(hf_visual_styles())
+
+
+@app.get("/api/video/voice-presets")
+async def video_voice_presets():
+    return JSONResponse(hf_voice_presets())
+
+
+class UpdateBriefRequest(BaseModel):
+    script: str = None
+    hook: str = None
+    shot_list: str = None
+    music_suggestions: str = None
+    visual_description: str = None
+    tone: str = None
+    cta: str = None
+    character_id: str = None
+    character_slug: str = None
+    camera_preset: str = None
+    motion_strength: float = None
+    style_id: str = None
+    voice_id: str = None
+
+
+@app.put("/api/video/briefs/{brief_id}")
+async def video_update_brief_endpoint(brief_id: str, req: UpdateBriefRequest):
+    updates = {k: v for k, v in req.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(status_code=400, detail="No hay campos para actualizar")
+    brief = update_video_brief(brief_id, updates)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse(brief)
+
+
+class ScriptFeedbackRequest(BaseModel):
+    feedback: str
+    author: str = "usuario"
+
+
+@app.post("/api/video/briefs/{brief_id}/feedback")
+async def video_add_feedback(brief_id: str, req: ScriptFeedbackRequest):
+    brief = add_script_feedback(brief_id, req.feedback, req.author)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse({"status": "feedback_added", "brief": brief})
+
+
+@app.post("/api/video/briefs/{brief_id}/upload-reference")
+async def video_upload_reference(brief_id: str, file: UploadFile = File(...)):
+    """Sube una imagen de referencia para un brief."""
+    brief = get_video_brief_by_id(brief_id)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+
+    upload_dir = VIDEO_OUTPUT_DIR / "reference_uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+
+    import uuid as _uuid
+    ext = Path(file.filename).suffix or ".jpg"
+    saved_name = f"{brief_id}_{_uuid.uuid4().hex[:6]}{ext}"
+    saved_path = upload_dir / saved_name
+    content = await file.read()
+    saved_path.write_bytes(content)
+
+    updated = add_reference_image(brief_id, str(saved_path))
+    if not updated:
+        raise HTTPException(status_code=500, detail="Error guardando referencia")
+    return JSONResponse({"status": "uploaded", "path": str(saved_path), "brief": updated})
+
+
+@app.delete("/api/video/briefs/{brief_id}/reference-image")
+async def video_remove_reference(brief_id: str, image_path: str = Query(...)):
+    brief = remove_reference_image(brief_id, image_path)
+    if not brief:
+        raise HTTPException(status_code=404, detail="Brief no encontrado")
+    return JSONResponse({"status": "removed", "brief": brief})
+
+
+@app.get("/api/video/thumbnail/{task_id}")
+async def video_thumbnail(task_id: str):
+    """Sirve el thumbnail generado de un video."""
+    thumb_path = VIDEO_OUTPUT_DIR / f"{task_id}_thumb.jpg"
+    # Intentar con brief_id del task
+    task = get_video_generation_task(task_id)
+    if task:
+        alt_path = VIDEO_OUTPUT_DIR / f"{task.get('brief_id', task_id)}_thumb.jpg"
+        if alt_path.exists():
+            thumb_path = alt_path
+    if not thumb_path.exists():
+        raise HTTPException(status_code=404, detail="Thumbnail no disponible")
+    return FileResponse(str(thumb_path), media_type="image/jpeg")
+
+
+# ---- Calendar Endpoints ----
+
+@app.get("/api/calendar/events")
+async def calendar_events_endpoint(days: int = Query(7)):
+    return JSONResponse(calendar_get_events(days=days))
+
+
+@app.get("/api/calendar/agenda")
+async def calendar_agenda_endpoint(date: str = Query(None)):
+    return JSONResponse({"agenda": calendar_get_agenda(date=date)})
+
+
+@app.get("/api/calendar/electoral")
+async def calendar_electoral_endpoint():
+    return JSONResponse({"calendar": calendar_get_electoral()})
+
+
+# ---- Analytics Endpoints ----
+
+@app.get("/api/analytics/daily")
+async def analytics_daily_endpoint(days: int = Query(7)):
+    return JSONResponse(get_daily_metrics(days=days))
+
+
+@app.get("/api/analytics/summary")
+async def analytics_summary_endpoint(days: int = Query(7)):
+    return JSONResponse(get_metrics_summary(days=days))
+
+
+# ---- Alerts Endpoints ----
+
+@app.get("/api/alerts")
+async def api_get_alerts(limit: int = Query(50)):
+    """Obtiene alertas unificadas de todos los módulos: sistema, legal, fiscal, monitor."""
+
+    def _normalize_severity(raw) -> int:
+        """Convierte severity a número 1-5."""
+        if isinstance(raw, (int, float)) and raw > 0:
+            return min(int(raw), 5)
+        s = str(raw).lower()
+        return {"critical": 5, "critica": 5, "alta": 4, "high": 4,
+                "media": 3, "warning": 3, "medium": 3,
+                "info": 2, "low": 2, "baja": 1}.get(s, 2)
+
+    all_alerts = []
+
+    # 1. Alertas generales del sistema (MongoDB/JSON)
+    try:
+        system_alerts = await alerts_get_all(limit)
+        for a in system_alerts:
+            a["_source"] = "system"
+            a["severity"] = _normalize_severity(a.get("severity"))
+        all_alerts.extend(system_alerts)
+    except Exception:
+        pass
+
+    # 2. Alertas legales
+    try:
+        legal = await legal_get_alerts_async(limit=limit)
+        for a in legal:
+            all_alerts.append({
+                "id": a.get("id", ""),
+                "agent_id": "legal_agent",
+                "agent_name": "Monitor Jurídico",
+                "title": a.get("titulo", ""),
+                "message": a.get("descripcion", ""),
+                "severity": _normalize_severity(a.get("tipo", "info")),
+                "category": "legal",
+                "timestamp": a.get("fecha", ""),
+                "read": a.get("leida", False),
+                "source_name": a.get("fuente", ""),
+                "source_url": a.get("enlace", ""),
+                "_source": "legal",
+            })
+    except Exception:
+        pass
+
+    # 3. Alertas fiscales
+    try:
+        fiscal = await fiscal_get_alerts_async(days=7, limit=limit)
+        for a in fiscal:
+            all_alerts.append({
+                "id": a.get("id", ""),
+                "agent_id": "fiscal_control",
+                "agent_name": "Control Fiscal",
+                "title": a.get("title", a.get("titulo", "")),
+                "message": a.get("description", a.get("descripcion", "")),
+                "severity": _normalize_severity(a.get("severity", a.get("tipo", "info"))),
+                "category": "fiscal",
+                "timestamp": a.get("created_at", a.get("fecha", "")),
+                "read": a.get("read", False),
+                "source_name": a.get("entity", a.get("fuente", "")),
+                "_source": "fiscal",
+            })
+    except Exception:
+        pass
+
+    # 4. Alertas del monitor proactivo
+    try:
+        monitor = get_monitor_alerts(limit=limit)
+        for a in monitor:
+            all_alerts.append({
+                "id": a.get("id", ""),
+                "agent_id": a.get("agent_id", "proactive_monitor"),
+                "agent_name": a.get("agent_name", "Monitor Proactivo"),
+                "title": a.get("title", ""),
+                "message": a.get("message", ""),
+                "severity": _normalize_severity(a.get("severity", "info")),
+                "category": a.get("category", "monitor"),
+                "timestamp": a.get("timestamp") or a.get("created_at", ""),
+                "read": a.get("read", False),
+                "source_type": a.get("source_type", ""),
+                "source_name": a.get("source_name", ""),
+                "source_url": a.get("source_url", ""),
+                "sentiment": a.get("sentiment", ""),
+                "sentiment_score": a.get("sentiment_score", 0),
+                "entities": a.get("entities", []),
+                "monitor_keywords": a.get("monitor_keywords", []),
+                "monitor_score": a.get("monitor_score", 0),
+                "_source": "monitor",
+            })
+    except Exception:
+        pass
+
+    # Ordenar por timestamp descendente y limitar
+    all_alerts.sort(key=lambda a: a.get("timestamp", ""), reverse=True)
+    return JSONResponse(content=all_alerts[:limit])
+
+
+@app.patch("/api/alerts/{alert_id}/read")
+async def api_mark_alert_read(alert_id: str):
+    """Marca una alerta como leida."""
+    ok = await mark_alert_read(alert_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+@app.post("/api/alerts/read-all")
+async def api_mark_all_read():
+    """Marca todas las alertas como leidas."""
+    count = await mark_all_read()
+    return JSONResponse(content={"status": "ok", "count": count})
+
+
+@app.delete("/api/alerts/{alert_id}")
+async def api_delete_alert(alert_id: str):
+    """Elimina una alerta."""
+    ok = await alerts_delete(alert_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+# ---- Calendar CRUD Endpoints ----
+
+@app.post("/api/calendar/events")
+async def api_create_calendar_event(request: Request):
+    """Crea un evento de calendario."""
+    data = await request.json()
+    event = await ce_create(data)
+    return JSONResponse(content=event)
+
+
+@app.patch("/api/calendar/events/{event_id}")
+async def api_update_calendar_event(event_id: str, request: Request):
+    """Actualiza un evento de calendario."""
+    data = await request.json()
+    event = await ce_update(event_id, data)
+    if not event:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=event)
+
+
+@app.delete("/api/calendar/events/{event_id}")
+async def api_delete_calendar_event(event_id: str):
+    """Elimina un evento de calendario."""
+    ok = await ce_delete(event_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+# ---- Crisis Prediction Endpoint ----
+
+@app.get("/api/prediction/current")
+async def api_prediction_current():
+    """Retorna la prediccion cuantitativa actual del motor SOTA."""
+    try:
+        from core.crisis_prediction import CrisisPredictionEngine
+        engine = CrisisPredictionEngine()
+        result = await engine.generate_prediction()
+        return JSONResponse(content=result)
+    except Exception as e:
+        return JSONResponse(
+            content={"error": str(e), "risk_score": 0, "nivel_alerta": "verde"},
+            status_code=500,
+        )
+
+
+# ---- Briefs Endpoints ----
+
+@app.get("/api/briefs")
+async def api_get_briefs(limit: int = Query(30)):
+    """Obtiene la lista de briefs diarios."""
+    briefs_list = await get_briefs(limit)
+    return JSONResponse(content=briefs_list)
+
+
+@app.get("/api/briefs/{brief_id}")
+async def api_get_brief(brief_id: str):
+    """Obtiene un brief por ID."""
+    brief = await get_brief_by_id(brief_id)
+    if not brief:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=brief)
+
+
+@app.post("/api/briefs/generate")
+async def api_generate_brief():
+    """Genera un nuevo brief diario."""
+    generator = DailyBriefGenerator()
+    result = await generator.generate_only()
+    return JSONResponse(content=result)
+
+
+@app.post("/api/briefs/generate-and-send")
+async def api_generate_and_send_brief():
+    """Genera y distribuye un brief diario por email."""
+    generator = DailyBriefGenerator()
+    result = await generator.generate_and_distribute()
+    return JSONResponse(content=result)
+
+
+@app.post("/api/briefs/{brief_id}/send")
+async def api_send_existing_brief(brief_id: str):
+    """Envia un brief existente a todos los suscriptores activos."""
+    result = await send_existing_brief(brief_id)
+    if result.get("status") == "error":
+        return JSONResponse(content=result, status_code=404)
+    return JSONResponse(content=result)
+
+
+# ---- Brief Subscribers Endpoints ----
+
+@app.get("/api/brief-subscribers")
+async def api_get_subscribers():
+    """Obtiene la lista de suscriptores del brief."""
+    subs = await get_subscribers()
+    return JSONResponse(content=subs)
+
+
+@app.post("/api/brief-subscribers")
+async def api_add_subscriber(request: Request):
+    """Agrega un suscriptor al brief."""
+    data = await request.json()
+    sub = await add_subscriber(data.get("email", ""), data.get("name", ""))
+    return JSONResponse(content=sub)
+
+
+@app.patch("/api/brief-subscribers/{sub_id}")
+async def api_toggle_subscriber(sub_id: str):
+    """Activa/desactiva un suscriptor."""
+    sub = await toggle_subscriber(sub_id)
+    if not sub:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=sub)
+
+
+@app.delete("/api/brief-subscribers/{sub_id}")
+async def api_remove_subscriber(sub_id: str):
+    """Elimina un suscriptor del brief."""
+    ok = await remove_subscriber(sub_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+# ---- Compliance Endpoints ----
+
+_compliance_engine = ComplianceEngine()
+_profiler = PoliticalProfiler()
+
+
+@app.get("/api/compliance/rules")
+async def api_compliance_rules():
+    """Obtiene las reglas de cumplimiento activas."""
+    rules = _compliance_engine.get_active_rules()
+    return JSONResponse(content=rules)
+
+
+@app.get("/api/compliance/upcoming")
+async def api_compliance_upcoming(days: int = Query(14)):
+    """Obtiene cambios de reglas proximos."""
+    changes = _compliance_engine.get_upcoming_rule_changes(days)
+    return JSONResponse(content=changes)
+
+
+@app.get("/api/compliance/audit")
+async def api_compliance_audit():
+    """Obtiene la ultima auditoria de cumplimiento."""
+    audit = await get_latest_audit()
+    return JSONResponse(content=audit or {})
+
+
+# ---- Political Profiles Endpoints ----
+
+@app.post("/api/profile/{record_id}")
+async def api_create_profile(record_id: str, request: Request):
+    """Crea o recupera un perfil politico."""
+    data = await request.json()
+    data["record_id"] = record_id
+    profile = await _profiler.get_or_create_profile(record_id, data)
+    return JSONResponse(content=profile)
+
+
+@app.post("/api/profile/{record_id}/refresh")
+async def api_refresh_profile(record_id: str, request: Request):
+    """Refresca un perfil politico con datos actualizados."""
+    data = await request.json()
+    data["record_id"] = record_id
+    profile = await _profiler.refresh_profile(record_id, data)
+    return JSONResponse(content=profile)
+
+
+@app.get("/api/profiles/batch")
+async def api_batch_profiles(ids: str = Query("")):
+    """Obtiene multiples perfiles por IDs (separados por coma)."""
+    record_ids = [i.strip() for i in ids.split(",") if i.strip()]
+    if not record_ids:
+        return JSONResponse(content={})
+    profiles = await _profiler.batch_get_profiles(record_ids)
+    return JSONResponse(content=profiles)
+
+
+# ---- Conversations Endpoints ----
+
+@app.get("/api/conversations/{agent_id}")
+async def api_list_conversations(agent_id: str, limit: int = Query(20), user_id: str = Query("default")):
+    """Lista conversaciones de un agente, aisladas por usuario."""
+    convs = await list_conversations(agent_id, limit, user_id=user_id)
+    return JSONResponse(content=convs)
+
+
+@app.get("/api/conversations/{agent_id}/{conv_id}")
+async def api_get_conversation(agent_id: str, conv_id: str, user_id: str = Query("default")):
+    """Obtiene una conversacion especifica, verificando que pertenezca al usuario."""
+    conv = await get_conversation(agent_id, conv_id, user_id=user_id)
+    if not conv:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=conv)
+
+
+@app.post("/api/conversations/{agent_id}")
+async def api_save_conversation(agent_id: str, request: Request):
+    """Guarda una conversacion asociada al usuario."""
+    data = await request.json()
+    conv_id = await save_conversation(
+        agent_id,
+        data.get("messages", []),
+        data.get("title", ""),
+        user_id=data.get("user_id", "default"),
+    )
+    return JSONResponse(content={"id": conv_id})
+
+
+@app.delete("/api/conversations/{agent_id}/{conv_id}")
+async def api_delete_conversation(agent_id: str, conv_id: str, user_id: str = Query("default")):
+    """Elimina una conversacion, verificando que pertenezca al usuario."""
+    ok = await delete_conversation(agent_id, conv_id, user_id=user_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+# ---- Telegram Bot ----
+
+
+@app.post("/api/telegram/webhook")
+async def telegram_webhook(request: Request):
+    """Recibe updates del bot de Telegram (webhook)."""
+    try:
+        update = await request.json()
+        await process_telegram_update(update)
+        return JSONResponse(content={"ok": True})
+    except Exception as e:
+        print(f"[Telegram] Error en webhook: {e}")
+        return JSONResponse(content={"ok": True})  # Always 200 for Telegram
+
+
+@app.get("/api/telegram/bot-info")
+async def telegram_bot_info():
+    """Info del bot (nombre, username, estado)."""
+    bot = await tg_get_bot_info()
+    webhook = await tg_get_webhook_info()
+    return JSONResponse(content={"bot": bot, "webhook": webhook})
+
+
+@app.post("/api/telegram/setup-webhook")
+async def setup_telegram_webhook(request: Request):
+    """Configura el webhook URL del bot."""
+    body = await request.json()
+    url = body.get("url", "")
+    if not url:
+        raise HTTPException(status_code=400, detail="url requerida")
+    result = await tg_set_webhook(url)
+    return JSONResponse(content=result)
+
+
+@app.delete("/api/telegram/webhook")
+async def remove_telegram_webhook():
+    """Elimina el webhook del bot."""
+    result = await tg_delete_webhook()
+    return JSONResponse(content=result)
+
+
+@app.get("/api/telegram/subscribers")
+async def list_telegram_subscribers():
+    """Lista todos los suscriptores de Telegram."""
+    subs = await tg_get_all_subs()
+    return JSONResponse(content=subs)
+
+
+@app.post("/api/telegram/subscribers")
+async def add_telegram_subscriber(request: Request):
+    """Agrega un suscriptor manualmente (desde UI)."""
+    body = await request.json()
+    chat_id = body.get("chat_id")
+    if not chat_id:
+        raise HTTPException(status_code=400, detail="chat_id requerido")
+    sub = await tg_add_sub(
+        chat_id=int(chat_id),
+        chat_type=body.get("chat_type", "private"),
+        username=body.get("username", ""),
+        first_name=body.get("first_name", ""),
+    )
+    return JSONResponse(content=sub)
+
+
+@app.patch("/api/telegram/subscribers/{subscriber_id}")
+async def update_telegram_subscriber(subscriber_id: str, request: Request):
+    """Actualiza preferencias de un suscriptor."""
+    body = await request.json()
+    ok = await tg_update_prefs(
+        subscriber_id,
+        severity_threshold=body.get("severity_threshold"),
+        categories=body.get("categories"),
+        receive_briefs=body.get("receive_briefs"),
+        active=body.get("active"),
+    )
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+@app.delete("/api/telegram/subscribers/{subscriber_id}")
+async def delete_telegram_subscriber(subscriber_id: str):
+    """Elimina un suscriptor."""
+    ok = await tg_remove_sub(subscriber_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+@app.post("/api/telegram/test")
+async def test_telegram(request: Request):
+    """Envia un mensaje de prueba a un chat_id."""
+    body = await request.json()
+    chat_id = body.get("chat_id")
+    message = body.get("message", "Mensaje de prueba desde PalomaOS")
+    if not chat_id:
+        raise HTTPException(status_code=400, detail="chat_id requerido")
+    result = await tg_send_message(int(chat_id), message)
+    return JSONResponse(content=result)
+
+
+# ---- Platform Accounts (Admin) ----
+
+from storage.account_storage import (
+    get_all_accounts, upsert_account, delete_account, test_connection,
+    PLATFORM_FIELDS, VALID_PLATFORMS,
+)
+
+
+@app.get("/api/accounts")
+async def api_get_accounts(request: Request):
+    """List all platform accounts for the authenticated user."""
+    user_id = request.query_params.get("user_id", "default")
+    accounts = await get_all_accounts(user_id)
+    return JSONResponse(content={"accounts": accounts, "fields": PLATFORM_FIELDS})
+
+
+@app.post("/api/accounts")
+async def api_upsert_account(request: Request):
+    """Create or update a platform account."""
+    body = await request.json()
+    user_id = body.get("user_id", "default")
+    platform = body.get("platform", "")
+    config = body.get("config", {})
+    if platform not in VALID_PLATFORMS:
+        raise HTTPException(status_code=400, detail=f"Plataforma invalida: {platform}")
+    account = await upsert_account(user_id, platform, config)
+
+    # Telegram: auto-configure when credentials are saved
+    if platform == "telegram" and account.get("status") == "connected":
+        await _auto_setup_telegram(user_id)
+
+    return JSONResponse(content=account)
+
+
+async def _auto_setup_telegram(user_id: str):
+    """Auto-configures Telegram bot when account is saved: update credentials, setup webhook."""
+    try:
+        from storage.account_storage import get_account
+        from clients.telegram_service import set_credentials, set_webhook, get_bot_info
+
+        # 1. Load raw credentials from DB
+        account = await get_account(user_id, "telegram")
+        if not account:
+            return
+        config = account.get("config", {})
+        bot_token = config.get("bot_token", "")
+        alert_chat_id = config.get("alert_chat_id", "")
+
+        if not bot_token:
+            return
+
+        # 2. Update in-memory credentials
+        set_credentials(bot_token, alert_chat_id)
+
+        # 3. Verify token works
+        info = await get_bot_info()
+        if not info.get("ok"):
+            print(f"[Telegram Auto-Setup] Token invalido: {info.get('reason')}")
+            return
+
+        print(f"[Telegram Auto-Setup] Bot verificado: @{info.get('username', '?')}")
+
+        # 4. Auto-setup webhook using the app's public URL
+        from config import BASE_URL
+        if BASE_URL:
+            webhook_url = f"{BASE_URL}/api/telegram/webhook"
+            result = await set_webhook(webhook_url)
+            if result.get("ok"):
+                print(f"[Telegram Auto-Setup] Webhook configurado: {webhook_url}")
+            else:
+                print(f"[Telegram Auto-Setup] Webhook fallido: {result.get('reason')}")
+        else:
+            # No hay URL publica — activar polling como fallback
+            print("[Telegram Auto-Setup] BASE_URL no configurada — activando polling")
+
+        # 5. Relanzar polling loop (por si no estaba corriendo o cambiaron las credenciales)
+        from workers.telegram_polling import restart_polling
+        await restart_polling()
+        print("[Telegram Auto-Setup] Polling activado correctamente")
+
+    except Exception as e:
+        print(f"[Telegram Auto-Setup] Error: {e}")
+
+
+@app.delete("/api/accounts/{platform}")
+async def api_delete_account(platform: str, request: Request):
+    """Delete a platform account."""
+    user_id = request.query_params.get("user_id", "default")
+    deleted = await delete_account(user_id, platform)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Cuenta no encontrada")
+    return JSONResponse(content={"ok": True})
+
+
+@app.post("/api/accounts/{platform}/test")
+async def api_test_account(platform: str, request: Request):
+    """Test connection for a platform account."""
+    body = await request.json()
+    user_id = body.get("user_id", "default")
+    result = await test_connection(user_id, platform)
+    return JSONResponse(content=result)
+
+
+# ---- Entry Point ----
+
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run("app:app", host="0.0.0.0", port=port, workers=1)
