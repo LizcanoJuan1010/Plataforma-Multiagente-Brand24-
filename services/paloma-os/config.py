@@ -246,8 +246,10 @@ WAR_ROOM_PHONE: str = os.getenv("WAR_ROOM_PHONE", "")
 
 
 # FreshRSS (agregador RSS self-hosted)
+# Fix M3: default "admin" era peligroso si alguien configuraba URL sin USER
+# (caia a credencial publica). Ahora default vacio; el cliente chequea ambos.
 FRESHRSS_URL: str = os.getenv("FRESHRSS_URL", "")
-FRESHRSS_USER: str = os.getenv("FRESHRSS_USER", "admin")
+FRESHRSS_USER: str = os.getenv("FRESHRSS_USER", "")
 FRESHRSS_API_PASSWORD: str = os.getenv("FRESHRSS_API_PASSWORD", "")
 
 # Firecrawl (web scraping avanzado, self-hosted)

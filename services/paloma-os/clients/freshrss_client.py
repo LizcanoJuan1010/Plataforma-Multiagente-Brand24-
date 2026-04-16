@@ -12,7 +12,9 @@ from logger import get_logger
 logger = get_logger("freshrss")
 
 FRESHRSS_URL = os.getenv("FRESHRSS_URL", "")  # e.g. http://localhost:8080
-FRESHRSS_USER = os.getenv("FRESHRSS_USER", "admin")
+# Fix M3: default vacio en lugar de "admin" — evita auth con credencial publica
+# si alguien configuraba solo URL + password sin setear USER explicitamente.
+FRESHRSS_USER = os.getenv("FRESHRSS_USER", "")
 FRESHRSS_API_PASSWORD = os.getenv("FRESHRSS_API_PASSWORD", "")
 
 # Google Reader API base path
@@ -23,7 +25,7 @@ _auth_token: str = ""
 async def _authenticate() -> str:
     """Login to FreshRSS and get auth token via Google Reader API."""
     global _auth_token
-    if not FRESHRSS_URL or not FRESHRSS_API_PASSWORD:
+    if not FRESHRSS_URL or not FRESHRSS_USER or not FRESHRSS_API_PASSWORD:
         return ""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
