@@ -565,8 +565,36 @@ async def index(request: Request):
 
 @app.get("/health")
 async def health():
+    """Healthcheck que SI verifica dependencias criticas (fix A14 audit).
+    Antes devolvia 200 aunque Mongo estuviera caido: docker healthcheck no
+    detectaba el fallo. Ahora: status=degraded + 503 si Mongo no responde.
+    """
     agents_loaded = len(orchestrator._agents) if orchestrator else 0
-    return {"status": "ok", "agents_loaded": agents_loaded}
+    checks: dict[str, str] = {}
+
+    # Mongo ping con timeout corto
+    try:
+        from db import get_db as _gdb
+        _db = _gdb()
+        if _db is not None:
+            await asyncio.wait_for(_db.command("ping"), timeout=2.0)
+            checks["mongo"] = "ok"
+        else:
+            checks["mongo"] = "not_configured"
+    except asyncio.TimeoutError:
+        checks["mongo"] = "timeout"
+    except Exception as e:
+        checks["mongo"] = f"fail:{type(e).__name__}"
+
+    checks["agents"] = "ok" if agents_loaded > 0 else "none"
+
+    degraded = (
+        checks["mongo"] in ("timeout",) or checks["mongo"].startswith("fail:") or
+        agents_loaded == 0
+    )
+    status = "degraded" if degraded else "ok"
+    payload = {"status": status, "agents_loaded": agents_loaded, "checks": checks}
+    return JSONResponse(payload, status_code=503 if degraded else 200)
 
 
 @app.get("/api/health")
@@ -1010,7 +1038,7 @@ async def whatsapp_inbound_stream():
 
 
 @app.get("/api/whatsapp/monitor/{group_jid:path}")
-async def whatsapp_monitor_group(group_jid: str, days: int = Query(7)):
+async def whatsapp_monitor_group(group_jid: str, days: int = Query(7, ge=1, le=365)):
     """Obtiene mensajes de un grupo monitoreado."""
     import re as _re
     if not _re.match(r'^[\w@.\-]+$', group_jid):
@@ -1083,14 +1111,14 @@ async def whatsapp_compliance_check(req: ComplianceCheckRequest):
 
 
 @app.get("/api/whatsapp/alerts/history")
-async def whatsapp_alerts_history(days: int = Query(3)):
+async def whatsapp_alerts_history(days: int = Query(3, ge=1, le=365)):
     """Obtiene el historial de alertas de crisis."""
     alerts = get_alerts(days)
     return JSONResponse(content=alerts)
 
 
 @app.get("/api/whatsapp/audit")
-async def whatsapp_audit_log(days: int = Query(7)):
+async def whatsapp_audit_log(days: int = Query(7, ge=1, le=365)):
     """Obtiene el audit log de mensajes enviados."""
     log = get_audit_log(days)
     return JSONResponse(content=log)
@@ -1268,14 +1296,14 @@ async def whatsapp_polls_send(req: WhatsAppSendPollRequest):
 
 @app.get("/api/social/comments")
 async def social_comments(
-    days: int = Query(1),
+    days: int = Query(1, ge=1, le=365),
     platform: str = Query("all"),
     sentiment: str = Query("all"),
     source_type: str = Query("all"),
     news_source: str = Query("all"),
     candidate: str = Query("all"),
-    limit: int = Query(500),
-    offset: int = Query(0),
+    limit: int = Query(500, ge=1, le=1000),
+    offset: int = Query(0, ge=0, le=100000),
     sort_by: str = Query("relevance"),
 ):
     """Obtiene comentarios de redes sociales filtrados.
@@ -1310,7 +1338,7 @@ async def social_comments(
 
 @app.get("/api/social/stats")
 async def social_stats(
-    days: int = Query(1),
+    days: int = Query(1, ge=1, le=365),
     platform: str = Query("all"),
     source_type: str = Query("all"),
     news_source: str = Query("all"),
@@ -1353,7 +1381,7 @@ async def social_comments_stream():
 
 @app.get("/api/social/sentiment")
 async def social_sentiment(
-    days: int = Query(1),
+    days: int = Query(1, ge=1, le=365),
     platform: str = Query("all"),
     source_type: str = Query("all"),
 ):
@@ -1415,7 +1443,7 @@ async def social_sentiment(
 
 
 @app.get("/api/social/sentiment/entities")
-async def social_sentiment_entities(days: int = Query(1)):
+async def social_sentiment_entities(days: int = Query(1, ge=1, le=365)):
     """Sentimiento desglosado por entidad politica (Paloma, Petro, etc.)."""
     from handlers.social_media_handler import POLITICAL_ENTITIES
     history = await sm_get_sentiment_async(days=days)
@@ -1431,7 +1459,7 @@ async def social_sentiment_entities(days: int = Query(1)):
 
 @app.get("/api/social/sentiment/candidates")
 async def social_sentiment_candidates(
-    days: int = Query(1),
+    days: int = Query(1, ge=1, le=365),
     source_type: str = Query("all"),
     platform: str = Query("all"),
     candidates: str = Query(""),
@@ -1510,7 +1538,7 @@ async def social_sentiment_candidates(
 
 
 @app.get("/api/social/news-sources")
-async def social_news_sources(days: int = Query(1)):
+async def social_news_sources(days: int = Query(1, ge=1, le=365)):
     """Lista fuentes de noticias con conteo de articulos para filtros."""
     comments = await sm_get_comments_async(days=days, platform="news", limit=10000)
     sources: dict[str, int] = {}
@@ -1521,7 +1549,7 @@ async def social_news_sources(days: int = Query(1)):
 
 
 @app.get("/api/social/metrics-history")
-async def social_metrics_history(days: int = Query(365)):
+async def social_metrics_history(days: int = Query(365, ge=1, le=365)):
     """Historial de metricas a largo plazo (hasta 365 dias).
     Retorna snapshot diario con: sentimiento, engagement, alcance,
     desglose por candidato, plataforma y medio.
@@ -1676,7 +1704,7 @@ async def social_trends_timeline():
 
 @app.get("/api/social/mentions-reach")
 async def social_mentions_reach(
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
     candidate: str = Query("all"),
     platform: str = Query("all"),
     granularity: str = Query("day"),
@@ -1718,7 +1746,7 @@ async def social_mentions_reach(
 @app.get("/api/social/overview")
 async def social_overview(
     candidate: str = Query("all"),
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
 ):
     """Brand24-style overview metrics with % change vs previous period."""
     from datetime import timedelta
@@ -1795,7 +1823,7 @@ async def social_overview(
 @app.get("/api/social/presence-score")
 async def social_presence_score(
     candidate: str = Query("all"),
-    days: int = Query(30),
+    days: int = Query(30, ge=1, le=365),
 ):
     """Presence score history per candidate."""
     from db import get_db
@@ -1823,9 +1851,9 @@ async def social_presence_score(
 @app.get("/api/social/top-influencers")
 async def social_top_influencers(
     candidate: str = Query("all"),
-    days: int = Query(7),
-    limit: int = Query(20),
-    page: int = Query(1),
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(20, ge=1, le=1000),
+    page: int = Query(1, ge=1, le=10000),
 ):
     """Top accounts mentioning candidates, ordered by follower count."""
     comments = await sm_get_comments_async(
@@ -1872,9 +1900,9 @@ async def social_top_influencers(
 @app.get("/api/social/influencer-scores")
 async def social_influencer_scores(
     candidate: str = Query("all"),
-    days: int = Query(7),
-    limit: int = Query(20),
-    page: int = Query(1),
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(20, ge=1, le=1000),
+    page: int = Query(1, ge=1, le=10000),
     sort_by: str = Query("score"),
 ):
     """Top influencers ranked by composite Influencer Score (0-100)."""
@@ -1942,7 +1970,7 @@ async def social_influencer_scores(
 async def social_influencer_score_history(
     author: str,
     candidate: str = Query("all"),
-    days: int = Query(30),
+    days: int = Query(30, ge=1, le=365),
 ):
     """Historical influencer score for a specific author."""
     from db import get_db as _get_db
@@ -1967,7 +1995,7 @@ async def social_influencer_score_history(
 @app.get("/api/social/media-coverage")
 async def social_media_coverage(
     candidate: str = Query("all"),
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
 ):
     """Daily media coverage analysis per candidate (share of voice, sentiment, sources)."""
     from db import get_db as _get_db
@@ -2001,7 +2029,7 @@ async def social_media_coverage(
 @app.get("/api/social/agenda-setting")
 async def social_agenda_setting(
     candidate: str = Query("all"),
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
 ):
     """Agenda-setting analysis: who drives the conversation — media or social?"""
     from db import get_db as _get_db
@@ -2035,7 +2063,7 @@ async def social_agenda_setting(
 async def social_candidate_engagement(
     candidate: str = Query("all"),
     platform: str = Query("all"),
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
 ):
     """Daily engagement aggregates for candidate official accounts."""
     from db import get_db as _get_db
@@ -2061,7 +2089,7 @@ async def social_candidate_engagement(
 
 @app.get("/api/social/candidate-engagement/comparison")
 async def social_candidate_engagement_comparison(
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
     metric: str = Query("total_likes"),
 ):
     """Cross-candidate engagement comparison aggregated over date range."""
@@ -2106,8 +2134,8 @@ async def social_candidate_engagement_comparison(
 async def social_candidate_engagement_posts(
     candidate: str = Query(...),
     platform: str = Query("all"),
-    days: int = Query(7),
-    limit: int = Query(20),
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(20, ge=1, le=1000),
     sort_by: str = Query("engagement"),
 ):
     """Individual posts from a candidate's official accounts."""
@@ -2151,8 +2179,8 @@ async def social_engagement_status():
 @app.get("/api/social/interviews")
 async def social_interviews(
     candidate: str = Query("all"),
-    days: int = Query(180),
-    limit: int = Query(50),
+    days: int = Query(180, ge=1, le=365),
+    limit: int = Query(50, ge=1, le=1000),
     sort: str = Query("recent"),
     search: str = Query(""),
     tone: str = Query(""),
@@ -2337,7 +2365,7 @@ async def social_interviews_scanner_status():
 
 @app.get("/api/prediction/electoral")
 async def prediction_electoral(
-    days: int = Query(30),
+    days: int = Query(30, ge=1, le=365),
 ):
     """Latest electoral nowcast prediction + history."""
     from db import get_db as _get_db
@@ -2391,7 +2419,7 @@ async def prediction_polls_input(request: Request):
 
 @app.get("/api/prediction/polls")
 async def prediction_polls_history(
-    days: int = Query(90),
+    days: int = Query(90, ge=1, le=365),
 ):
     """Historical polling data."""
     from db import get_db as _get_db
@@ -2441,8 +2469,8 @@ async def prediction_model_info():
 @app.get("/api/social/top-mentions")
 async def social_top_mentions(
     candidate: str = Query("all"),
-    days: int = Query(7),
-    limit: int = Query(20),
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(20, ge=1, le=1000),
     sort_by: str = Query("engagement_score"),
 ):
     """Top mentions sorted by engagement or reach."""
@@ -2463,8 +2491,8 @@ async def social_top_mentions(
 @app.get("/api/social/wordcloud")
 async def social_wordcloud(
     candidate: str = Query("all"),
-    days: int = Query(7),
-    limit: int = Query(100),
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(100, ge=1, le=1000),
 ):
     """Word frequencies for word cloud visualization."""
     comments = await sm_get_comments_async(
@@ -2477,8 +2505,8 @@ async def social_wordcloud(
 @app.get("/api/social/hashtags")
 async def social_hashtags(
     candidate: str = Query("all"),
-    days: int = Query(7),
-    limit: int = Query(30),
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(30, ge=1, le=1000),
 ):
     """Trending hashtags extracted from mentions."""
     comments = await sm_get_comments_async(
@@ -2568,7 +2596,7 @@ async def social_collect(query: str = Query("")):
 
 
 @app.get("/api/social/audit")
-async def social_audit(days: int = Query(7)):
+async def social_audit(days: int = Query(7, ge=1, le=365)):
     """Audit log de respuestas aprobadas y rechazadas."""
     audit = await get_response_audit_async(days=days)
     return JSONResponse(content=audit)
@@ -2601,7 +2629,7 @@ async def intelligence_narratives(
 async def intelligence_stance(
     hours: int = Query(24),
     candidate: str = Query(""),
-    limit: int = Query(50),
+    limit: int = Query(50, ge=1, le=1000),
 ):
     """Analiza postura sobre temas politicos de los comentarios recientes."""
     from core.stance import detect_stance_batch, aggregate_stances, get_narrative_distribution
@@ -2942,7 +2970,7 @@ async def agents_health_endpoint(hours: int = Query(24)):
 @app.get("/api/activity")
 async def activity_list(
     hours: int = Query(24),
-    limit: int = Query(100),
+    limit: int = Query(100, ge=1, le=1000),
     agent_id: str = Query(None),
     division: str = Query(None),
     status: str = Query(None),
@@ -2994,7 +3022,7 @@ async def scheduler_status():
 
 
 @app.get("/api/scheduler/history")
-async def scheduler_history(limit: int = Query(10)):
+async def scheduler_history(limit: int = Query(10, ge=1, le=1000)):
     """Historial de ejecuciones del scheduler."""
     return JSONResponse(content=get_scheduler_history(limit=limit))
 
@@ -3008,7 +3036,7 @@ async def monitor_status():
 
 
 @app.get("/api/monitor/items")
-async def monitor_items(limit: int = Query(50)):
+async def monitor_items(limit: int = Query(50, ge=1, le=1000)):
     """Items recolectados por el monitor. Lee de Mongo si hay conexion, JSON fallback."""
     from storage.monitor_store import get_recent_items as _mongo_get_items
     from db import get_db as _gdb
@@ -3021,7 +3049,7 @@ async def monitor_items(limit: int = Query(50)):
 
 
 @app.get("/api/monitor/alerts/recent")
-async def monitor_alerts_recent(limit: int = Query(10)):
+async def monitor_alerts_recent(limit: int = Query(10, ge=1, le=1000)):
     """Alertas recientes del monitor (REST, no SSE)."""
     return JSONResponse(content=get_monitor_alerts(limit=limit))
 
@@ -3149,28 +3177,28 @@ async def legal_stats_endpoint():
 
 @app.get("/api/legal/alerts")
 async def legal_alerts_endpoint(
-    limit: int = Query(50), severity: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=1000), severity: str | None = Query(None),
 ):
     return JSONResponse(await legal_get_alerts_async(limit=limit, severity=severity))
 
 
 @app.get("/api/legal/norms")
 async def legal_norms_endpoint(
-    limit: int = Query(50), status: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=1000), status: str | None = Query(None),
 ):
     return JSONResponse(await legal_get_norms_async(limit=limit, status=status))
 
 
 @app.get("/api/legal/risks")
 async def legal_risks_endpoint(
-    limit: int = Query(50), status: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=1000), status: str | None = Query(None),
 ):
     return JSONResponse(await legal_get_risks_async(limit=limit, status=status))
 
 
 @app.get("/api/legal/communications")
 async def legal_communications_endpoint(
-    limit: int = Query(50), status: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=1000), status: str | None = Query(None),
 ):
     return JSONResponse(legal_get_communications(limit=limit, status=status))
 
@@ -3199,7 +3227,7 @@ async def legal_reject_communication(comm_id: str, body: LegalCommAction | None 
 
 @app.get("/api/legal/cases")
 async def legal_cases_endpoint(
-    limit: int = Query(50),
+    limit: int = Query(50, ge=1, le=1000),
     tipo: str | None = Query(None),
     status: str | None = Query(None),
 ):
@@ -3254,11 +3282,11 @@ async def fiscal_stats_endpoint(hours: int = Query(24)):
 
 @app.get("/api/fiscal/contracts")
 async def fiscal_contracts_endpoint(
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
     entity: str | None = Query(None),
     contractor_nit: str | None = Query(None),
     min_value: float | None = Query(None),
-    limit: int = Query(50),
+    limit: int = Query(50, ge=1, le=1000),
 ):
     return JSONResponse(await fiscal_get_contracts_async(
         days=days, entity=entity, contractor_nit=contractor_nit,
@@ -3291,9 +3319,9 @@ async def fiscal_contracts_stream():
 
 @app.get("/api/fiscal/alerts")
 async def fiscal_alerts_endpoint(
-    days: int = Query(7),
+    days: int = Query(7, ge=1, le=365),
     severity: str | None = Query(None),
-    limit: int = Query(50),
+    limit: int = Query(50, ge=1, le=1000),
 ):
     return JSONResponse(await fiscal_get_alerts_async(
         days=days, severity=severity, limit=limit,
@@ -3332,7 +3360,7 @@ async def fiscal_contractor_endpoint(nit: str):
 
 
 @app.get("/api/fiscal/reports")
-async def fiscal_reports_endpoint(limit: int = Query(20)):
+async def fiscal_reports_endpoint(limit: int = Query(20, ge=1, le=1000)):
     return JSONResponse(fiscal_get_reports_storage(limit=limit))
 
 
@@ -3350,7 +3378,7 @@ async def fiscal_monitor_status_endpoint():
 
 
 @app.get("/api/fiscal/anomalies")
-async def fiscal_anomalies_endpoint(days: int = Query(7), limit: int = Query(30)):
+async def fiscal_anomalies_endpoint(days: int = Query(7, ge=1, le=365), limit: int = Query(30, ge=1, le=1000)):
     """Ejecuta deteccion de anomalias sobre contratos almacenados y devuelve resultados agrupados por entidad."""
     contracts = await fiscal_get_contracts_async(days=days, limit=2000)
     if not contracts:
@@ -3456,7 +3484,7 @@ async def strategy_latest_endpoint():
 
 
 @app.get("/api/strategy/history")
-async def strategy_history_endpoint(limit: int = Query(10)):
+async def strategy_history_endpoint(limit: int = Query(10, ge=1, le=1000)):
     return JSONResponse(get_all_strategies(limit=limit))
 
 
@@ -3476,7 +3504,7 @@ async def content_calendar_endpoint(date: str = Query(None)):
 async def content_drafts_endpoint(
     platform: str = Query(None),
     date: str = Query(None),
-    limit: int = Query(50),
+    limit: int = Query(50, ge=1, le=1000),
 ):
     return JSONResponse(content_get_drafts(platform=platform, date=date, limit=limit))
 
@@ -3506,7 +3534,7 @@ async def content_publish_endpoint(draft_id: str):
 
 
 @app.get("/api/content/stats")
-async def content_stats_endpoint(days: int = Query(7)):
+async def content_stats_endpoint(days: int = Query(7, ge=1, le=365)):
     return JSONResponse(content_get_stats(days=days))
 
 
@@ -3539,7 +3567,7 @@ async def content_register_endpoint(request: Request):
 # ---- Video Endpoints ----
 
 @app.get("/api/video/briefs")
-async def video_briefs_endpoint(platform: str = Query(None), limit: int = Query(20)):
+async def video_briefs_endpoint(platform: str = Query(None), limit: int = Query(20, ge=1, le=1000)):
     return JSONResponse(video_get_briefs(platform=platform, limit=limit))
 
 
@@ -3597,7 +3625,7 @@ async def video_delete_brief_endpoint(brief_id: str):
 
 
 @app.get("/api/video/generations")
-async def video_all_generations(limit: int = Query(50)):
+async def video_all_generations(limit: int = Query(50, ge=1, le=1000)):
     return JSONResponse(get_all_video_generations(limit=limit))
 
 
@@ -3861,7 +3889,7 @@ async def video_thumbnail(task_id: str):
 # ---- Calendar Endpoints ----
 
 @app.get("/api/calendar/events")
-async def calendar_events_endpoint(days: int = Query(7)):
+async def calendar_events_endpoint(days: int = Query(7, ge=1, le=365)):
     return JSONResponse(calendar_get_events(days=days))
 
 
@@ -3878,19 +3906,19 @@ async def calendar_electoral_endpoint():
 # ---- Analytics Endpoints ----
 
 @app.get("/api/analytics/daily")
-async def analytics_daily_endpoint(days: int = Query(7)):
+async def analytics_daily_endpoint(days: int = Query(7, ge=1, le=365)):
     return JSONResponse(get_daily_metrics(days=days))
 
 
 @app.get("/api/analytics/summary")
-async def analytics_summary_endpoint(days: int = Query(7)):
+async def analytics_summary_endpoint(days: int = Query(7, ge=1, le=365)):
     return JSONResponse(get_metrics_summary(days=days))
 
 
 # ---- Alerts Endpoints ----
 
 @app.get("/api/alerts")
-async def api_get_alerts(limit: int = Query(50)):
+async def api_get_alerts(limit: int = Query(50, ge=1, le=1000)):
     """Obtiene alertas unificadas de todos los módulos: sistema, legal, fiscal, monitor."""
 
     def _normalize_severity(raw) -> int:
@@ -4055,7 +4083,7 @@ async def api_prediction_current():
 # ---- Briefs Endpoints ----
 
 @app.get("/api/briefs")
-async def api_get_briefs(limit: int = Query(30)):
+async def api_get_briefs(limit: int = Query(30, ge=1, le=1000)):
     """Obtiene la lista de briefs diarios."""
     briefs_list = await get_briefs(limit)
     return JSONResponse(content=briefs_list)
@@ -4142,7 +4170,7 @@ async def api_compliance_rules():
 
 
 @app.get("/api/compliance/upcoming")
-async def api_compliance_upcoming(days: int = Query(14)):
+async def api_compliance_upcoming(days: int = Query(14, ge=1, le=365)):
     """Obtiene cambios de reglas proximos."""
     changes = _compliance_engine.get_upcoming_rule_changes(days)
     return JSONResponse(content=changes)
@@ -4188,7 +4216,7 @@ async def api_batch_profiles(ids: str = Query("")):
 # ---- Conversations Endpoints ----
 
 @app.get("/api/conversations/{agent_id}")
-async def api_list_conversations(agent_id: str, limit: int = Query(20), user_id: str = Query("default")):
+async def api_list_conversations(agent_id: str, limit: int = Query(20, ge=1, le=1000), user_id: str = Query("default")):
     """Lista conversaciones de un agente, aisladas por usuario."""
     convs = await list_conversations(agent_id, limit, user_id=user_id)
     return JSONResponse(content=convs)
