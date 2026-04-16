@@ -7,6 +7,7 @@ import httpx
 from datetime import datetime, timezone
 
 from logger import get_logger
+from clients._loop_cache import LoopClientCache
 
 logger = get_logger("reddit_client")
 
@@ -27,39 +28,23 @@ _USER_AGENT = "PalomaOS/1.0 (political-monitoring-platform)"
 
 class RedditClient:
     """Cliente async para Reddit API (sin OAuth, JSON endpoints publicos).
-    Multi-loop safe: un cliente httpx por event loop (fix cross-loop)."""
+    Multi-loop safe via clients._loop_cache."""
 
     def __init__(self):
-        import asyncio as _a
-        self._asyncio = _a
-        self._clients: dict[int, httpx.AsyncClient] = {}
+        self._cache = LoopClientCache(factory=self._make_client)
 
-    def _loop_key(self) -> int:
-        try:
-            return id(self._asyncio.get_running_loop())
-        except RuntimeError:
-            return 0
+    def _make_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+            timeout=15.0,
+            follow_redirects=True,
+        )
 
     def _get_client(self) -> httpx.AsyncClient:
-        key = self._loop_key()
-        client = self._clients.get(key)
-        if client is None or client.is_closed:
-            client = httpx.AsyncClient(
-                headers={
-                    "User-Agent": _USER_AGENT,
-                    "Accept": "application/json",
-                },
-                timeout=15.0,
-                follow_redirects=True,
-            )
-            self._clients[key] = client
-        return client
+        return self._cache.get()
 
     async def close(self):
-        key = self._loop_key()
-        client = self._clients.pop(key, None)
-        if client and not client.is_closed:
-            await client.aclose()
+        await self._cache.close_current()
 
     async def search_posts(
         self,

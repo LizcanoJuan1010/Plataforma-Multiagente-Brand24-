@@ -5,6 +5,7 @@ API docs: https://docs.apify.com/api/v2
 """
 import httpx
 from config import APIFY_API_KEY
+from clients._loop_cache import LoopClientCache
 
 _BASE_URL = "https://api.apify.com/v2"
 
@@ -19,40 +20,24 @@ _ACTORS = {
 
 class TikTokClient:
     """Cliente async para Apify TikTok scrapers.
-    Multi-loop safe: un cliente httpx por event loop (fix cross-loop)."""
+    Multi-loop safe via clients._loop_cache."""
 
     def __init__(self):
-        import asyncio as _a
-        self._asyncio = _a
         self.api_key = APIFY_API_KEY
-        self._clients: dict[int, httpx.AsyncClient] = {}
+        self._cache = LoopClientCache(factory=self._make_client)
+
+    def _make_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(base_url=_BASE_URL, timeout=120.0)
 
     @property
     def is_configured(self) -> bool:
         return bool(self.api_key)
 
-    def _loop_key(self) -> int:
-        try:
-            return id(self._asyncio.get_running_loop())
-        except RuntimeError:
-            return 0
-
     def _get_client(self) -> httpx.AsyncClient:
-        key = self._loop_key()
-        client = self._clients.get(key)
-        if client is None or client.is_closed:
-            client = httpx.AsyncClient(
-                base_url=_BASE_URL,
-                timeout=120.0,
-            )
-            self._clients[key] = client
-        return client
+        return self._cache.get()
 
     async def close(self):
-        key = self._loop_key()
-        client = self._clients.pop(key, None)
-        if client and not client.is_closed:
-            await client.aclose()
+        await self._cache.close_current()
 
     async def _run_actor(self, actor_id: str, input_data: dict) -> list[dict]:
         """Ejecuta un actor de Apify y espera resultados (sync run)."""

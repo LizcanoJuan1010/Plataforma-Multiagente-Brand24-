@@ -14,42 +14,73 @@ from pymongo import ASCENDING, DESCENDING
 
 from config import MONGODB_URI, MONGODB_DB_NAME
 
-# Un cliente Motor por event loop (key = id(loop))
-_clients: dict[int, AsyncIOMotorClient] = {}
+# Cache de (loop_id -> (weakref_loop, client)). Weakref permite GC del loop
+# y detectar loops cerrados sin aferrar memoria.
+import weakref
+_clients: dict[int, tuple] = {}  # {id(loop): (loop_ref, client)}
 _lock = threading.Lock()
 
 
-def _loop_key() -> int | None:
-    """Devuelve id() del loop actualmente corriendo, None si no hay loop."""
+def _loop_key() -> tuple[int | None, object | None]:
+    """Devuelve (id(loop), loop). (None, None) si no hay loop corriendo."""
     try:
-        return id(asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+        return id(loop), loop
     except RuntimeError:
-        return None
+        return None, None
+
+
+def _purge_stale() -> int:
+    """Limpia entradas de loops cerrados o GC'd. Devuelve cuantas purgó."""
+    purged = 0
+    with _lock:
+        for k in list(_clients.keys()):
+            loop_ref, client = _clients[k]
+            loop = loop_ref() if loop_ref else None
+            if loop is None or loop.is_closed():
+                try:
+                    client.close()
+                except Exception:
+                    pass
+                del _clients[k]
+                purged += 1
+    return purged
 
 
 async def connect_db() -> None:
     """Inicializa el cliente Motor atado al event loop que invoca esta función.
-    Idempotente: si ya hay cliente para este loop, no hace nada.
+    Idempotente: si ya hay cliente vivo para este loop, no hace nada.
+    Purga entradas de loops cerrados antes de crear.
     """
     if not MONGODB_URI:
         print("[MongoDB] MONGODB_URI no configurado — usando storage JSON local")
         return
-    key = _loop_key()
+    key, loop = _loop_key()
     if key is None:
         print("[MongoDB] connect_db llamado fuera de un event loop — ignorado")
         return
+
+    _purge_stale()
+
     with _lock:
-        if key in _clients:
-            return
+        existing = _clients.get(key)
+        if existing:
+            existing_loop = existing[0]() if existing[0] else None
+            if existing_loop is loop and not loop.is_closed():
+                return  # ya conectado en este loop
+            # Stale (id reusado o loop cerrado) — purgar
+            try: existing[1].close()
+            except Exception: pass
+            _clients.pop(key, None)
         try:
             client = AsyncIOMotorClient(
                 MONGODB_URI,
                 maxPoolSize=10,
                 minPoolSize=2,
                 serverSelectionTimeoutMS=5000,
-                io_loop=asyncio.get_running_loop(),
+                io_loop=loop,
             )
-            _clients[key] = client
+            _clients[key] = (weakref.ref(loop), client)
         except Exception as e:
             print(f"[MongoDB] No se pudo crear cliente (loop={key}): {e}")
             return
@@ -64,25 +95,45 @@ async def connect_db() -> None:
 
 async def close_db() -> None:
     """Cierra el cliente asociado al loop actual."""
-    key = _loop_key()
+    key, _ = _loop_key()
     if key is None:
         return
     with _lock:
-        client = _clients.pop(key, None)
-    if client:
-        client.close()
+        entry = _clients.pop(key, None)
+    if entry:
+        try: entry[1].close()
+        except Exception: pass
         print(f"[MongoDB] Conexion cerrada (loop={key})")
 
 
 def get_db() -> AsyncIOMotorDatabase | None:
-    """Retorna la DB atada al event loop actual, o None si no hay conexión/loop."""
-    key = _loop_key()
+    """Retorna la DB atada al event loop actual, o None si no hay conexión/loop.
+    Si la entrada cached corresponde a un loop distinto (id reusado), devuelve None
+    para forzar reconnect."""
+    key, loop = _loop_key()
     if key is None:
         return None
-    client = _clients.get(key)
-    if client is None:
+    entry = _clients.get(key)
+    if entry is None:
         return None
-    return client[MONGODB_DB_NAME]
+    cached_loop = entry[0]() if entry[0] else None
+    if cached_loop is not loop or (loop is not None and loop.is_closed()):
+        return None  # stale — caller debe reconectar
+    return entry[1][MONGODB_DB_NAME]
+
+
+def get_clients_stats() -> dict:
+    """Para observabilidad: cuántos clientes Mongo hay cacheados."""
+    with _lock:
+        alive = 0
+        stale = 0
+        for k, (loop_ref, _) in _clients.items():
+            loop = loop_ref() if loop_ref else None
+            if loop is None or loop.is_closed():
+                stale += 1
+            else:
+                alive += 1
+        return {"total_cached": len(_clients), "alive": alive, "stale": stale}
 
 
 async def ensure_indexes() -> None:
