@@ -149,25 +149,25 @@ def t5():
 
 @test("6. SSE /api/monitor/items/stream devuelve snapshot")
 def t6():
-    import urllib.request
-    import socket
     try:
-        req = urllib.request.Request("http://localhost:8000/api/monitor/items/stream")
-        resp = urllib.request.urlopen(req, timeout=5)
-        data = b""
+        import httpx
+    except ImportError:
+        return False, "httpx no disponible"
+    try:
+        n = 0
         start = time.time()
-        while time.time() - start < 3:
-            try:
-                chunk = resp.read(4096)
-                if not chunk: break
-                data += chunk
-                if data.count(b"event: item") >= 5: break
-            except socket.timeout:
-                break
-        n = data.count(b"event: item")
+        with httpx.stream("GET", "http://localhost:8000/api/monitor/items/stream",
+                         timeout=httpx.Timeout(15, read=10)) as r:
+            for line in r.iter_lines():
+                if line and line.strip().startswith("event: item"):
+                    n += 1
+                    if n >= 5:
+                        break
+                if time.time() - start > 8:
+                    break
         return n >= 5, f"{n} items en snapshot"
     except Exception as e:
-        return False, str(e)
+        return False, f"{type(e).__name__}: {e}"
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ logger = logging.getLogger("paloma.mongo_helpers")
 _stats = {
     "ok": 0,
     "failed": 0,
+    "delegated": 0,   # motor ya programó la escritura (Future) — no se pierde
     "last_failure": None,
     "last_failure_type": None,
 }
@@ -27,25 +28,41 @@ def mongo_fire_and_forget(coro):
     """
     Ejecuta una coroutine de MongoDB best-effort desde el loop actual.
 
-    - Si el argumento no es coroutine (bug de cross-loop donde Motor ya
-      devolvio un Future), registra y descarta en vez de explotar.
-    - Si no hay loop corriendo, usa asyncio.run().
-    - Si hay loop, crea task con callback de log de errores.
+    - Si recibimos una coroutine: la scheduleamos.
+    - Si recibimos un Future (motor ya lo programó via run_coroutine_threadsafe
+      al detectar cross-loop): lo dejamos correr, la escritura no se pierde;
+      se contabiliza como "delegated".
+    - Si no hay loop corriendo, usa asyncio.run() para coroutines.
     """
     if not inspect.iscoroutine(coro):
-        _stats["failed"] += 1
-        _stats["last_failure"] = "not_a_coroutine"
-        _stats["last_failure_type"] = type(coro).__name__
-        logger.error(
-            f"[MongoDB] mongo_fire_and_forget recibió {type(coro).__name__}, "
-            f"no una coroutine. Posible cross-loop bug — la escritura se perdió."
-        )
-        # Si es un Future/Task con .cancel(), limpiarlo
-        if hasattr(coro, "cancel"):
+        # Motor devolvió un Future atado a otro loop — la escritura ya está
+        # en vuelo en el loop correcto, solo no podemos observarla aquí.
+        if isinstance(coro, asyncio.Future):
+            _stats["delegated"] += 1
+            # Opcional: añadir callback para loguear errores si ocurren.
             try:
-                coro.cancel()
+                def _on_done(f):
+                    try:
+                        if f.exception():
+                            _stats["failed"] += 1
+                            _stats["last_failure"] = str(f.exception())[:200]
+                            _stats["last_failure_type"] = type(f.exception()).__name__
+                        else:
+                            _stats["ok"] += 1
+                    except Exception:
+                        pass
+                coro.add_done_callback(_on_done)
             except Exception:
                 pass
+            return
+        # Otro tipo que no es ni coroutine ni Future — sí es bug
+        _stats["failed"] += 1
+        _stats["last_failure"] = "not_a_coroutine_or_future"
+        _stats["last_failure_type"] = type(coro).__name__
+        logger.warning(
+            f"[MongoDB] mongo_fire_and_forget recibió {type(coro).__name__}, "
+            f"ni coroutine ni Future — la escritura probablemente se perdió."
+        )
         return
 
     try:

@@ -212,6 +212,21 @@ async def _save_item_async(item: dict) -> bool:
             logger.debug(f"[Monitor] Item duplicado descartado: {item.get('title', '')[:60]}")
             return False
         _seen_item_hashes.add(h)
+        # Bound: evita crecimiento infinito del set de memoria (leak a meses)
+        if len(_seen_item_hashes) > 20000:
+            # Recortar a los 10000 mas recientes (los ultimos añadidos)
+            # Como set no preserva orden, construimos desde el JSON local (truncado a 2000)
+            try:
+                items = _load_json(ITEMS_FILE)
+                _seen_item_hashes.clear()
+                for it in items[-2000:]:
+                    ch = it.get("content_hash")
+                    if ch:
+                        _seen_item_hashes.add(ch)
+            except Exception:
+                # Si falla, al menos descartar la mitad para acotar memoria
+                _seen_item_hashes.clear()
+                _seen_item_hashes.add(h)
 
     # Mongo (primary) — upsert por content_hash para dedup adicional entre replicas
     try:
@@ -291,6 +306,9 @@ def _save_alert(alert: dict):
 
     alerts = _load_json(ALERTS_FILE)
     alerts.append(alert)
+    # Bound a últimos 500 (la fuente de verdad es Mongo; JSON es solo fallback local).
+    if len(alerts) > 500:
+        alerts = alerts[-500:]
     _save_json(ALERTS_FILE, alerts)
     _monitor_state["total_alerts"] = len(alerts)
 

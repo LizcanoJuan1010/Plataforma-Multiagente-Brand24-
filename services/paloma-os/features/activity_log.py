@@ -17,6 +17,40 @@ from storage._mongo_helpers import mongo_fire_and_forget
 ACTIVITY_DIR = BASE_DIR / "proactive_data" / "activities"
 ACTIVITY_DIR.mkdir(parents=True, exist_ok=True)
 
+# Retención de activity logs locales (Mongo tiene su propia colección).
+# Archivos > ACTIVITY_RETENTION_DAYS se borran en rotate_activity_files() al arrancar.
+ACTIVITY_RETENTION_DAYS = 30
+
+
+def rotate_activity_files() -> dict:
+    """Limpia logs diarios viejos y archivos .tmp huérfanos. Idempotente.
+    Retorna contadores para logging."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=ACTIVITY_RETENTION_DAYS)
+    removed_old = 0
+    removed_tmp = 0
+    try:
+        for p in ACTIVITY_DIR.iterdir():
+            try:
+                # Borrar .tmp sueltos (writes atómicos que nunca se renombraron)
+                if p.name.endswith(".tmp"):
+                    p.unlink(missing_ok=True)
+                    removed_tmp += 1
+                    continue
+                # Parsear fecha del nombre YYYY-MM-DD.json
+                if p.suffix == ".json" and len(p.stem) == 10:
+                    try:
+                        d = datetime.strptime(p.stem, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+                        if d < cutoff:
+                            p.unlink(missing_ok=True)
+                            removed_old += 1
+                    except ValueError:
+                        pass
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return {"removed_old": removed_old, "removed_tmp": removed_tmp}
+
 
 def _today_file() -> Path:
     return ACTIVITY_DIR / f"{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.json"
