@@ -2,6 +2,10 @@
 PalomaOS - Event Bus de Telemetría.
 Bus fire-and-forget para observabilidad del orquestador de agentes.
 Emite eventos SSE a clientes del Centro Neural sin impactar rendimiento.
+
+Cross-thread safe: los workers corren en sus propios event loops;
+put_nowait en una Queue asociada a otro loop rompe el SSE. Usamos
+_main_loop.call_soon_threadsafe() para brincar al loop principal.
 """
 import asyncio
 import json
@@ -11,6 +15,39 @@ from datetime import datetime, timezone
 
 # ---- SSE subscribers (one asyncio.Queue per connected client) ----
 orchestrator_subscribers: list[asyncio.Queue] = []
+
+# Stream de items del monitor proactivo (para /api/monitor/items/stream)
+monitor_item_subscribers: list[asyncio.Queue] = []
+
+# Referencia al event loop principal (FastAPI). Se setea en lifespan startup.
+# Los workers en threads la usan para hacer put_nowait thread-safe.
+_main_loop: asyncio.AbstractEventLoop | None = None
+
+
+def set_main_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Registra el loop principal desde app.lifespan."""
+    global _main_loop
+    _main_loop = loop
+
+
+def get_main_loop() -> asyncio.AbstractEventLoop | None:
+    return _main_loop
+
+
+def _safe_put(queue: asyncio.Queue, payload) -> None:
+    """Put thread-safe: si estamos en otro loop, brinca al main loop."""
+    try:
+        current = None
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        if _main_loop is not None and current is not _main_loop and _main_loop.is_running():
+            _main_loop.call_soon_threadsafe(queue.put_nowait, payload)
+        else:
+            queue.put_nowait(payload)
+    except (asyncio.QueueFull, RuntimeError):
+        pass
 
 # Ring buffer: new clients receive recent history on connect
 recent_events: deque = deque(maxlen=200)
@@ -71,13 +108,10 @@ def emit(event_type: str, data: dict) -> None:
     elif event_type == "scheduler_task":
         daily_stats["agent_calls"] += 1
 
-    # Broadcast to all connected Neural Center clients
+    # Broadcast to all connected Neural Center clients (thread-safe)
     payload = json.dumps(event, ensure_ascii=False, default=str)
     for q in list(orchestrator_subscribers):
-        try:
-            q.put_nowait(payload)
-        except asyncio.QueueFull:
-            pass
+        _safe_put(q, payload)
 
 
 def get_recently_active_agents() -> list[str]:

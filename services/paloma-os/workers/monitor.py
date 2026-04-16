@@ -17,6 +17,8 @@ from features.activity_log import create_activity, complete_activity
 from core.orchestrator_telemetry import emit_event
 from handlers.social_media_handler import _process_and_store
 from logger import get_logger
+from db import get_db
+from storage.monitor_store import save_items as _mongo_save_items, save_digest as _mongo_save_digest
 
 try:
     from core.sentiment import analyze_sentiment as _analyze_sentiment
@@ -169,7 +171,10 @@ def get_monitor_alerts(limit: int = 20) -> list[dict]:
 
 
 def _save_item(item: dict) -> bool:
-    """Save a collected item. Returns False if duplicate (already seen)."""
+    """Save a collected item. Returns False if duplicate (already seen).
+    Sync path (JSON solo) — mantenido para callers legacy que no pueden hacer await.
+    Para nuevas integraciones usar _save_item_async (Mongo + JSON + SSE).
+    """
     h = item.get("content_hash") or _content_hash(item.get("title", ""), item.get("url", ""))
     item["content_hash"] = h
 
@@ -195,6 +200,63 @@ def _save_item(item: dict) -> bool:
     return True
 
 
+async def _save_item_async(item: dict) -> bool:
+    """Persist item a Mongo (primary) + JSON (fallback) + broadcast SSE.
+    Devuelve False si es duplicado (ya visto) o si falla la dedup.
+    """
+    h = item.get("content_hash") or _content_hash(item.get("title", ""), item.get("url", ""))
+    item["content_hash"] = h
+
+    with _seen_hashes_lock:
+        if h in _seen_item_hashes:
+            logger.debug(f"[Monitor] Item duplicado descartado: {item.get('title', '')[:60]}")
+            return False
+        _seen_item_hashes.add(h)
+
+    # Mongo (primary) — upsert por content_hash para dedup adicional entre replicas
+    try:
+        inserted = await _mongo_save_items([item])
+        if inserted == 0 and get_db() is not None:
+            # ya existe en Mongo aunque la memoria no lo sabia — lo registramos en memoria y salimos
+            return False
+    except Exception as e:
+        logger.warning(f"[Monitor] Mongo save fallo, continuo con JSON: {e}")
+
+    # JSON fallback/backup (no bloquea si falla)
+    try:
+        items = _load_json(ITEMS_FILE)
+        items.append(item)
+        if len(items) > 2000:
+            items = items[-2000:]
+        _save_json(ITEMS_FILE, items)
+    except Exception as e:
+        logger.warning(f"[Monitor] JSON save fallo: {e}")
+
+    # Broadcast SSE via event_bus (para dashboard live)
+    try:
+        from event_bus import emit as _bus_emit
+        _bus_emit("monitor_item_new", {
+            "agent_id": "proactive_monitor",
+            "agent_name": "Monitor Proactivo",
+            "title": item.get("title", "")[:200],
+            "source": item.get("source", ""),
+            "url": item.get("url", ""),
+            "content_hash": h,
+        })
+    except Exception:
+        pass
+
+    # Broadcast directo a subscribers del stream /api/monitor/items/stream
+    try:
+        from event_bus import monitor_item_subscribers, _safe_put
+        for q in list(monitor_item_subscribers):
+            _safe_put(q, item)
+    except Exception:
+        pass
+
+    return True
+
+
 def _classify_alert_sentiment(alert: dict) -> dict:
     """Add sentiment field to alert using NLP analysis."""
     if _analyze_sentiment is None:
@@ -215,21 +277,35 @@ def _classify_alert_sentiment(alert: dict) -> dict:
 
 def _save_alert(alert: dict):
     alert = _classify_alert_sentiment(alert)
+
+    # Mongo primary (best-effort, no bloqueante via task en loop actual si existe)
+    try:
+        _db = get_db()
+        if _db is not None:
+            try:
+                _loop = asyncio.get_running_loop()
+                _loop.create_task(_db["monitor_alerts"].insert_one(dict(alert)))
+            except RuntimeError:
+                # Sin loop corriendo — ejecutar sync
+                try:
+                    asyncio.run(_db["monitor_alerts"].insert_one(dict(alert)))
+                except Exception as e:
+                    logger.warning(f"[Monitor] Mongo alert (sync) fallo: {e}")
+    except Exception as e:
+        logger.warning(f"[Monitor] Mongo alert fallo: {e}")
+
     alerts = _load_json(ALERTS_FILE)
     alerts.append(alert)
     _save_json(ALERTS_FILE, alerts)
     _monitor_state["total_alerts"] = len(alerts)
 
-    # Broadcast alert via SSE
-    dead = []
-    for queue in monitor_alert_subscribers:
-        try:
-            queue.put_nowait(alert)
-        except asyncio.QueueFull:
-            dead.append(queue)
-    for q in dead:
-        if q in monitor_alert_subscribers:
-            monitor_alert_subscribers.remove(q)
+    # Broadcast alert via SSE (thread-safe via event_bus helper)
+    try:
+        from event_bus import _safe_put as _eb_safe_put
+        for queue in list(monitor_alert_subscribers):
+            _eb_safe_put(queue, alert)
+    except Exception:
+        pass
 
     # Emit telemetry
     emit_event({
@@ -253,6 +329,21 @@ def _save_alert(alert: dict):
 
 
 def _save_digest(digest: dict):
+    # Mongo primary
+    try:
+        _db = get_db()
+        if _db is not None:
+            try:
+                _loop = asyncio.get_running_loop()
+                _loop.create_task(_db["monitor_digests"].insert_one(dict(digest)))
+            except RuntimeError:
+                try:
+                    asyncio.run(_db["monitor_digests"].insert_one(dict(digest)))
+                except Exception as e:
+                    logger.warning(f"[Monitor] Mongo digest (sync) fallo: {e}")
+    except Exception as e:
+        logger.warning(f"[Monitor] Mongo digest fallo: {e}")
+
     digests = _load_json(DIGESTS_FILE)
     digests.append(digest)
     if len(digests) > 100:
@@ -884,14 +975,14 @@ async def monitor_loop(orchestrator):
             loop = asyncio.get_running_loop()
             saved_items: list[dict] = []
             for item in rss_items:
-                if await loop.run_in_executor(None, _save_item, item):
+                if await _save_item_async(item):
                     saved_items.append(item)
 
             # Phase 2: Collect from web search (dedup via content_hash)
             search_items = await _collect_web_search()
             _monitor_state["last_search_run"] = now
             for item in search_items:
-                if await loop.run_in_executor(None, _save_item, item):
+                if await _save_item_async(item):
                     saved_items.append(item)
 
             # Update counts
