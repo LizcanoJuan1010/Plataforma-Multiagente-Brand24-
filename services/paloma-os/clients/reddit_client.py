@@ -26,14 +26,25 @@ _USER_AGENT = "PalomaOS/1.0 (political-monitoring-platform)"
 
 
 class RedditClient:
-    """Cliente async para Reddit API (sin OAuth, JSON endpoints publicos)."""
+    """Cliente async para Reddit API (sin OAuth, JSON endpoints publicos).
+    Multi-loop safe: un cliente httpx por event loop (fix cross-loop)."""
 
     def __init__(self):
-        self._client: httpx.AsyncClient | None = None
+        import asyncio as _a
+        self._asyncio = _a
+        self._clients: dict[int, httpx.AsyncClient] = {}
+
+    def _loop_key(self) -> int:
+        try:
+            return id(self._asyncio.get_running_loop())
+        except RuntimeError:
+            return 0
 
     def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(
+        key = self._loop_key()
+        client = self._clients.get(key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
                 headers={
                     "User-Agent": _USER_AGENT,
                     "Accept": "application/json",
@@ -41,12 +52,14 @@ class RedditClient:
                 timeout=15.0,
                 follow_redirects=True,
             )
-        return self._client
+            self._clients[key] = client
+        return client
 
     async def close(self):
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-            self._client = None
+        key = self._loop_key()
+        client = self._clients.pop(key, None)
+        if client and not client.is_closed:
+            await client.aclose()
 
     async def search_posts(
         self,

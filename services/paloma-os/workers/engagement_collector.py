@@ -172,7 +172,8 @@ async def _collect_youtube_official(candidate_id: str, channel_id: str) -> list[
             order="date",
             maxResults=10,
             type="video",
-            publishedAfter=(datetime.now(timezone.utc) - timedelta(days=7)).isoformat() + "Z",
+            # YouTube rechaza nanoseconds — truncamos a segundos y forzamos formato Z
+            publishedAfter=(datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         response = await loop.run_in_executor(None, request.execute)
 

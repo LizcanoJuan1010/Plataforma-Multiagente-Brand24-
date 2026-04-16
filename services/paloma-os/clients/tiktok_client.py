@@ -18,28 +18,41 @@ _ACTORS = {
 
 
 class TikTokClient:
-    """Cliente async para Apify TikTok scrapers."""
+    """Cliente async para Apify TikTok scrapers.
+    Multi-loop safe: un cliente httpx por event loop (fix cross-loop)."""
 
     def __init__(self):
+        import asyncio as _a
+        self._asyncio = _a
         self.api_key = APIFY_API_KEY
-        self._client: httpx.AsyncClient | None = None
+        self._clients: dict[int, httpx.AsyncClient] = {}
 
     @property
     def is_configured(self) -> bool:
         return bool(self.api_key)
 
+    def _loop_key(self) -> int:
+        try:
+            return id(self._asyncio.get_running_loop())
+        except RuntimeError:
+            return 0
+
     def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(
+        key = self._loop_key()
+        client = self._clients.get(key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
                 base_url=_BASE_URL,
                 timeout=120.0,
             )
-        return self._client
+            self._clients[key] = client
+        return client
 
     async def close(self):
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-            self._client = None
+        key = self._loop_key()
+        client = self._clients.pop(key, None)
+        if client and not client.is_closed:
+            await client.aclose()
 
     async def _run_actor(self, actor_id: str, input_data: dict) -> list[dict]:
         """Ejecuta un actor de Apify y espera resultados (sync run)."""

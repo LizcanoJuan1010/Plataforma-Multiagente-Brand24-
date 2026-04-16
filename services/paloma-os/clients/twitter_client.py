@@ -2,7 +2,12 @@
 PalomaOS - Cliente HTTP async para TwitterAPI.io.
 Alternativa confiable a twscrape para lectura de tweets.
 API docs: https://twitterapi.io/docs
+
+Nota multi-loop: httpx.AsyncClient ata sus primitivas asyncio (Event, Lock) al
+event loop que corre cuando se crean. Los workers viven en threads con sus
+propios loops; por eso mantenemos un cliente httpx por loop.
 """
+import asyncio
 import httpx
 from datetime import datetime, timedelta
 from config import TWITTER_API_IO_KEY
@@ -11,19 +16,28 @@ _BASE_URL = "https://api.twitterapi.io/twitter"
 
 
 class TwitterAPIClient:
-    """Cliente async para TwitterAPI.io con connection pooling."""
+    """Cliente async para TwitterAPI.io con connection pooling per-loop."""
 
     def __init__(self):
         self.api_key = TWITTER_API_IO_KEY
-        self._client: httpx.AsyncClient | None = None
+        # Un cliente httpx por event loop (key = id(loop))
+        self._clients: dict[int, httpx.AsyncClient] = {}
 
     @property
     def is_configured(self) -> bool:
         return bool(self.api_key)
 
+    def _loop_key(self) -> int:
+        try:
+            return id(asyncio.get_running_loop())
+        except RuntimeError:
+            return 0
+
     def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(
+        key = self._loop_key()
+        client = self._clients.get(key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
                 base_url=_BASE_URL,
                 headers={
                     "X-API-Key": self.api_key,
@@ -31,12 +45,14 @@ class TwitterAPIClient:
                 },
                 timeout=30.0,
             )
-        return self._client
+            self._clients[key] = client
+        return client
 
     async def close(self):
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-            self._client = None
+        key = self._loop_key()
+        client = self._clients.pop(key, None)
+        if client and not client.is_closed:
+            await client.aclose()
 
     async def search_tweets(
         self, query: str, max_results: int = 20, query_type: str = "Latest"

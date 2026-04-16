@@ -338,6 +338,10 @@ async def lifespan(app: FastAPI):
     # Pre-load persisted data into memory caches
     await warmup_caches()
 
+    # Registrar main loop en event_bus (necesario para SSE thread-safe desde workers)
+    from event_bus import set_main_loop as _set_main_loop
+    _set_main_loop(asyncio.get_running_loop())
+
     # ---- Background Workers ----
     # Workers pesados corren en THREADS SEPARADOS para no bloquear el chat.
     # Solo dispatcher y telegram quedan en el event loop principal (son livianos y necesitan
@@ -2912,7 +2916,14 @@ async def monitor_status():
 
 @app.get("/api/monitor/items")
 async def monitor_items(limit: int = Query(50)):
-    """Items recolectados por el monitor."""
+    """Items recolectados por el monitor. Lee de Mongo si hay conexion, JSON fallback."""
+    from storage.monitor_store import get_recent_items as _mongo_get_items
+    from db import get_db as _gdb
+    if _gdb() is not None:
+        try:
+            return JSONResponse(content=await _mongo_get_items(limit=limit))
+        except Exception as e:
+            logger.warning(f"[Monitor] Mongo read fallo, fallback JSON: {e}")
     return JSONResponse(content=get_monitor_items(limit=limit))
 
 
@@ -2920,6 +2931,96 @@ async def monitor_items(limit: int = Query(50)):
 async def monitor_alerts_recent(limit: int = Query(10)):
     """Alertas recientes del monitor (REST, no SSE)."""
     return JSONResponse(content=get_monitor_alerts(limit=limit))
+
+
+@app.post("/api/monitor/_debug_inject_item")
+async def _debug_inject_item():
+    """TEST ONLY: inyecta un item sintetico via workers.monitor._save_item_async
+    y verifica que el push SSE llegue a los subscribers. No es thread-safe; usarlo
+    solo para testing local."""
+    import hashlib, time, uuid, threading
+    from workers.monitor import _save_item_async
+    from event_bus import monitor_item_subscribers
+
+    result = {"main_loop": {}, "thread_loop": {}}
+
+    # --- Test 1: inyeccion desde main loop ---
+    h1 = hashlib.md5(f"main-{time.time()}".encode()).hexdigest()[:16]
+    item1 = {
+        "id": uuid.uuid4().hex[:12], "title": f"DEBUG_MAIN_{int(time.time())}",
+        "url": f"http://debug/{h1}", "source": "debug", "text": "main loop inject",
+        "content_hash": h1, "collected_at": "2026-04-16T19:00:00+00:00",
+        "analyzed": False,
+    }
+    ok1 = await _save_item_async(item1)
+    result["main_loop"] = {"saved": ok1, "hash": h1, "subs_count": len(monitor_item_subscribers)}
+
+    # --- Test 2: inyeccion desde un thread con su propio loop ---
+    h2 = hashlib.md5(f"thread-{time.time()}".encode()).hexdigest()[:16]
+    item2 = {
+        "id": uuid.uuid4().hex[:12], "title": f"DEBUG_THREAD_{int(time.time())}",
+        "url": f"http://debug/{h2}", "source": "debug", "text": "thread loop inject",
+        "content_hash": h2, "collected_at": "2026-04-16T19:00:00+00:00",
+        "analyzed": False,
+    }
+
+    def _thread_inject():
+        import asyncio as _a
+        loop = _a.new_event_loop()
+        _a.set_event_loop(loop)
+        async def _run():
+            from db import connect_db as _cdb
+            await _cdb()
+            return await _save_item_async(item2)
+        try:
+            ok = loop.run_until_complete(_run())
+            result["thread_loop"] = {"saved": ok, "hash": h2, "subs_count": len(monitor_item_subscribers)}
+        finally:
+            loop.close()
+
+    t = threading.Thread(target=_thread_inject)
+    t.start()
+    t.join(timeout=10)
+
+    from event_bus import get_main_loop
+    result["main_loop_registered"] = get_main_loop() is not None
+    return JSONResponse(content=result)
+
+
+@app.get("/api/monitor/items/stream")
+async def monitor_items_stream():
+    """SSE stream de items del monitor proactivo (live feed)."""
+    from event_bus import monitor_item_subscribers
+    from storage.monitor_store import get_recent_items as _mongo_get_items
+    from db import get_db as _gdb
+
+    queue = asyncio.Queue(maxsize=200)
+    monitor_item_subscribers.append(queue)
+
+    async def event_generator():
+        try:
+            # Snapshot inicial (ultimos 30 items)
+            try:
+                if _gdb() is not None:
+                    initial = await _mongo_get_items(limit=30)
+                else:
+                    initial = get_monitor_items(limit=30)
+                for it in reversed(initial):
+                    yield {"event": "item", "data": json.dumps(it, default=str, ensure_ascii=False)}
+            except Exception as e:
+                logger.warning(f"[MonitorStream] snapshot inicial fallo: {e}")
+
+            # Stream live
+            while True:
+                item = await queue.get()
+                yield {"event": "item", "data": json.dumps(item, default=str, ensure_ascii=False)}
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if queue in monitor_item_subscribers:
+                monitor_item_subscribers.remove(queue)
+
+    return EventSourceResponse(event_generator())
 
 
 @app.get("/api/monitor/alerts")
