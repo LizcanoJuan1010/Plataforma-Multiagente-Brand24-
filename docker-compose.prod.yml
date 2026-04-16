@@ -14,6 +14,11 @@ services:
     image: mongo:7
     restart: unless-stopped
     command: mongod --wiredTigerCacheSizeGB 0.5 --bind_ip_all
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     volumes:
       - mongo_data:/data/db
     networks:
@@ -35,6 +40,13 @@ services:
       context: ./services/paloma-os
       dockerfile: Dockerfile
     restart: unless-stopped
+    # Rotación de logs: evita que llenen el disco tras semanas de ingesta.
+    # max-size 50MB * max-file 5 = tope ~250MB de logs por contenedor.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
     env_file:
       - .env.production
     ports:
@@ -103,11 +115,13 @@ services:
     networks:
       - paloma-net
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+      # /health es endpoint publico (antes del auth middleware en index.js)
+      # 127.0.0.1 evita resolucion a IPv6 ([::1]) donde Node no escucha
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/health"]
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10s
+      start_period: 15s
     deploy:
       resources:
         limits:

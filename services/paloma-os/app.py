@@ -271,6 +271,15 @@ async def lifespan(app: FastAPI):
     await ensure_indexes()
     await ensure_salud_indexes(_get_db())
 
+    # Rotar activity logs viejos y limpiar .tmp huerfanos
+    try:
+        from features.activity_log import rotate_activity_files
+        rot = rotate_activity_files()
+        if rot["removed_old"] or rot["removed_tmp"]:
+            print(f"[Startup] Activity log rotation: {rot}")
+    except Exception as e:
+        print(f"[Startup] rotate_activity_files fallo: {e}")
+
     # Load persisted state from MongoDB
     from storage.whatsapp_storage import _load_human_overrides
     await _load_human_overrides()
@@ -362,6 +371,11 @@ async def lifespan(app: FastAPI):
 
     from workers.interview_scanner import interview_scanner_loop
     bg_manager.start_worker("interviews", interview_scanner_loop)
+
+    # Worker de mantenimiento: purga datos viejos de colecciones volátiles
+    # para sostener ingesta continua durante semanas/meses sin bloat.
+    from workers.maintenance import maintenance_loop
+    bg_manager.start_worker("maintenance", maintenance_loop)
 
     # LIGHT workers → event loop principal (necesitan acceso a SSE/streaming)
     from features.alert_dispatcher import alert_dispatcher_loop
@@ -589,6 +603,45 @@ async def health_workers():
         return {"workers": worker_threads, "count": len(worker_threads)}
     except Exception as e:
         return {"error": str(e)}
+
+
+@app.get("/api/health/ingest")
+async def health_ingest():
+    """Observabilidad de la ingesta: stats de escritura a Mongo, subscribers SSE
+    activos, per-loop clients Mongo, estado de workers."""
+    from storage._mongo_helpers import get_stats as _mff_stats
+    from db import get_clients_stats as _db_stats
+
+    # Subscribers SSE activos
+    from event_bus import orchestrator_subscribers, monitor_item_subscribers
+    subs = {
+        "orchestrator_telemetry": len(orchestrator_subscribers),
+        "monitor_items": len(monitor_item_subscribers),
+    }
+    # Otros subscribers locales
+    try:
+        from app import monitor_alert_subscribers as _mas
+        subs["monitor_alerts"] = len(_mas)
+    except Exception:
+        pass
+
+    # Workers status
+    workers_status = {}
+    try:
+        import threading
+        for t in threading.enumerate():
+            if t.name.startswith("paloma-"):
+                workers_status[t.name] = t.is_alive()
+    except Exception:
+        pass
+
+    return JSONResponse({
+        "mongo_fire_and_forget": _mff_stats(),
+        "mongo_clients_per_loop": _db_stats(),
+        "sse_subscribers": subs,
+        "workers": workers_status,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    })
 
 
 @app.get("/territorial", response_class=HTMLResponse)

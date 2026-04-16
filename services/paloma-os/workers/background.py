@@ -8,6 +8,10 @@ Workers que necesitan orchestrator reciben needs_orchestrator=True y se les
 crea un AgentOrchestrator propio en su thread (AsyncOpenAI no es compartible
 entre event loops).
 
+Auto-restart: si un worker crashea (excepción no capturada), el thread supervisor
+lo reinicia con backoff exponencial (min 30s, max 600s). Tras 10 crashes
+consecutivos sin corridas largas entre medias, se marca dead y no reinicia mas.
+
 Uso:
     from workers.background import BackgroundWorkerManager
     bg = BackgroundWorkerManager()
@@ -19,9 +23,16 @@ Uso:
 import asyncio
 import logging
 import threading
+import time
 from typing import Any, Callable, Coroutine
 
 logger = logging.getLogger("paloma.background")
+
+# Auto-restart config
+_MAX_CRASHES = 10           # despues de 10 crashes consecutivos, worker marcado dead
+_CRASH_RESET_WINDOW = 1800  # si el worker corrio > 30 min sin crash, reset counter
+_BACKOFF_MIN = 30
+_BACKOFF_MAX = 600
 
 
 def _create_orchestrator():
@@ -33,10 +44,11 @@ def _create_orchestrator():
 
 
 class BackgroundWorkerManager:
-    """Manages heavy background coroutines in dedicated threads."""
+    """Manages heavy background coroutines in dedicated threads with auto-restart."""
 
     def __init__(self):
         self._workers: dict[str, dict] = {}
+        self._stop_event = threading.Event()
 
     def start_worker(
         self,
@@ -46,19 +58,27 @@ class BackgroundWorkerManager:
         needs_orchestrator: bool = False,
     ) -> None:
         """
-        Launch an async coroutine in a NEW thread with its own event loop.
-        The coroutine runs completely isolated from the main uvicorn loop.
-
-        If needs_orchestrator=True, a fresh AgentOrchestrator is created
-        in the thread and passed as the first argument to coro_func.
+        Launch an async coroutine in a NEW supervised thread.
+        El supervisor reinicia el worker si crashea (con backoff exponencial).
         """
-        def _thread_target():
+        info = {
+            "thread": None,
+            "crashes": 0,
+            "restarts": 0,
+            "last_crash_at": None,
+            "last_start_at": None,
+            "dead": False,
+        }
+        self._workers[name] = info
+
+        def _run_once() -> bool:
+            """Una ejecución del worker. Devuelve True si corrió limpio (o fue cancelado),
+            False si crasheó."""
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
+            info["last_start_at"] = time.time()
+            crashed = False
             try:
-                # Crear cliente Mongo atado a ESTE loop.
-                # Sin esto, el worker usa el cliente del loop principal y
-                # todas las ops Mongo fallan con "attached to a different loop".
                 from db import connect_db as _connect_db
                 try:
                     loop.run_until_complete(_connect_db())
@@ -73,42 +93,91 @@ class BackgroundWorkerManager:
             except asyncio.CancelledError:
                 pass
             except Exception as e:
+                crashed = True
                 logger.error(f"[BG:{name}] Worker crashed: {e}", exc_info=True)
             finally:
                 pending = asyncio.all_tasks(loop)
                 for task in pending:
                     task.cancel()
                 if pending:
-                    loop.run_until_complete(
-                        asyncio.gather(*pending, return_exceptions=True)
-                    )
+                    try:
+                        loop.run_until_complete(
+                            asyncio.gather(*pending, return_exceptions=True)
+                        )
+                    except Exception:
+                        pass
                 try:
                     from db import close_db as _close_db
                     loop.run_until_complete(_close_db())
                 except Exception:
                     pass
                 loop.close()
+            return not crashed
 
-        thread = threading.Thread(
-            target=_thread_target,
-            name=f"paloma-{name}",
-            daemon=True,
-        )
+        def _supervisor():
+            """Supervisor loop: mantiene el worker vivo reiniciando con backoff."""
+            while not self._stop_event.is_set():
+                start_time = time.time()
+                ok = _run_once()
+                elapsed = time.time() - start_time
+
+                if self._stop_event.is_set():
+                    break
+
+                if ok:
+                    # Terminó limpio (no re-arrancar). Algunos workers tienen su propio
+                    # while True — si llegan aquí es porque decidieron salir.
+                    logger.info(f"[BG:{name}] Worker terminó limpio; supervisor sale.")
+                    break
+
+                # Crashed — reset counter si corrió lo suficiente
+                if elapsed > _CRASH_RESET_WINDOW:
+                    info["crashes"] = 0
+
+                info["crashes"] += 1
+                info["last_crash_at"] = time.time()
+
+                if info["crashes"] >= _MAX_CRASHES:
+                    info["dead"] = True
+                    logger.error(
+                        f"[BG:{name}] Worker DEAD tras {info['crashes']} crashes consecutivos. "
+                        "Revisar logs y reiniciar servicio."
+                    )
+                    break
+
+                backoff = min(_BACKOFF_MIN * (2 ** (info["crashes"] - 1)), _BACKOFF_MAX)
+                info["restarts"] += 1
+                logger.warning(
+                    f"[BG:{name}] Reiniciando en {backoff}s "
+                    f"(crash #{info['crashes']}, restart #{info['restarts']})"
+                )
+                # Sleep interrumpible por stop_event
+                self._stop_event.wait(timeout=backoff)
+
+        thread = threading.Thread(target=_supervisor, name=f"paloma-{name}", daemon=True)
+        info["thread"] = thread
         thread.start()
-        self._workers[name] = {"thread": thread}
-        logger.info(f"[BG] Worker '{name}' started in thread {thread.name}")
+        logger.info(f"[BG] Worker '{name}' started con supervisor (auto-restart habilitado)")
 
     async def shutdown(self) -> None:
-        """Signal all workers to stop. Daemon threads die with the process."""
+        """Signal all workers to stop."""
+        self._stop_event.set()
         for name, info in self._workers.items():
             thread = info["thread"]
-            if thread.is_alive():
+            if thread and thread.is_alive():
                 logger.info(f"[BG] Worker '{name}' stopping (daemon thread)")
         self._workers.clear()
 
-    def get_status(self) -> dict[str, bool]:
-        """Returns which workers are alive."""
+    def get_status(self) -> dict[str, dict]:
+        """Returns detailed status per worker (alive, crashes, restarts, dead)."""
         return {
-            name: info["thread"].is_alive()
+            name: {
+                "alive": info["thread"].is_alive() if info["thread"] else False,
+                "crashes": info["crashes"],
+                "restarts": info["restarts"],
+                "dead": info["dead"],
+                "last_crash_at": info["last_crash_at"],
+                "last_start_at": info["last_start_at"],
+            }
             for name, info in self._workers.items()
         }
