@@ -295,10 +295,12 @@ async def get_comments_async(
     limit: int = 50,
     sort_by: str = "recent",
     emotion: str = "all",
+    offset: int = 0,
 ) -> list[dict]:
     """Obtiene comentarios filtrados. MongoDB primary, JSON fallback.
     sort_by: 'recent' (timestamp DESC) or 'relevance' (relevance_score DESC).
     hours: si > 0, usa horas en vez de dias para el cutoff.
+    limit: 0 = sin límite (devuelve todo lo que matchea). Para paginación usar offset.
     """
     db = get_db()
     if db is not None:
@@ -320,16 +322,108 @@ async def get_comments_async(
             sort_field = "relevance_score" if sort_by == "relevance" else "timestamp"
             cursor = db["social_comments"].find(
                 query, {"_id": 0}
-            ).sort(sort_field, -1).limit(limit)
-            return await cursor.to_list(length=limit)
+            ).sort(sort_field, -1)
+            if offset > 0:
+                cursor = cursor.skip(offset)
+            if limit > 0:
+                cursor = cursor.limit(limit)
+                return await cursor.to_list(length=limit)
+            # limit=0 → todo. Límite superior de seguridad 100k para no OOM
+            return await cursor.to_list(length=100000)
         except Exception:
             pass  # Fall through to JSON
 
+    fallback_limit = limit if limit > 0 else 10000
     results = _get_comments_json(days, platform, sentiment, source_type,
-                                 news_source, candidate, limit * 5)
+                                 news_source, candidate, fallback_limit * 5)
     if sort_by == "relevance":
         results.sort(key=lambda c: c.get("relevance_score", 0), reverse=True)
-    return results[:limit]
+    return results[:fallback_limit] if limit > 0 else results
+
+
+async def get_comments_stats_async(
+    days: int = 1,
+    hours: int = 0,
+    platform: str = "all",
+    source_type: str = "all",
+    news_source: str = "all",
+    candidate: str = "all",
+) -> dict:
+    """Estadísticas agregadas de comments en la ventana. Usa count_documents +
+    aggregate — NUNCA carga documentos. Devuelve totals reales del universo."""
+    from datetime import datetime, timezone, timedelta
+    db = get_db()
+    time_delta = timedelta(hours=hours) if hours > 0 else timedelta(days=days)
+    cutoff = (datetime.now(timezone.utc) - time_delta).isoformat()
+
+    if db is None:
+        # Fallback: contar en JSON
+        items = _get_comments_json(days, platform, "all", source_type,
+                                   news_source, candidate, 100000)
+        pos = sum(1 for c in items if c.get("sentiment") == "positive")
+        neg = sum(1 for c in items if c.get("sentiment") == "negative")
+        neu = sum(1 for c in items if c.get("sentiment") == "neutral")
+        return {
+            "total": len(items),
+            "positive": pos, "negative": neg, "neutral": neu,
+            "crisis": sum(1 for c in items if c.get("is_crisis")),
+            "by_platform": {},
+            "by_source_type": {},
+            "source": "json_fallback",
+        }
+
+    base_match: dict = {"collected_at": {"$gte": cutoff}}
+    if platform != "all":
+        base_match["platform"] = platform
+    if source_type != "all":
+        base_match["source_type"] = source_type
+    if news_source != "all":
+        base_match["news_source"] = news_source
+    if candidate and candidate != "all":
+        base_match["entities"] = candidate
+
+    col = db["social_comments"]
+    total = await col.count_documents(base_match)
+
+    # Agregar por sentiment, platform, source_type en una sola pipeline
+    pipeline = [
+        {"$match": base_match},
+        {"$facet": {
+            "by_sentiment": [
+                {"$group": {"_id": "$sentiment", "n": {"$sum": 1}}}
+            ],
+            "by_platform": [
+                {"$group": {"_id": "$platform", "n": {"$sum": 1}}}
+            ],
+            "by_source_type": [
+                {"$group": {"_id": "$source_type", "n": {"$sum": 1}}}
+            ],
+            "crisis": [
+                {"$match": {"is_crisis": True}},
+                {"$count": "n"}
+            ],
+        }},
+    ]
+    result = await col.aggregate(pipeline).to_list(length=1)
+    facets = result[0] if result else {}
+
+    sentiment_map = {d["_id"]: d["n"] for d in facets.get("by_sentiment", []) if d["_id"]}
+    platform_map = {d["_id"]: d["n"] for d in facets.get("by_platform", []) if d["_id"]}
+    source_type_map = {d["_id"]: d["n"] for d in facets.get("by_source_type", []) if d["_id"]}
+    crisis_count = facets.get("crisis", [{}])[0].get("n", 0) if facets.get("crisis") else 0
+
+    return {
+        "total": total,
+        "positive": sentiment_map.get("positive", 0),
+        "negative": sentiment_map.get("negative", 0),
+        "neutral": sentiment_map.get("neutral", 0),
+        "crisis": crisis_count,
+        "by_platform": platform_map,
+        "by_source_type": source_type_map,
+        "window": {"days": days, "hours": hours, "cutoff": cutoff},
+        "candidate": candidate,
+        "source": "mongo",
+    }
 
 
 def _get_comments_json(days, platform, sentiment, source_type,

@@ -57,6 +57,7 @@ from storage.social_media_storage import (
     get_sentiment_history, get_response_audit,
     get_settings as sm_get_settings, update_settings as sm_update_settings,
     get_comments_async as sm_get_comments_async,
+    get_comments_stats_async as sm_get_comments_stats_async,
     get_sentiment_history_async as sm_get_sentiment_async,
     get_pending_responses_async,
     get_response_audit_async,
@@ -1273,18 +1274,57 @@ async def social_comments(
     source_type: str = Query("all"),
     news_source: str = Query("all"),
     candidate: str = Query("all"),
-    limit: int = Query(50),
+    limit: int = Query(500),
+    offset: int = Query(0),
     sort_by: str = Query("relevance"),
 ):
     """Obtiene comentarios de redes sociales filtrados.
     sort_by: 'relevance' (engagement + recencia) o 'recent' (solo por tiempo).
-    Todos los filtros se ejecutan en storage en un solo paso."""
+    limit=0 devuelve todos los documentos que matchean (cap seguridad 100k).
+    Header X-Total-Count incluye el total del universo para paginación."""
     comments = await sm_get_comments_async(
         days=days, platform=platform, sentiment=sentiment,
         source_type=source_type, news_source=news_source,
-        candidate=candidate, limit=limit, sort_by=sort_by,
+        candidate=candidate, limit=limit, offset=offset, sort_by=sort_by,
     )
-    return JSONResponse(content=comments)
+    # Total universo para paginación
+    total = 0
+    try:
+        stats = await sm_get_comments_stats_async(
+            days=days, platform=platform, source_type=source_type,
+            news_source=news_source, candidate=candidate,
+        )
+        total = stats.get("total", 0)
+    except Exception:
+        total = len(comments)
+    return JSONResponse(
+        content=comments,
+        headers={
+            "X-Total-Count": str(total),
+            "X-Returned-Count": str(len(comments)),
+            "X-Offset": str(offset),
+            "Access-Control-Expose-Headers": "X-Total-Count, X-Returned-Count, X-Offset",
+        },
+    )
+
+
+@app.get("/api/social/stats")
+async def social_stats(
+    days: int = Query(1),
+    platform: str = Query("all"),
+    source_type: str = Query("all"),
+    news_source: str = Query("all"),
+    candidate: str = Query("all"),
+):
+    """Estadisticas agregadas del universo de comments en la ventana dada.
+    Usa count_documents + aggregate — sin cargar documentos. Este endpoint
+    alimenta las stat cards del dashboard con los totales REALES (no el
+    conteo del array truncado)."""
+    stats = await sm_get_comments_stats_async(
+        days=days, platform=platform, source_type=source_type,
+        news_source=news_source, candidate=candidate,
+    )
+    return JSONResponse(content=stats)
 
 
 @app.get("/api/social/comments/stream")
