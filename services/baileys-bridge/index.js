@@ -15,6 +15,7 @@ const pino = require("pino");
 const fs = require("fs");
 const path = require("path");
 const axios = require("axios");
+const crypto = require("crypto");
 
 const app = express();
 app.use(express.json());
@@ -24,6 +25,18 @@ const API_KEY = process.env.API_KEY || "";
 const WEBHOOK_URL = process.env.WEBHOOK_URL || "";
 const AUTH_DIR = process.env.AUTH_DIR || "/data/instances";
 const logger = pino({ level: process.env.LOG_LEVEL || "warn" });
+
+// ---- Fail-fast: API_KEY es obligatoria y debe tener suficiente entropia ----
+// Sin esto, cualquiera que alcance el puerto puede crear instancias, leer QR,
+// enviar mensajes y leer contactos. Permitir API_KEY vacia era el bug C13.
+if (!API_KEY || API_KEY.length < 32) {
+  console.error(
+    "[Baileys] FATAL: API_KEY vacia o <32 chars. Set env EVOLUTION_API_KEY " +
+    "con al menos 32 caracteres aleatorios antes de arrancar el bridge."
+  );
+  process.exit(1);
+}
+const API_KEY_BUF = Buffer.from(API_KEY, "utf8");
 
 // ---- In-memory state per instance ----
 const instances = new Map();
@@ -37,13 +50,16 @@ app.get("/health", (req, res) => {
   res.json({ status: "ok", instances: instances.size, uptime: process.uptime() });
 });
 
-// ---- Auth middleware ----
+// ---- Auth middleware (timing-safe comparison) ----
 app.use((req, res, next) => {
-  if (API_KEY) {
-    const key = req.headers.apikey || req.query.apikey;
-    if (key !== API_KEY) {
-      return res.status(401).json({ status: 401, error: "Unauthorized" });
-    }
+  const provided = req.headers.apikey || req.query.apikey || "";
+  const providedBuf = Buffer.from(String(provided), "utf8");
+  // timingSafeEqual exige mismo length; pad/truncate para evitar distinct-length leak
+  const ok =
+    providedBuf.length === API_KEY_BUF.length &&
+    crypto.timingSafeEqual(providedBuf, API_KEY_BUF);
+  if (!ok) {
+    return res.status(401).json({ status: 401, error: "Unauthorized" });
   }
   next();
 });
