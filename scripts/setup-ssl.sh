@@ -3,13 +3,14 @@
 # PalomaOS - Configurar SSL con Let's Encrypt
 # Uso: bash scripts/setup-ssl.sh tudominio.com
 # =============================================================================
-set -e
+set -Eeuo pipefail
+trap 'echo "[setup-ssl.sh] ERROR en linea $LINENO: \"$BASH_COMMAND\"" >&2' ERR
 
-DOMAIN=$1
+DOMAIN="${1:-}"
 
 if [ -z "$DOMAIN" ]; then
     echo "Uso: bash scripts/setup-ssl.sh tudominio.com"
-    echo "Ejemplo: bash scripts/setup-ssl.sh paloma.duckdns.org"
+    echo "Ejemplo: bash scripts/setup-ssl.sh pipe-ia.com"
     exit 1
 fi
 

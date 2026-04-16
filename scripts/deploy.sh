@@ -3,7 +3,8 @@
 # PalomaOS - Deploy / Redeploy
 # Uso: bash scripts/deploy.sh
 # =============================================================================
-set -e
+set -Eeuo pipefail
+trap 'echo "[deploy.sh] ERROR en linea $LINENO: \"$BASH_COMMAND\"" >&2' ERR
 
 COMPOSE_FILE="docker-compose.prod.yml"
 ENV_FILE=".env.production"
