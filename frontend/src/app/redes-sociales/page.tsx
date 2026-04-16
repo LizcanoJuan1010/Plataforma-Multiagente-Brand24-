@@ -28,7 +28,7 @@ import { useSocialMediaStream } from "@/hooks/useSocialMediaStream";
 import type {
   SocialComment, SocialSettings, CandidateSentimentPoint,
   MentionsReachPoint, WordCloudItem, HashtagTrend,
-  OverviewMetrics, PresenceScorePoint,
+  OverviewMetrics, PresenceScorePoint, SocialStats,
 } from "@/types/social-media";
 
 const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
@@ -68,6 +68,10 @@ export default function RedesSocialesDashboard() {
   const [topMentions, setTopMentions] = useState<SocialComment[]>([]);
   const [overviewLoading, setOverviewLoading] = useState(true);
 
+  // Stats agregados del UNIVERSO (no del array truncado)
+  const [universeStats, setUniverseStats] = useState<SocialStats | null>(null);
+  const [totalInWindow, setTotalInWindow] = useState(0);
+
 
   // Derived effective source type
   const effectiveSourceType = selectedPlatform === "news" ? "news"
@@ -89,12 +93,33 @@ export default function RedesSocialesDashboard() {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [retryTick, setRetryTick] = useState(0);
 
-  // Comments (reactive to all filters)
+  // Stats agregados del universo (no del array). Alimenta las stat cards
+  // y el contador "X de Y" del feed. NO depende de selectedPlatform para
+  // poder mostrar el universo global tambien cuando hay filtro de plataforma.
+  useEffect(() => {
+    const sParams = new URLSearchParams({ days: String(days) });
+    if (selectedPlatform !== "all") sParams.set("platform", selectedPlatform);
+    if (effectiveSourceType !== "all") sParams.set("source_type", effectiveSourceType);
+    if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
+      sParams.set("news_source", selectedNewspaper);
+    }
+    if (candidateFilter.length === 1) sParams.set("candidate", candidateFilter[0]);
+    fetch(`${PALOMA_OS_URL}/api/social/stats?${sParams}`)
+      .then((r) => r.json())
+      .then((s: SocialStats) => {
+        setUniverseStats(s);
+        setTotalInWindow(s.total || 0);
+      })
+      .catch(() => {});
+  }, [selectedPlatform, days, effectiveSourceType, selectedNewspaper, candidateFilter, autoRefreshTick, retryTick]);
+
+  // Comments (reactive to all filters). Trae hasta 2000 para renderizar
+  // menciones + cálculos derivados; el total real viene de /api/social/stats.
   useEffect(() => {
     const params = new URLSearchParams({
       days: String(days),
       platform: selectedPlatform,
-      limit: "1000",
+      limit: "2000",
       sort_by: "relevance",
     });
     if (effectiveSourceType !== "all") params.set("source_type", effectiveSourceType);
@@ -314,12 +339,23 @@ export default function RedesSocialesDashboard() {
     return opts;
   }, [candidates]);
 
+  // Stat cards: cuando existe el snapshot del universo, usarlo. Así el
+  // "Total" refleja TODAS las menciones recolectadas en la ventana, no
+  // solo las que cupieron en el array traído al cliente.
+  const u = universeStats;
+  const totalDisplay = u?.total ?? total;
+  const posDisplay = u?.positive ?? pos;
+  const negDisplay = u?.negative ?? neg;
+  const neuDisplay = u?.neutral ?? neu;
+  const crisisDisplay = u?.crisis ?? crisisCount;
+  const pctU = (n: number) => (totalDisplay > 0 ? ((n / totalDisplay) * 100).toFixed(0) : "0");
+
   const stats = [
-    { label: "Total", value: total, color: "#3B82F6", showPct: false },
-    { label: "Positivos", value: pos, color: "#10B981", showPct: true },
-    { label: "Negativos", value: neg, color: "#EF4444", showPct: true },
-    { label: "Neutros", value: neu, color: "#6B7280", showPct: true },
-    { label: "Crisis", value: crisisCount, color: "#F59E0B", showPct: false },
+    { label: "Total", value: totalDisplay, color: "#3B82F6", showPct: false },
+    { label: "Positivos", value: posDisplay, color: "#10B981", showPct: true },
+    { label: "Negativos", value: negDisplay, color: "#EF4444", showPct: true },
+    { label: "Neutros", value: neuDisplay, color: "#6B7280", showPct: true },
+    { label: "Crisis", value: crisisDisplay, color: "#F59E0B", showPct: false },
   ];
 
   return (
@@ -401,7 +437,7 @@ export default function RedesSocialesDashboard() {
         onPlatformChange={handlePlatformChange}
         selectedDays={days}
         onDaysChange={setDays}
-        platformCounts={platformCounts}
+        platformCounts={u?.by_platform ?? platformCounts}
       />
 
       {/* Source type filter (only when platform is "all") */}
@@ -434,7 +470,7 @@ export default function RedesSocialesDashboard() {
             </p>
             {stat.showPct && (
               <span className="text-[10px] font-semibold text-campaign-text-sec dark:text-slate-500">
-                {pct(stat.value)}% del total
+                {pctU(stat.value)}% del total
               </span>
             )}
           </div>
@@ -446,7 +482,7 @@ export default function RedesSocialesDashboard() {
 
       {/* Presence Score + Sentiment Gauge */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <SentimentGauge positive={pos} negative={neg} neutral={neu} />
+        <SentimentGauge positive={posDisplay} negative={negDisplay} neutral={neuDisplay} />
         <PresenceScoreGauge
           score={presenceHistory.length > 0 ? presenceHistory[0].score : (overview?.presence_score ?? 0)}
           history={presenceHistory}
@@ -466,12 +502,12 @@ export default function RedesSocialesDashboard() {
               }
             </h3>
           </div>
-          <SentimentDonut positive={pos} negative={neg} neutral={neu} />
+          <SentimentDonut positive={posDisplay} negative={negDisplay} neutral={neuDisplay} />
           <div className="grid grid-cols-3 gap-2 mt-4">
             {[
-              { label: "Positivo", value: pos, color: "#10B981" },
-              { label: "Negativo", value: neg, color: "#EF4444" },
-              { label: "Neutro", value: neu, color: "#6B7280" },
+              { label: "Positivo", value: posDisplay, color: "#10B981" },
+              { label: "Negativo", value: negDisplay, color: "#EF4444" },
+              { label: "Neutro", value: neuDisplay, color: "#6B7280" },
             ].map((item) => (
               <div key={item.label} className="text-center">
                 <div className="flex items-center justify-center gap-1">
@@ -481,7 +517,7 @@ export default function RedesSocialesDashboard() {
                   </span>
                 </div>
                 <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
-                  {item.label} · {pct(item.value)}%
+                  {item.label} · {pctU(item.value)}%
                 </span>
               </div>
             ))}
@@ -619,13 +655,13 @@ export default function RedesSocialesDashboard() {
             <h3 className="text-sm font-black uppercase tracking-[0.15em] text-campaign-text-sec/60 dark:text-slate-500">
               Menciones Recientes
             </h3>
-            {total > 0 && (
+            {totalDisplay > 0 && (
               <span className="text-[10px] font-semibold text-campaign-text-sec dark:text-slate-500 bg-gray-100 dark:bg-[#1e3054] px-2 py-0.5 rounded-full">
-                {Math.min(10, total)} de {total}
+                {Math.min(10, allComments.length)} de {totalDisplay}
               </span>
             )}
           </div>
-          {total > 10 && (
+          {totalDisplay > 10 && (
             <Link
               href="/redes-sociales/menciones"
               className="text-xs font-bold text-campaign-primary hover:underline"

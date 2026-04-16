@@ -109,6 +109,20 @@ export interface OverviewMetrics {
   nonsocial_reach: number;
 }
 
+/** Respuesta de /api/social/stats — totals agregados del universo. */
+export interface SocialStats {
+  total: number;
+  positive: number;
+  negative: number;
+  neutral: number;
+  crisis: number;
+  by_platform: Record<string, number>;
+  by_source_type: Record<string, number>;
+  window?: { days: number; hours: number; cutoff: string };
+  candidate?: string;
+  source?: string;
+}
+
 export interface TopInfluencer {
   author: string;
   platform: Platform;
