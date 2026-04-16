@@ -180,11 +180,11 @@ async def telegram_polling_loop():
                 try:
                     await process_telegram_update(update)
                 except Exception as e:
+                    # Aun tras error, avanzamos offset para no bucle sobre updates malos.
                     logger.error(f"Error procesando update {update['update_id']}: {e}")
                 offset = new_offset
-
-            # Persistir offset solo si cambió
-            if updates:
+                # Persistir tras CADA update (fix C5):
+                # si el proceso muere entre updates, no reprocesamos los ya handled.
                 _save_offset(offset)
 
         except asyncio.CancelledError:

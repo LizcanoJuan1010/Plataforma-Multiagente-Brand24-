@@ -15,8 +15,29 @@ from logger import get_logger
 logger = get_logger("scheduler")
 
 # ---- Election Date ----
-# Fecha de elecciones presidenciales Colombia 2026
-ELECTION_DATE = datetime(2026, 5, 31, tzinfo=timezone.utc)
+# Fuente unica: config.ELECTION_DATE (env var ELECTION_DATE, formato YYYY-MM-DD
+# o ISO-8601 completo). Default "2026-05-31" si no esta definido.
+def _parse_election_date() -> datetime:
+    from config import ELECTION_DATE as _RAW
+    raw = (_RAW or "2026-05-31").strip()
+    try:
+        # Acepta "YYYY-MM-DD" o ISO-8601 completo
+        if "T" in raw:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        else:
+            dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        logger.error(
+            f"ELECTION_DATE invalido '{raw}' — usando fallback 2026-05-31. "
+            "Formato esperado: YYYY-MM-DD o ISO-8601 con timezone."
+        )
+        return datetime(2026, 5, 31, tzinfo=timezone.utc)
+
+
+ELECTION_DATE = _parse_election_date()
 
 
 def days_to_election() -> int:

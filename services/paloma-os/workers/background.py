@@ -159,13 +159,31 @@ class BackgroundWorkerManager:
         thread.start()
         logger.info(f"[BG] Worker '{name}' started con supervisor (auto-restart habilitado)")
 
-    async def shutdown(self) -> None:
-        """Signal all workers to stop."""
+    async def shutdown(self, timeout_per_thread: float = 10.0) -> None:
+        """Signal all workers to stop y espera que terminen limpiamente.
+
+        Cada supervisor loop chequea _stop_event y sale cooperativamente.
+        Esperamos con join(timeout) para que cierren event loops y conexiones
+        Mongo (close_db per-loop) sin leaks. Daemon threads mueren con el
+        proceso, pero el join explicito evita el hang que dejaba sockets
+        abiertos en shutdown caliente (bug A11 del audit).
+        """
         self._stop_event.set()
+        deadline_total = time.time() + max(timeout_per_thread * 2, timeout_per_thread)
         for name, info in self._workers.items():
             thread = info["thread"]
-            if thread and thread.is_alive():
-                logger.info(f"[BG] Worker '{name}' stopping (daemon thread)")
+            if not thread or not thread.is_alive():
+                continue
+            remaining = max(1.0, min(timeout_per_thread, deadline_total - time.time()))
+            logger.info(f"[BG] Worker '{name}' joining (timeout={remaining:.1f}s)")
+            thread.join(timeout=remaining)
+            if thread.is_alive():
+                logger.warning(
+                    f"[BG] Worker '{name}' no termino en {remaining:.1f}s "
+                    "(daemon thread morira con el proceso)"
+                )
+            else:
+                logger.info(f"[BG] Worker '{name}' terminado limpiamente")
         self._workers.clear()
 
     def get_status(self) -> dict[str, dict]:
