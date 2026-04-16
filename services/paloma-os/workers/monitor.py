@@ -278,19 +278,14 @@ def _classify_alert_sentiment(alert: dict) -> dict:
 def _save_alert(alert: dict):
     alert = _classify_alert_sentiment(alert)
 
-    # Mongo primary (best-effort, no bloqueante via task en loop actual si existe)
+    # Mongo primary: usar mongo_fire_and_forget para manejar cross-loop gracefully.
+    # Si estamos en un loop donde el cliente no esta atado, el helper loggea y
+    # el JSON fallback garantiza que no se pierde el dato.
     try:
         _db = get_db()
         if _db is not None:
-            try:
-                _loop = asyncio.get_running_loop()
-                _loop.create_task(_db["monitor_alerts"].insert_one(dict(alert)))
-            except RuntimeError:
-                # Sin loop corriendo — ejecutar sync
-                try:
-                    asyncio.run(_db["monitor_alerts"].insert_one(dict(alert)))
-                except Exception as e:
-                    logger.warning(f"[Monitor] Mongo alert (sync) fallo: {e}")
+            from storage._mongo_helpers import mongo_fire_and_forget as _mff
+            _mff(_db["monitor_alerts"].insert_one(dict(alert)))
     except Exception as e:
         logger.warning(f"[Monitor] Mongo alert fallo: {e}")
 
@@ -329,18 +324,12 @@ def _save_alert(alert: dict):
 
 
 def _save_digest(digest: dict):
-    # Mongo primary
+    # Mongo primary (best-effort via helper)
     try:
         _db = get_db()
         if _db is not None:
-            try:
-                _loop = asyncio.get_running_loop()
-                _loop.create_task(_db["monitor_digests"].insert_one(dict(digest)))
-            except RuntimeError:
-                try:
-                    asyncio.run(_db["monitor_digests"].insert_one(dict(digest)))
-                except Exception as e:
-                    logger.warning(f"[Monitor] Mongo digest (sync) fallo: {e}")
+            from storage._mongo_helpers import mongo_fire_and_forget as _mff
+            _mff(_db["monitor_digests"].insert_one(dict(digest)))
     except Exception as e:
         logger.warning(f"[Monitor] Mongo digest fallo: {e}")
 
