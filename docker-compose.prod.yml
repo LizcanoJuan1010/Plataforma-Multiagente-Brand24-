@@ -93,7 +93,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536M
+          memory: 2560M
+        reservations:
+          memory: 1024M
 
   # ---- Baileys Bridge (WhatsApp) ----
   baileys-bridge:
