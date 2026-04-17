@@ -305,6 +305,24 @@ async def ensure_indexes() -> None:
         unique=True, name="tg_conv_chat_unique",
     )
 
+    # chat_jobs (resumable chat orchestrator jobs)
+    col = _db["chat_jobs"]
+    await col.create_index([("job_id", ASCENDING)], unique=True, name="chat_job_id_unique")
+    await col.create_index(
+        [("user_id", ASCENDING), ("created_at", DESCENDING)],
+        name="chat_user_created",
+    )
+    await col.create_index([("status", ASCENDING)], name="chat_status")
+    # TTL: auto-borrar jobs después de 7 días (cleanup hard).
+    try:
+        await col.create_index(
+            [("created_at", ASCENDING)],
+            name="chat_jobs_ttl",
+            expireAfterSeconds=7 * 24 * 3600,
+        )
+    except Exception:
+        pass
+
     # --- Text indexes for RAG (Spanish stemming) ---
 
     col = _db["monitor_items"]

@@ -129,9 +129,10 @@ class AgentOrchestrator:
         self._kb: str = ""
         self._classification_prompt: str = ""
         self._fallback_agent: str = fallback_agent or DEFAULT_FALLBACK_AGENT
-        self._active_kb_filter: list[str] | None = None  # Filtro activo de KB por request
-        self._active_roles_context: list[str] | None = None  # Roles profesionales activos
-        self._active_rag_categories: list[str] | None = None  # Categorias RAG activas
+        # NOTA: los filtros por request (kb_filter, roles_context, rag_categories) se
+        # pasan como argumentos a run_orchestrator_stream → run_agent_stream →
+        # _build_messages → _build_system_prompt. NO usar atributos `self._active_*`
+        # porque rompen con jobs concurrentes (el singleton se comparte entre requests).
 
     def load_agents(self, agents_dir: "Path | None" = None) -> None:
         """Carga todos los archivos YAML de agentes y la KB."""
@@ -304,11 +305,6 @@ class AgentOrchestrator:
         yield {"event": "thinking", "data": json.dumps({"message": "Analizando tu mensaje...", "type": "classifying"})}
         await asyncio.sleep(0)  # Flush SSE inmediato
 
-        # Guardar filtros para usarlos en _build_system_prompt
-        self._active_kb_filter = kb_filter
-        self._active_roles_context = roles_context
-        self._active_rag_categories = rag_categories
-
         # Construir mensaje enriquecido con archivos adjuntos
         file_preamble = ""
         if file_context:
@@ -407,7 +403,11 @@ class AgentOrchestrator:
 
             # Ejecutar agente y colectar respuesta
             agent_response = ""
-            async for evt in self.run_agent_stream(agent.id, task_message, history):
+            async for evt in self.run_agent_stream(
+                agent.id, task_message, history,
+                kb_filter=kb_filter,
+                roles_context=roles_context,
+            ):
                 if evt["event"] == "token":
                     agent_response += evt["data"]
                 yield evt
@@ -437,12 +437,12 @@ class AgentOrchestrator:
                     "agent_name": agent.name,
                 })}
 
-        # Limpiar filtros despues de completar el stream
-        self._active_kb_filter = None
-        self._active_roles_context = None
-        self._active_rag_categories = None
-
-    async def _build_system_prompt(self, agent: AgentDefinition) -> str:
+    async def _build_system_prompt(
+        self,
+        agent: AgentDefinition,
+        kb_filter: list[str] | None = None,
+        roles_context: list[str] | None = None,
+    ) -> str:
         """
         Construye el system prompt completo:
         KB selectiva + prompt del agente + bloques de calidad + memorias.
@@ -450,8 +450,7 @@ class AgentOrchestrator:
         parts = []
 
         # 1. Knowledge base SELECTIVA (solo archivos relevantes para este agente)
-        # Aplicar filtro de KB del usuario si existe
-        kb_filter = self._active_kb_filter
+        # Aplicar filtro de KB del usuario si existe (pasado por request, no state global)
         if agent.knowledge_files:
             kb_parts = []
             kb_dir = DOCS_DIR / "knowledge_base"
@@ -543,8 +542,8 @@ class AgentOrchestrator:
             )
 
         # 11. Contexto de roles profesionales (del frontend)
-        if self._active_roles_context:
-            roles_str = "\n".join(self._active_roles_context)
+        if roles_context:
+            roles_str = "\n".join(roles_context)
             parts.append(
                 f"PERFILES PROFESIONALES ACTIVOS (el usuario espera respuestas alineadas con estos roles):\n{roles_str}\n"
                 "Adapta tu tono, profundidad y enfoque a estos perfiles. Si tu funcion como agente no "
@@ -607,9 +606,13 @@ class AgentOrchestrator:
         agent: AgentDefinition,
         history: list[dict],
         user_message: str,
+        kb_filter: list[str] | None = None,
+        roles_context: list[str] | None = None,
     ) -> list[ChatCompletionMessageParam]:
         """Construye el array de mensajes: [system, ...history, user]."""
-        system_prompt = await self._build_system_prompt(agent)
+        system_prompt = await self._build_system_prompt(
+            agent, kb_filter=kb_filter, roles_context=roles_context,
+        )
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system_prompt}
         ]
@@ -906,6 +909,8 @@ class AgentOrchestrator:
         agent_id: str,
         user_message: str,
         history: list[dict] | None = None,
+        kb_filter: list[str] | None = None,
+        roles_context: list[str] | None = None,
     ) -> AsyncGenerator[dict, None]:
         """
         Ejecucion streaming con multi-round tool calling.
@@ -916,7 +921,10 @@ class AgentOrchestrator:
             yield {"event": "error", "data": "Error: agente no encontrado."}
             return
 
-        messages = await self._build_messages(agent, history or [], user_message)
+        messages = await self._build_messages(
+            agent, history or [], user_message,
+            kb_filter=kb_filter, roles_context=roles_context,
+        )
 
         # Multi-round tool calling (non-streaming)
         tools_schema = get_tools_schema(agent.tools) if agent.tools else None

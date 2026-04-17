@@ -264,6 +264,17 @@ FIRECRAWL_URL: str = os.getenv("FIRECRAWL_URL", "http://localhost:3002/v1")
 MONGODB_URI: str = os.getenv("MONGODB_URI", "")
 MONGODB_DB_NAME: str = os.getenv("MONGODB_DB_NAME", "paloma_os")
 
+# Redis (resumable chat streams). Vacío = deshabilitado, el chat cae al path legacy.
+REDIS_URL: str = os.getenv("REDIS_URL", "")
+
+# Resumable chat: feature flag para el flujo nuevo (POST /send + XREAD /stream).
+# Requiere REDIS_URL configurado. En rollout gradual, dejar en "false" por default.
+RESUMABLE_CHAT: bool = os.getenv("RESUMABLE_CHAT", "false").lower() in ("1", "true", "yes")
+# TTL del stream en Redis una vez el job termina (segundos).
+RESUMABLE_STREAM_TTL: int = int(os.getenv("RESUMABLE_STREAM_TTL", "1800"))
+# Timeout hard del job: si no termina, se cancela y se marca error.
+RESUMABLE_JOB_TIMEOUT: int = int(os.getenv("RESUMABLE_JOB_TIMEOUT", "600"))
+
 # Reports & Briefs
 REPORTS_DIR = BASE_DIR / "reports"
 ELECTION_DATE: str = os.getenv("ELECTION_DATE", "2026-05-31")

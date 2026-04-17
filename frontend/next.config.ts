@@ -45,6 +45,8 @@ const nextConfig: NextConfig = {
       { source: "/api/chat", destination: `${palomaOsUrl}/api/chat` },
       { source: "/api/chat/stream", destination: `${palomaOsUrl}/api/chat/stream` },
       { source: "/api/chat/orchestrator/stream", destination: `${palomaOsUrl}/api/chat/orchestrator/stream` },
+      { source: "/api/chat/orchestrator/jobs", destination: `${palomaOsUrl}/api/chat/orchestrator/jobs` },
+      { source: "/api/chat/orchestrator/jobs/:path*", destination: `${palomaOsUrl}/api/chat/orchestrator/jobs/:path*` },
       { source: "/api/chat/astrology/stream", destination: `${palomaOsUrl}/api/chat/astrology/stream` },
       { source: "/api/chat/upload", destination: `${palomaOsUrl}/api/chat/upload` },
       { source: "/api/chat/uploads/:path*", destination: `${palomaOsUrl}/api/chat/uploads/:path*` },

@@ -37,6 +37,39 @@ services:
         reservations:
           memory: 512M
 
+  # ---- Redis (resumable chat streams) ----
+  # Buffer de tokens por job_id para que el chat del orquestador sobreviva
+  # desconexiones (tab switch, móvil en background, reload). TTL 30 min por stream.
+  # Sin persistencia a disco (AOF/RDB off): los jobs terminados se guardan en Mongo.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: >
+      redis-server
+      --maxmemory 128mb
+      --maxmemory-policy allkeys-lru
+      --appendonly no
+      --save ""
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+    networks:
+      - paloma-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 160M
+        reservations:
+          memory: 64M
+
   # ---- PalomaOS Backend (FastAPI) ----
   paloma-os:
     build:
@@ -59,6 +92,7 @@ services:
       # MONGODB_URI viene del .env.production (Atlas)
       # - MONGODB_URI=mongodb://mongodb:27017/paloma_os
       - EVOLUTION_API_URL=http://baileys-bridge:8080
+      - REDIS_URL=redis://redis:6379/0
     volumes:
       # Codigo fuente montado (hot-reload sin rebuild)
       - ./services/paloma-os:/app
@@ -84,6 +118,8 @@ services:
       - paloma_data_uploads:/app/uploads
     depends_on:
       mongodb:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     networks:
       - paloma-net

@@ -169,6 +169,7 @@ from features.conversations import (
     save_conversation, get_conversation, list_conversations,
     delete_conversation,
 )
+from features import chat_jobs, chat_runner
 from handlers.legal_handler import (
     legal_scan_loop, get_legal_monitor_status, legal_alert_subscribers,
     get_opponent_legal_actions_map, get_weekly_legal_report,
@@ -865,6 +866,128 @@ async def orchestrator_stream(
         yield {"event": "done", "data": "[DONE]"}
 
     return EventSourceResponse(event_generator())
+
+
+# ========================================================================== #
+# Resumable chat (jobs) — sobrevive a desconexión del cliente (tab switch,    #
+# navegación, móvil en background). Requiere REDIS_URL configurado.           #
+#                                                                             #
+# Flujo:                                                                      #
+#   1. POST /api/chat/orchestrator/jobs        → {job_id}                     #
+#   2. GET  /api/chat/orchestrator/jobs/{id}/stream?last_event_id=...         #
+#   3. GET  /api/chat/orchestrator/jobs/{id}   → estado + final_text si done  #
+# ========================================================================== #
+
+class ChatJobRequest(BaseModel):
+    message: str = Field(..., max_length=10000)
+    history: list[dict] = Field(default_factory=list)
+    file_ids: list[str] = Field(default_factory=list)
+    user_id: str = "default"
+    agent_divisions: list[str] | None = None
+    kb_filter: list[str] | None = None
+    roles_context: list[str] | None = None
+    rag_categories: list[str] | None = None
+    generation_caps: list[str] | None = None
+
+
+# Set global para mantener referencias fuertes a los tasks en vuelo. Sin esto,
+# asyncio.create_task puede GC el task si nadie más lo referencia.
+_active_chat_jobs: set[asyncio.Task] = set()
+
+
+@app.post("/api/chat/orchestrator/jobs")
+async def create_orchestrator_job(req: ChatJobRequest):
+    """Crea un job de chat resumable. Devuelve {job_id} al instante y corre
+    la generación en background. El cliente abre el stream con
+    GET /api/chat/orchestrator/jobs/{job_id}/stream para ver los eventos.
+    """
+    from config import REDIS_URL
+    if not REDIS_URL:
+        raise HTTPException(status_code=503, detail="Resumable chat no disponible: Redis no configurado")
+
+    filters = {
+        "agent_divisions": req.agent_divisions,
+        "kb_filter": req.kb_filter,
+        "roles_context": req.roles_context,
+        "rag_categories": req.rag_categories,
+        "generation_caps": req.generation_caps,
+    }
+    filters = {k: v for k, v in filters.items() if v}
+
+    job_id = await chat_jobs.create_job(
+        user_id=req.user_id,
+        prompt=req.message,
+        history=req.history,
+        file_ids=req.file_ids,
+        filters=filters,
+    )
+
+    file_context = build_file_context(req.file_ids) if req.file_ids else []
+    if req.file_ids and len(file_context) < len(req.file_ids):
+        missing = len(req.file_ids) - len(file_context)
+        logger.warning(f"[ChatJob] {missing} archivo(s) no encontrado(s) de {len(req.file_ids)} solicitados")
+
+    # Lanzar el runner en background. El task sobrevive al request porque no
+    # depende del request context — vive en el event loop del proceso uvicorn.
+    task = asyncio.create_task(
+        chat_runner.run_job(
+            orchestrator,
+            job_id=job_id,
+            prompt=req.message,
+            history=req.history,
+            file_context=file_context,
+            filters=filters,
+        ),
+        name=f"chat_job:{job_id}",
+    )
+    _active_chat_jobs.add(task)
+    task.add_done_callback(_active_chat_jobs.discard)
+
+    return JSONResponse(content={"job_id": job_id})
+
+
+@app.get("/api/chat/orchestrator/jobs/{job_id}/stream")
+async def stream_orchestrator_job(
+    job_id: str,
+    request: Request,
+    last_event_id: str = Query("0", alias="last_event_id"),
+):
+    """SSE que lee de Redis Stream chat:{job_id}. Soporta resume via
+    last_event_id (query param) o Last-Event-ID header (auto por EventSource).
+    Puede abrirse y cerrarse múltiples veces sin afectar la generación."""
+    from config import REDIS_URL
+    if not REDIS_URL:
+        raise HTTPException(status_code=503, detail="Resumable chat no disponible: Redis no configurado")
+
+    # El header Last-Event-ID lo manda EventSource automáticamente al reconectar.
+    # Si el query param es "0" (default) y el header existe, preferir el header.
+    effective_last_id = last_event_id
+    header_id = request.headers.get("last-event-id") or request.headers.get("Last-Event-ID")
+    if effective_last_id == "0" and header_id:
+        effective_last_id = header_id
+
+    async def event_generator():
+        async for evt in chat_runner.read_stream(job_id, last_event_id=effective_last_id):
+            yield {"id": evt["id"], "event": evt["event"], "data": evt["data"]}
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/api/chat/orchestrator/jobs/{job_id}")
+async def get_orchestrator_job(job_id: str):
+    """Estado del job + final_text si ya terminó. El cliente llama este endpoint
+    al montar el hook para decidir si reabrir el stream o solo renderizar el texto."""
+    doc = await chat_jobs.get_job(job_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="job no encontrado")
+    return JSONResponse(content={
+        "job_id": doc["job_id"],
+        "status": doc["status"],
+        "final_text": doc.get("final_text"),
+        "error": doc.get("error"),
+        "created_at": doc["created_at"].isoformat() if doc.get("created_at") else None,
+        "finished_at": doc["finished_at"].isoformat() if doc.get("finished_at") else None,
+    })
 
 
 # ---- File Upload API ----
