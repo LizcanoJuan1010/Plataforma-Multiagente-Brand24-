@@ -159,47 +159,99 @@ async def rag_search_news(query: str = "", days: int = 7, limit: int = 10) -> st
 
 
 async def rag_search_social(
-    query: str = "", platform: str = "", days: int = 7, limit: int = 10
+    query: str = "", platform: str = "", days: int = 7, limit: int = 10,
+    candidate: str = "",
 ) -> str:
     """
-    Busca comentarios y menciones en redes sociales.
-    Filtra por plataforma (twitter, instagram, tiktok, facebook, news) y/o texto.
+    Busca comentarios y menciones en redes sociales. Mongo primary, JSON fallback.
+    Filtra por plataforma, texto, y candidato (slug de entity).
     """
-    results = []
-    cutoff_date = (_now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    results: list[dict] = []
+    cutoff_iso = _days_ago(days)
+    cutoff_date = cutoff_iso[:10]
 
-    # Scan daily comment files
-    comments_dir = _SOCIAL_DIR / "comments"
-    if comments_dir.exists():
-        for fpath in sorted(comments_dir.glob("*.json"), reverse=True):
-            date_str = fpath.stem
-            if date_str < cutoff_date:
-                break
-            day_comments = _load_json(fpath)
-            if isinstance(day_comments, list):
-                for c in day_comments:
-                    if platform and c.get("platform", "") != platform:
-                        continue
-                    if query and not _matches_query(c.get("text", ""), query):
-                        continue
-                    results.append(c)
-                    if len(results) >= limit:
-                        break
-            if len(results) >= limit:
-                break
+    # --- Mongo primary ---
+    db = get_db()
+    if db is not None:
+        try:
+            q: dict = {"collected_at": {"$gte": cutoff_iso}}
+            if platform:
+                q["platform"] = platform
+            if candidate:
+                q["entities"] = candidate
+            col = db["social_comments"]
+            if query:
+                # Text search si hay índice, else regex sobre text+author
+                try:
+                    cursor = col.find(
+                        {**q, "$text": {"$search": query}},
+                        {"_id": 0, "score": {"$meta": "textScore"}},
+                    ).sort([("score", {"$meta": "textScore"})]).limit(limit)
+                    async for doc in cursor:
+                        results.append(doc)
+                except Exception:
+                    # Fallback regex (mongo sin índice de texto)
+                    import re
+                    pattern = re.compile(re.escape(query), re.IGNORECASE)
+                    cursor = col.find(
+                        {**q, "$or": [{"text": pattern}, {"author": pattern}]},
+                        {"_id": 0},
+                    ).sort("collected_at", -1).limit(limit)
+                    async for doc in cursor:
+                        results.append(doc)
+            else:
+                cursor = col.find(q, {"_id": 0}).sort("collected_at", -1).limit(limit)
+                async for doc in cursor:
+                    results.append(doc)
+        except Exception:
+            results = []  # fallback a JSON
+
+    # --- JSON fallback ---
+    if not results:
+        comments_dir = _SOCIAL_DIR / "comments"
+        if comments_dir.exists():
+            for fpath in sorted(comments_dir.glob("*.json"), reverse=True):
+                date_str = fpath.stem
+                if date_str < cutoff_date:
+                    break
+                day_comments = _load_json(fpath)
+                if isinstance(day_comments, list):
+                    for c in day_comments:
+                        if platform and c.get("platform", "") != platform:
+                            continue
+                        if candidate and candidate not in (c.get("entities") or []):
+                            continue
+                        if query and not _matches_query(c.get("text", ""), query):
+                            continue
+                        results.append(c)
+                        if len(results) >= limit:
+                            break
+                if len(results) >= limit:
+                    break
 
     if not results:
-        return f"No se encontraron menciones{' en ' + platform if platform else ''}{' para: ' + query if query else ''}."
+        filters = []
+        if platform: filters.append(f"plataforma={platform}")
+        if candidate: filters.append(f"candidato={candidate}")
+        if query: filters.append(f"búsqueda='{query}'")
+        f_str = f" ({', '.join(filters)})" if filters else ""
+        return f"No se encontraron menciones{f_str} en los últimos {days} días."
 
-    lines = [f"💬 **Menciones encontradas: {len(results)}**\n"]
+    lines = [f"💬 **Menciones encontradas: {len(results)}** (últimos {days} días)\n"]
     for c in results:
         plat = c.get("platform", "?")
         author = c.get("author", "?")
         text = _truncate(c.get("text", ""), 400)
-        sentiment = c.get("sentiment", "?")
-        date = c.get("collected_at", c.get("timestamp", ""))[:10]
-        emoji = {"POS": "🟢", "NEG": "🔴", "NEU": "⚪"}.get(sentiment, "⚪")
-        lines.append(f"- [{plat}] {emoji} @{author} ({date}): {text}")
+        sentiment = c.get("sentiment", "neutral")
+        date = (c.get("collected_at") or c.get("timestamp") or "")[:10]
+        # Soporta ambos formatos de sentiment (POS/NEG/NEU y positive/negative/neutral)
+        emoji = {
+            "positive": "🟢", "negative": "🔴", "neutral": "⚪",
+            "POS": "🟢", "NEG": "🔴", "NEU": "⚪",
+        }.get(sentiment, "⚪")
+        ents = c.get("entities") or []
+        ents_str = f" [{', '.join(ents[:3])}]" if ents else ""
+        lines.append(f"- [{plat}] {emoji} @{author} ({date}){ents_str}: {text}")
 
     return "\n".join(lines)
 
@@ -344,25 +396,57 @@ async def rag_search_profiles(query: str = "", limit: int = 5) -> str:
 
 async def rag_get_dashboard_summary() -> str:
     """
-    Genera un snapshot del estado actual del sistema:
-    alertas activas, semaforo, sentimiento, items del monitor.
+    Snapshot del estado actual del sistema leyendo de MongoDB (fuente de verdad):
+    alertas, semáforo, sentimiento, monitor, top candidatos, calendario.
     """
     parts = []
 
-    # Alerts summary
+    # 1. Alertas — breakdown por categoría desde Mongo
     try:
-        from features.alerts import get_alerts, get_unread_count
-        unread = await get_unread_count()
-        alerts = await get_alerts(limit=10, unread_only=True)
-        critical = sum(1 for a in alerts if a.get("severity") == "critical")
-        warning = sum(1 for a in alerts if a.get("severity") == "warning")
-        parts.append(
-            f"**Alertas:** {unread} sin leer (🚨 {critical} criticas, ⚠️ {warning} advertencias)"
-        )
+        from datetime import datetime, timezone, timedelta
+        db = get_db()
+        if db is not None:
+            cutoff7 = (_now() - timedelta(days=7)).isoformat()
+            cats_count = {}
+            unread_count = 0
+            crit_count = 0
+            for col_name, ts_field, src in [
+                ("monitor_alerts", "created_at", "monitor"),
+                ("legal_alerts", "fecha", "legal"),
+                ("fiscal_alerts", "created_at", "fiscal"),
+                ("alerts", "timestamp", "system"),
+            ]:
+                try:
+                    n = await db[col_name].count_documents({ts_field: {"$gte": cutoff7}})
+                    cats_count[src] = n
+                    u = await db[col_name].count_documents({
+                        ts_field: {"$gte": cutoff7},
+                        "$and": [
+                            {"$or": [{"read": {"$ne": True}}, {"read": {"$exists": False}}]},
+                            {"$or": [{"leida": {"$ne": True}}, {"leida": {"$exists": False}}]},
+                        ],
+                    })
+                    unread_count += u
+                    try:
+                        c = await db[col_name].count_documents({
+                            ts_field: {"$gte": cutoff7},
+                            "severity": {"$in": [5, "critical", "critica", "alta"]},
+                        })
+                        crit_count += c
+                    except Exception:
+                        pass
+                except Exception:
+                    continue
+            total_alerts = sum(cats_count.values())
+            cats_str = ", ".join(f"{v} {k}" for k, v in sorted(cats_count.items(), key=lambda x: -x[1]) if v > 0)
+            parts.append(
+                f"**Alertas (7d):** {total_alerts:,} total · {unread_count:,} sin leer · 🚨 {crit_count} críticas"
+                + (f" — {cats_str}" if cats_str else "")
+            )
     except Exception:
         parts.append("**Alertas:** No disponible")
 
-    # Latest brief semaforo
+    # 2. Semáforo del brief más reciente
     try:
         from features.daily_brief import get_latest_brief
         brief = await get_latest_brief()
@@ -370,57 +454,84 @@ async def rag_get_dashboard_summary() -> str:
             data = brief.get("data", brief)
             semaforo = data.get("semaforo", "?")
             emoji = {"verde": "🟢", "amarillo": "🟡", "rojo": "🔴"}.get(semaforo, "⚪")
-            parts.append(f"**Semaforo:** {emoji} {semaforo.upper()} ({brief.get('date', '?')})")
-            resumen = _truncate(data.get("resumen_ejecutivo", ""), 600)
+            parts.append(f"**Semáforo:** {emoji} {semaforo.upper()} ({brief.get('date', '?')})")
+            resumen = _truncate(data.get("resumen_ejecutivo", ""), 400)
             if resumen:
                 parts.append(f"**Resumen:** {resumen}")
     except Exception:
         pass
 
-    # Sentiment trend (last 7 days)
+    # 3. Sentimiento 7d del UNIVERSO (stats agregados de Mongo, no JSON muerto)
     try:
-        sentiment_dir = _SOCIAL_DIR / "sentiment"
-        if sentiment_dir.exists():
-            recent_files = sorted(sentiment_dir.glob("*.json"), reverse=True)[:7]
-            total_pos = total_neg = total_neu = 0
-            for fpath in recent_files:
-                data = _load_json(fpath)
-                if isinstance(data, dict):
-                    total_pos += data.get("positive", 0)
-                    total_neg += data.get("negative", 0)
-                    total_neu += data.get("neutral", 0)
-            total = total_pos + total_neg + total_neu
-            if total > 0:
+        from storage.social_media_storage import get_comments_stats_async
+        stats = await get_comments_stats_async(days=7)
+        total = stats.get("total", 0)
+        if total > 0:
+            pos = stats.get("positive", 0)
+            neg = stats.get("negative", 0)
+            neu = stats.get("neutral", 0)
+            parts.append(
+                f"**Sentimiento (7d):** {total:,} menciones · 🟢 {pos:,} ({pos*100//total}%) · "
+                f"🔴 {neg:,} ({neg*100//total}%) · ⚪ {neu:,} ({neu*100//total}%)"
+                + (f" · ⚠️ {stats.get('crisis', 0)} crisis" if stats.get("crisis") else "")
+            )
+    except Exception:
+        pass
+
+    # 4. Top candidatos por menciones
+    try:
+        from storage.social_media_storage import get_stats_by_candidate_async
+        rows = await get_stats_by_candidate_async(days=7)
+        labels = {
+            "clara_lopez": "Clara López", "oscar_lizcano": "Óscar Lizcano",
+            "raul_botero": "Raúl Botero", "miguel_uribe": "Miguel Uribe",
+            "sondra_macollins": "Sondra Macollins", "ivan_cepeda": "Iván Cepeda",
+            "abelardo_espriella": "Abelardo de la Espriella", "claudia_lopez": "Claudia López",
+            "paloma_valencia": "Paloma Valencia", "sergio_fajardo": "Sergio Fajardo",
+            "roy_barreras": "Roy Barreras", "pipe_cordoba": "Pipe Córdoba",
+        }
+        filt = [r for r in rows if r.get("candidate_id") in labels][:5]
+        if filt:
+            parts.append("**Top 5 candidatos por menciones (7d):**")
+            for r in filt:
+                name = labels.get(r["candidate_id"], r["candidate_id"])
+                flag = " 🚨" if r.get("crisis", 0) > 5 else ""
                 parts.append(
-                    f"**Sentimiento (7d):** 🟢 {total_pos} positivos ({total_pos*100//total}%) "
-                    f"| 🔴 {total_neg} negativos ({total_neg*100//total}%) "
-                    f"| ⚪ {total_neu} neutros ({total_neu*100//total}%)"
+                    f"  {filt.index(r)+1}. {name}: {r['total']:,} "
+                    f"({r['pos_pct']:.0f}% 🟢 / {r['neg_pct']:.0f}% 🔴){flag}"
                 )
     except Exception:
         pass
 
-    # Calendar info
+    # 5. Calendario
     try:
         from workers.scheduler import get_calendar_info
         cal = get_calendar_info()
         days_left = cal.get("days_to_election", "?")
         phase = cal.get("current_phase", {})
         phase_name = phase.get("name", "?") if isinstance(phase, dict) else str(phase)
-        parts.append(f"**Calendario:** {days_left} dias para eleccion — Fase: {phase_name}")
+        parts.append(f"**Calendario:** {days_left} días para elección — Fase: {phase_name}")
     except Exception:
         pass
 
-    # Monitor stats
+    # 6. Monitor items (Mongo, no JSON)
     try:
-        items_file = _MONITOR_DIR / "items.json"
-        items = _load_json(items_file)
-        if isinstance(items, list):
-            parts.append(f"**Monitor:** {len(items)} items recopilados")
+        db = get_db()
+        if db is not None:
+            cutoff_monitor = (_now() - timedelta(days=7)).isoformat()
+            monitor_count = await db["monitor_items"].count_documents(
+                {"collected_at": {"$gte": cutoff_monitor}}
+            )
+            total_monitor = await db["monitor_items"].count_documents({})
+            parts.append(
+                f"**Monitor proactivo:** {monitor_count:,} items últimos 7d "
+                f"({total_monitor:,} total histórico)"
+            )
     except Exception:
         pass
 
     if not parts:
-        return "No se pudo obtener informacion del dashboard."
+        return "No se pudo obtener información del dashboard."
 
     return "📊 **Dashboard Summary**\n\n" + "\n".join(parts)
 

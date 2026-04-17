@@ -614,8 +614,10 @@ class AgentOrchestrator:
     async def _call_llm(self, messages: list, tools: list | None = None,
                         temperature: float = RESPONSE_TEMPERATURE,
                         max_tokens: int = 4096,
-                        stream: bool = False, timeout: float = LLM_CALL_TIMEOUT):
-        """Llamada al LLM con timeout y retry."""
+                        stream: bool = False, timeout: float = LLM_CALL_TIMEOUT,
+                        retries: int = 1):
+        """Llamada al LLM con timeout + retry automático en errores transientes.
+        Retries: 1 (original) + 1 reintento = 2 intentos totales por defecto."""
         kwargs = {
             "model": MODEL_NAME,
             "messages": messages,
@@ -625,13 +627,36 @@ class AgentOrchestrator:
         }
         if tools:
             kwargs["tools"] = tools
-        try:
-            return await asyncio.wait_for(
-                self._client.chat.completions.create(**kwargs),
-                timeout=timeout,
-            )
-        except asyncio.TimeoutError:
-            raise TimeoutError(f"LLM timeout despues de {timeout}s")
+
+        last_exc = None
+        for attempt in range(retries + 1):
+            try:
+                return await asyncio.wait_for(
+                    self._client.chat.completions.create(**kwargs),
+                    timeout=timeout,
+                )
+            except asyncio.TimeoutError as e:
+                last_exc = TimeoutError(f"LLM timeout despues de {timeout}s (intento {attempt+1})")
+                if attempt < retries and not stream:
+                    logger.warning(f"[LLM retry {attempt+1}/{retries+1}] timeout, reintentando...")
+                    await asyncio.sleep(1.0 * (attempt + 1))  # backoff lineal
+                    continue
+                raise last_exc
+            except Exception as e:
+                # Reintento solo para errores de red/5xx; otros (auth, 400) no reintentar
+                err_str = str(e).lower()
+                transient = any(k in err_str for k in [
+                    "connection", "timeout", "503", "502", "504", "overloaded",
+                    "rate limit", "529",
+                ])
+                last_exc = e
+                if attempt < retries and transient and not stream:
+                    logger.warning(f"[LLM retry {attempt+1}/{retries+1}] {e}, reintentando...")
+                    await asyncio.sleep(2.0 * (attempt + 1))
+                    continue
+                raise
+        if last_exc:
+            raise last_exc
 
     async def _execute_tool(self, name: str, args: dict, agent_id: str) -> str:
         """Ejecuta una tool con timeout. Los errores se marcan claramente para que el LLM no los confunda con datos."""
@@ -665,7 +690,15 @@ class AgentOrchestrator:
         known_tools = {
             "generate_chart", "web_search", "google_trends",
             "google_trends_related", "google_trending", "firecrawl",
-            "rag_search_news", "save_memory",
+            "rag_search_news", "rag_search_social", "rag_search_alerts",
+            "rag_search_profiles", "rag_get_dashboard_summary",
+            "rag_search_legal_fiscal", "rag_get_briefs",
+            "save_memory",
+            "social_get_stats", "social_get_candidates_comparison",
+            "social_search", "social_get_comments",
+            "alerts_get_stats", "get_alerts",
+            "secop_search_contracts", "fiscal_get_alerts", "fiscal_get_stats",
+            "legal_search", "legal_get_alerts",
         }
         match = re.search(pattern, content)
         if not match:
@@ -727,6 +760,11 @@ class AgentOrchestrator:
         if not tools_schema:
             return messages
 
+        # Anti-loop: rastrear tool calls recientes para detectar repeticiones exactas.
+        # Si el LLM pide la misma tool con mismos args que ya usó, interceptamos
+        # y le decimos que use otra estrategia en vez de gastar una ronda.
+        _seen_calls: set[str] = set()
+
         for round_num in range(MAX_TOOL_ROUNDS):
             try:
                 response = await self._call_llm(
@@ -772,6 +810,19 @@ class AgentOrchestrator:
                 except (json.JSONDecodeError, TypeError):
                     tool_results.append(f"### Error en {tc.function.name}:\nArgumentos JSON invalidos: {tc.function.arguments}")
                     continue
+
+                # Anti-loop: firma (tool, args) — si ya la usó, cortamos con mensaje
+                sig = f"{tc.function.name}::{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                if sig in _seen_calls:
+                    logger.warning(f"[Tool R{round_num+1}] {tc.function.name}({args}) DUPLICATE, skipping")
+                    tool_results.append(
+                        f"### Resultado de {tc.function.name}:\n"
+                        f"[LOOP_PREVENTION] Esta consulta ya se hizo antes con los mismos argumentos. "
+                        f"Usa otra herramienta o cambia los argumentos (ej: diferente query, "
+                        f"diferente ventana de tiempo, diferente candidato) para obtener nueva info."
+                    )
+                    continue
+                _seen_calls.add(sig)
 
                 logger.info(f"[Tool R{round_num+1}] {tc.function.name}({args})")
                 result = await self._execute_tool(tc.function.name, args, agent.id)

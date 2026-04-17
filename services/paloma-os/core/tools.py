@@ -181,6 +181,8 @@ try:
         get_comments as sm_get_comments,
         get_pending_responses as sm_get_pending,
         get_sentiment_history,
+        get_comments_stats_async as sm_get_stats_async,
+        get_stats_by_candidate_async as sm_get_by_candidate_async,
     )
 except ImportError:
     collect_social_mentions = None
@@ -190,6 +192,8 @@ except ImportError:
     PLATFORM_SITES = {}
     sm_get_comments = None
     sm_get_pending = None
+    sm_get_stats_async = None
+    sm_get_by_candidate_async = None
     get_sentiment_history = None
 
 try:
@@ -709,8 +713,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "function": {
             "name": "social_get_stats",
             "description": (
-                "Obtiene estadisticas de sentimiento y actividad en redes sociales "
-                "para un periodo y plataforma especificos."
+                "Estadísticas de redes sociales del UNIVERSO COMPLETO (no muestra capeada): "
+                "total de menciones, positivas/negativas/neutras y desglose por plataforma. "
+                "Úsalo para responder '¿cómo va el sentimiento?' o '¿cuántas menciones de X?'. "
+                "Soporta filtro por candidato (slug: paloma_valencia, ivan_cepeda, etc.) — "
+                "si se omite, devuelve totales globales."
             ),
             "parameters": {
                 "type": "object",
@@ -722,7 +729,63 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     },
                     "platform": {
                         "type": "string",
-                        "enum": ["twitter", "instagram", "facebook", "tiktok", "youtube", "linkedin", "all"],
+                        "enum": ["twitter", "instagram", "facebook", "tiktok", "youtube", "linkedin", "news", "blog", "forum", "all"],
+                        "default": "all",
+                    },
+                    "candidate": {
+                        "type": "string",
+                        "description": "Slug del candidato para filtrar (ej: paloma_valencia). 'all' = universo global.",
+                        "default": "all",
+                    },
+                },
+            },
+        },
+    },
+    "social_get_candidates_comparison": {
+        "type": "function",
+        "function": {
+            "name": "social_get_candidates_comparison",
+            "description": (
+                "Compara métricas entre TODOS los candidatos presidenciales 2026: "
+                "menciones, %positivas, %negativas, alcance total, engagement total, "
+                "top platform. Úsalo cuando el usuario pregunte '¿cómo va X vs Y?', "
+                "'ranking de candidatos', '¿quién tiene más menciones?'. "
+                "Devuelve tabla markdown ordenada por menciones."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Ventana de tiempo (default: 14)",
+                        "default": 14,
+                    },
+                },
+            },
+        },
+    },
+    "alerts_get_stats": {
+        "type": "function",
+        "function": {
+            "name": "alerts_get_stats",
+            "description": (
+                "Resumen agregado de alertas del sistema: cuántas por categoría "
+                "(legal/fiscal/monitor/system), cuántas por candidato, "
+                "unread count, por severidad. Úsalo cuando preguntan "
+                "'¿hay alertas importantes hoy?', '¿cuántas alertas jurídicas?', "
+                "'¿qué tiene Paloma este mes?'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {
+                        "type": "integer",
+                        "description": "Ventana en dias (default: 30)",
+                        "default": 30,
+                    },
+                    "candidate": {
+                        "type": "string",
+                        "description": "Slug candidato o 'all'",
                         "default": "all",
                     },
                 },
@@ -2179,6 +2242,7 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "social_media": [
         "social_search", "social_get_comments", "social_analyze_sentiment",
         "social_generate_response", "social_get_pending", "social_get_stats",
+        "social_get_candidates_comparison",
     ],
     "youtube": [
         "youtube_search_comments", "youtube_video_comments",
@@ -2223,7 +2287,7 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "news": ["search_news"],
     "google_sheets": ["read_module", "search_actor", "get_module_stats"],
     "reports": ["fiscal_generate_report"],
-    "alerts": ["create_alert", "get_alerts"],
+    "alerts": ["create_alert", "get_alerts", "alerts_get_stats"],
     "ephemeris_calculate": [
         "ephemeris_natal", "ephemeris_transits", "ephemeris_synastry",
         "ephemeris_horary", "ephemeris_daily",
@@ -3172,53 +3236,77 @@ def _social_get_pending() -> str:
 
 
 async def _social_get_stats(arguments: dict) -> str:
-    """Obtiene estadisticas de sentimiento y actividad."""
-    days = arguments.get("days", 7)
+    """Obtiene estadisticas de sentimiento del UNIVERSO completo.
+    Usa count_documents + $facet aggregation en Mongo — NO carga documentos.
+    Soporta filtro por candidato (slug)."""
+    days = int(arguments.get("days", 7))
     platform = arguments.get("platform", "all")
+    candidate = arguments.get("candidate", "all")
 
+    # Path primary: usar el agregado del universo
+    if sm_get_stats_async is not None:
+        try:
+            stats = await sm_get_stats_async(
+                days=days, platform=platform, candidate=candidate,
+            )
+            total = stats.get("total", 0)
+            if total == 0:
+                return f"No hay datos de redes sociales (ultimos {days} dias, candidate={candidate})."
+            pos = stats.get("positive", 0)
+            neg = stats.get("negative", 0)
+            neu = stats.get("neutral", 0)
+            crisis = stats.get("crisis", 0)
+            by_platform = stats.get("by_platform", {})
+            by_source_type = stats.get("by_source_type", {})
+
+            lines = [
+                f"## Estadisticas de Redes Sociales (ventana: {days} dias" + (f", candidato: {candidate}" if candidate != "all" else "") + ")",
+                f"**Total menciones (universo):** {total:,}",
+                f"**Positivas:** {pos:,} ({pos*100//max(1,total)}%)",
+                f"**Negativas:** {neg:,} ({neg*100//max(1,total)}%)",
+                f"**Neutras:** {neu:,} ({neu*100//max(1,total)}%)",
+                f"**Crisis detectadas:** {crisis:,}\n",
+                "### Por plataforma:",
+            ]
+            for plat, n in sorted(by_platform.items(), key=lambda x: -x[1]):
+                lines.append(f"- **{plat}**: {n:,} menciones")
+            if by_source_type:
+                lines.append("\n### Por tipo de fuente:")
+                for st, n in sorted(by_source_type.items(), key=lambda x: -x[1]):
+                    lines.append(f"- **{st}**: {n:,}")
+            return "\n".join(lines)
+        except Exception as e:
+            # Fallback al path legacy abajo si algo falla con Mongo
+            pass
+
+    # Fallback legacy: contar desde comments (capeado, menos preciso)
     if sm_get_comments is None:
         return "Error: modulo social_media_storage no disponible."
-
-    comments = sm_get_comments(days=days, platform=platform, limit=500)
-
+    comments = sm_get_comments(days=days, platform=platform, limit=2000)
     if not comments:
         return f"No hay datos de redes sociales (ultimos {days} dias)."
-
     total = len(comments)
     pos = sum(1 for c in comments if c.get("sentiment") == "positive")
     neg = sum(1 for c in comments if c.get("sentiment") == "negative")
     neu = sum(1 for c in comments if c.get("sentiment") == "neutral")
     crisis = sum(1 for c in comments if c.get("is_crisis"))
-
-    # Por plataforma
     by_platform = {}
     for c in comments:
         p = c.get("platform", "unknown")
-        by_platform.setdefault(p, {"total": 0, "pos": 0, "neg": 0, "neu": 0})
+        by_platform.setdefault(p, {"total": 0})
         by_platform[p]["total"] += 1
-        if c.get("sentiment") == "positive":
-            by_platform[p]["pos"] += 1
-        elif c.get("sentiment") == "negative":
-            by_platform[p]["neg"] += 1
-        else:
-            by_platform[p]["neu"] += 1
 
     lines = [
-        f"## Estadisticas de Redes Sociales (ultimos {days} dias)",
-        f"Total menciones: {total}",
-        f"Positivas: {pos} ({pos/total*100:.0f}%)",
-        f"Negativas: {neg} ({neg/total*100:.0f}%)",
-        f"Neutras: {neu} ({neu/total*100:.0f}%)",
+        f"## Estadisticas de Redes Sociales (ultimos {days} dias) — modo fallback",
+        f"Total menciones (muestra): {total}",
+        f"Positivas: {pos} ({pos*100//max(1,total)}%)",
+        f"Negativas: {neg} ({neg*100//max(1,total)}%)",
+        f"Neutras: {neu} ({neu*100//max(1,total)}%)",
         f"Alertas de crisis: {crisis}\n",
         "### Por plataforma:",
     ]
-
     for plat, stats in sorted(by_platform.items()):
-        t = stats["total"]
-        lines.append(
-            f"- **{plat.upper()}**: {t} menciones "
-            f"(+{stats['pos']} -{stats['neg']} ~{stats['neu']})"
-        )
+        lines.append(f"- **{plat}**: {stats['total']} menciones")
 
     # Historial de sentimiento
     if get_sentiment_history:
@@ -3232,6 +3320,182 @@ async def _social_get_stats(arguments: dict) -> str:
                     f"-{day.get('negative', 0)} "
                     f"~{day.get('neutral', 0)}"
                 )
+
+    return "\n".join(lines)
+
+
+async def _social_get_candidates_comparison(arguments: dict) -> str:
+    """Tabla comparativa por candidato (menciones, sentimiento, alcance, engagement)."""
+    days = int(arguments.get("days", 14))
+
+    if sm_get_by_candidate_async is None:
+        return "Error: módulo de agregación por candidato no disponible."
+
+    try:
+        rows = await sm_get_by_candidate_async(days=days)
+    except Exception as e:
+        return f"Error consultando comparativa: {e}"
+
+    labels = {
+        "clara_lopez": "Clara López", "oscar_lizcano": "Óscar Lizcano",
+        "raul_botero": "Raúl Botero", "miguel_uribe": "Miguel Uribe",
+        "sondra_macollins": "Sondra Macollins", "ivan_cepeda": "Iván Cepeda",
+        "abelardo_espriella": "Abelardo de la Espriella", "claudia_lopez": "Claudia López",
+        "paloma_valencia": "Paloma Valencia", "sergio_fajardo": "Sergio Fajardo",
+        "roy_barreras": "Roy Barreras", "pipe_cordoba": "Pipe Córdoba",
+    }
+    KNOWN = set(labels.keys())
+
+    candidates = [r for r in rows if r.get("candidate_id") in KNOWN]
+    candidates.sort(key=lambda r: r.get("total", 0), reverse=True)
+
+    if not candidates:
+        return f"No hay datos de candidatos presidenciales en los ultimos {days} dias."
+
+    lines = [
+        f"## Comparativa de candidatos — últimos {days} días",
+        "",
+        f"{'Candidato':<28s} {'Menciones':>10s} {'%Pos':>7s} {'%Neg':>7s} {'Alcance':>12s} {'Engagement':>11s}  Top",
+        "─" * 95,
+    ]
+    for r in candidates:
+        name = labels.get(r["candidate_id"], r["candidate_id"])
+        total = r.get("total", 0)
+        pos_pct = r.get("pos_pct", 0)
+        neg_pct = r.get("neg_pct", 0)
+        reach = r.get("reach_total", 0)
+        eng = r.get("engagement_total", 0)
+        top = r.get("top_platform", "-")
+        crisis = r.get("crisis", 0)
+        crisis_flag = f" ⚠️{crisis}" if crisis > 0 else ""
+        lines.append(
+            f"{name:<28s} {total:>10,} {pos_pct:>6.1f}% {neg_pct:>6.1f}% {reach:>12,} {eng:>11,}  {top}{crisis_flag}"
+        )
+    lines.append("")
+    lines.append(f"**Total candidatos activos:** {len(candidates)} de 12 conocidos.")
+    lines.append("⚠️ = crisis detectadas en ventana")
+    return "\n".join(lines)
+
+
+async def _alerts_get_stats(arguments: dict) -> str:
+    """Resumen agregado de alertas: por categoría, candidato, severidad."""
+    import re
+    from datetime import datetime, timezone, timedelta
+    from db import get_db as _gdb
+
+    days = int(arguments.get("days", 30))
+    candidate = arguments.get("candidate", "all")
+
+    db = _gdb()
+    if db is None:
+        return "Error: sin conexión a MongoDB."
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+    CANDIDATE_PATTERNS = {
+        "clara_lopez":         ["clara lópez", "clara lopez", "lópez obregón", "lopez obregon"],
+        "oscar_lizcano":       ["óscar lizcano", "oscar lizcano"],
+        "raul_botero":         ["raúl botero", "raul botero"],
+        "miguel_uribe":        ["miguel uribe"],
+        "sondra_macollins":    ["macollins"],
+        "ivan_cepeda":         ["iván cepeda", "ivan cepeda"],
+        "abelardo_espriella":  ["abelardo de la espriella", "de la espriella"],
+        "claudia_lopez":       ["claudia lópez", "claudia lopez"],
+        "paloma_valencia":     ["paloma valencia"],
+        "sergio_fajardo":      ["sergio fajardo"],
+        "roy_barreras":        ["roy barreras"],
+        "pipe_cordoba":        ["pipe córdoba", "pipe cordoba"],
+    }
+    _rx = {s: re.compile("|".join(re.escape(p) for p in pats), re.IGNORECASE)
+           for s, pats in CANDIDATE_PATTERNS.items()}
+
+    all_alerts = []
+    try:
+        for col, src_name, ts_field in [
+            ("monitor_alerts", "monitor", "created_at"),
+            ("legal_alerts", "legal", "fecha"),
+            ("fiscal_alerts", "fiscal", "created_at"),
+            ("alerts", "system", "timestamp"),
+        ]:
+            cursor = db[col].find(
+                {ts_field: {"$gte": cutoff}},
+                {"_id": 0, "title": 1, "titulo": 1, "message": 1, "descripcion": 1,
+                 "severity": 1, ts_field: 1, "read": 1, "leida": 1, "entities": 1}
+            ).limit(2000)
+            async for a in cursor:
+                a["_source"] = src_name
+                all_alerts.append(a)
+    except Exception as e:
+        return f"Error consultando alertas: {e}"
+
+    # Enriquecer entities
+    for a in all_alerts:
+        if a.get("entities"):
+            continue
+        text = f"{a.get('title', a.get('titulo', ''))} {a.get('message', a.get('descripcion', ''))}"
+        a["entities"] = [s for s, rx in _rx.items() if rx.search(text)]
+
+    by_category: dict[str, int] = {}
+    by_candidate: dict[str, int] = {}
+    by_severity: dict[int, int] = {}
+    unread = 0
+
+    for a in all_alerts:
+        src = a.get("_source", "unknown")
+        by_category[src] = by_category.get(src, 0) + 1
+        sev_raw = a.get("severity", 2)
+        try: sev = int(sev_raw) if isinstance(sev_raw, (int, float)) else 2
+        except Exception: sev = 2
+        by_severity[sev] = by_severity.get(sev, 0) + 1
+        if not (a.get("read") or a.get("leida")):
+            unread += 1
+        for ent in a.get("entities", []):
+            by_candidate[ent] = by_candidate.get(ent, 0) + 1
+
+    total = len(all_alerts)
+    if candidate != "all":
+        filtered_count = sum(1 for a in all_alerts if candidate in a.get("entities", []))
+    else:
+        filtered_count = total
+
+    labels_map = {
+        "clara_lopez": "Clara López", "oscar_lizcano": "Óscar Lizcano",
+        "raul_botero": "Raúl Botero", "miguel_uribe": "Miguel Uribe",
+        "sondra_macollins": "Sondra Macollins", "ivan_cepeda": "Iván Cepeda",
+        "abelardo_espriella": "Abelardo de la Espriella", "claudia_lopez": "Claudia López",
+        "paloma_valencia": "Paloma Valencia", "sergio_fajardo": "Sergio Fajardo",
+        "roy_barreras": "Roy Barreras", "pipe_cordoba": "Pipe Córdoba",
+    }
+
+    lines = [
+        f"## 🚨 Resumen de Alertas (últimos {days} días" + (f", candidato: {labels_map.get(candidate, candidate)}" if candidate != "all" else "") + ")",
+        "",
+        f"**Total alertas:** {total:,} · **Sin leer:** {unread:,}",
+        "",
+        "### Por categoría:",
+    ]
+    for cat, n in sorted(by_category.items(), key=lambda x: -x[1]):
+        pct = n*100//max(1,total)
+        lines.append(f"- **{cat}**: {n:,} ({pct}%)")
+
+    if by_severity:
+        lines.append("")
+        lines.append("### Por severidad:")
+        sev_names = {5: "🚨 Crítica", 4: "🟠 Alta", 3: "🟡 Media", 2: "⚪ Info", 1: "▪️ Baja"}
+        for sev in sorted(by_severity.keys(), reverse=True):
+            lines.append(f"- {sev_names.get(sev, f'Nivel {sev}')}: {by_severity[sev]:,}")
+
+    candidate_rows = [(labels_map.get(k, k), v) for k, v in by_candidate.items() if k in labels_map]
+    candidate_rows.sort(key=lambda x: -x[1])
+    if candidate_rows:
+        lines.append("")
+        lines.append("### Top candidatos mencionados en alertas:")
+        for name, n in candidate_rows[:8]:
+            lines.append(f"- {name}: {n:,} alertas")
+
+    if candidate != "all":
+        lines.append("")
+        lines.append(f"**Filtrado por {labels_map.get(candidate, candidate)}:** {filtered_count:,} alertas matchean.")
 
     return "\n".join(lines)
 
@@ -4863,6 +5127,8 @@ _TOOL_DISPATCH = {
     "social_generate_response": _social_generate_response,
     "social_get_pending": _social_get_pending,
     "social_get_stats": _social_get_stats,
+    "social_get_candidates_comparison": _social_get_candidates_comparison,
+    "alerts_get_stats": _alerts_get_stats,
     # YouTube
     "youtube_search_comments": _youtube_search_comments,
     "youtube_video_comments": _youtube_video_comments,
