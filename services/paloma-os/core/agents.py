@@ -557,7 +557,14 @@ class AgentOrchestrator:
             "Las herramientas se invocan via function calling de la API. "
             "NUNCA escribas invocaciones de herramientas como texto en tu respuesta "
             "(ej: NUNCA escribas '[generate_chart ...]' ni '[web_search ...]'). "
-            "Simplemente llama la funcion cuando la necesites."
+            "Simplemente llama la funcion cuando la necesites.\n\n"
+            "GRÁFICAS — REGLA CRÍTICA:\n"
+            "Si quieres mostrar una gráfica (bar/line/pie/doughnut/radar), "
+            "DEBES llamar la function `generate_chart` vía tool calling con los "
+            "parámetros chart_type, title, labels, datasets. "
+            "NUNCA escribas el JSON de la gráfica como texto en la respuesta. "
+            "NUNCA pongas el JSON en un bloque ```json ni ```chart-json. "
+            "La única forma correcta es function calling; el sistema renderiza la gráfica automáticamente."
         )
 
         # 7. Instrucciones anti-alucinacion (CRITICO para precision)

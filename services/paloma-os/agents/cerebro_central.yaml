@@ -13,6 +13,8 @@ tools:
   - strategy
   - content
   - rag
+  - visualization
+  - alerts
 temperature: 0.4
 agent_type: "operational"
 knowledge_files:

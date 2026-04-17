@@ -103,8 +103,8 @@ export function MarkdownRenderer({
             }
           });
 
-          // Intercept chart-json blocks → render as interactive chart
-          if (language === "chart-json") {
+          // Intercept chart-json OR json blocks con forma de chart → render as interactive chart
+          if (language === "chart-json" || language === "json" || language === "") {
             try {
               // Extract raw text from the code children
               let raw = "";
@@ -120,12 +120,64 @@ export function MarkdownRenderer({
                   raw = extractText((child.props as Record<string, unknown>).children as React.ReactNode);
                 }
               });
-              const config = JSON.parse(raw);
-              if (config?.type && config?.data) {
+              const parsed = JSON.parse(raw);
+
+              // Caso A: formato Chart.js nativo {type, data, options}
+              if (parsed?.type && parsed?.data) {
+                return <ChatChart config={parsed} />;
+              }
+
+              // Caso B: LLM escribió args de la tool ({chart_type, title, labels, datasets})
+              // → convertir a formato Chart.js antes de renderizar.
+              if (parsed?.chart_type && Array.isArray(parsed?.labels) && Array.isArray(parsed?.datasets)) {
+                const palette = ["#3B82F6", "#10B981", "#F59E0B", "#8B5CF6", "#EF4444",
+                                 "#38BDF8", "#F43F5E", "#A855F7", "#14B8A6", "#FB923C"];
+                const type = parsed.chart_type;
+                const datasets = (parsed.datasets as Array<{label?: string; data?: number[]}>).map((ds, i) => {
+                  const color = palette[i % palette.length];
+                  const dataArr = Array.isArray(ds.data) ? ds.data : [];
+                  const base: Record<string, unknown> = {
+                    label: typeof ds.label === "string" ? ds.label : `Serie ${i + 1}`,
+                    data: dataArr,
+                  };
+                  if (type === "line") {
+                    base.borderColor = color;
+                    base.backgroundColor = color + "1A";
+                    base.fill = true;
+                    base.tension = 0.3;
+                  } else if (type === "bar") {
+                    base.backgroundColor = color + "33";
+                    base.borderColor = color;
+                    base.borderWidth = 1;
+                  } else if (type === "pie" || type === "doughnut" || type === "polarArea") {
+                    base.backgroundColor = dataArr.map((_, j) => palette[j % palette.length] + "99");
+                    base.borderColor = dataArr.map((_, j) => palette[j % palette.length]);
+                    base.borderWidth = 1;
+                  } else if (type === "radar") {
+                    base.borderColor = color;
+                    base.backgroundColor = color + "1A";
+                    base.pointBackgroundColor = color;
+                  }
+                  return base;
+                });
+                const config = {
+                  type,
+                  data: { labels: parsed.labels, datasets },
+                  options: {
+                    plugins: {
+                      title: { display: !!parsed.title, text: parsed.title || "" },
+                      legend: { position: "top" },
+                    },
+                    ...(type === "line" || type === "bar"
+                      ? { scales: { y: { beginAtZero: true } } }
+                      : {}),
+                  },
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                } as any;
                 return <ChatChart config={config} />;
               }
             } catch {
-              // If parsing fails, fall through to code block
+              // Si no es JSON válido, fall-through al code block
             }
           }
 

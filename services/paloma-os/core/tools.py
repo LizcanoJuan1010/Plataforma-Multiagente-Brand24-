@@ -409,9 +409,12 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "function": {
             "name": "generate_chart",
             "description": (
-                "Genera una grafica interactiva a partir de datos estructurados. "
-                "El agente proporciona tipo de grafica, etiquetas, y conjuntos de datos. "
-                "La grafica se renderiza automaticamente en la interfaz del usuario."
+                "Renderiza una gráfica interactiva (bar, line, pie, doughnut, radar, polarArea) "
+                "en la interfaz del chat. IMPORTANTE: INVOCA esta función vía function calling — "
+                "NUNCA escribas el JSON de la gráfica como texto plano en tu respuesta, y NUNCA "
+                "envuelvas el JSON en bloques ```json. Siempre que quieras mostrar una gráfica, "
+                "llama esta función con chart_type, title, labels y datasets, y el sistema se "
+                "encarga de renderizarla."
             ),
             "parameters": {
                 "type": "object",
@@ -2786,11 +2789,19 @@ async def _google_trending(arguments: dict) -> str:
 
 
 def _generate_chart(arguments: dict) -> str:
-    """Genera una grafica interactiva a partir de datos estructurados del agente."""
-    chart_type = arguments.get("chart_type", "bar")
+    """Genera una grafica interactiva a partir de datos estructurados del agente.
+    Acepta tanto chart_type/labels/datasets (nuestro schema) como type/data
+    (Chart.js nativo) para robustez si el LLM confunde formatos."""
+    # Soporte de ambos formatos (por si el LLM usa type en vez de chart_type)
+    chart_type = arguments.get("chart_type") or arguments.get("type") or "bar"
     title = arguments.get("title", "Grafica")
+    # Formato A: labels/datasets al top-level (schema tool)
     labels = arguments.get("labels", [])
     datasets = arguments.get("datasets", [])
+    # Formato B: Chart.js nativo {data: {labels, datasets}}
+    if not labels and isinstance(arguments.get("data"), dict):
+        labels = arguments["data"].get("labels", [])
+        datasets = arguments["data"].get("datasets", [])
 
     if not labels or not datasets:
         return "Error: se requieren labels y datasets para generar la grafica."
