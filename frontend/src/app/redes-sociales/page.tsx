@@ -127,19 +127,31 @@ export default function RedesSocialesDashboard() {
       params.set("news_source", selectedNewspaper);
     }
     fetch(`${PALOMA_OS_URL}/api/social/comments?${params}`)
-      .then((r) => r.json())
-      .then((data) => {
+      .then(async (r) => {
+        // Solo reintentar en 5xx o fallos de red. 200 con array vacío es
+        // resultado legítimo — mostrar 0 en vez de quedarse en cascada 3+6+12s.
+        // 4xx tampoco: reintentar un 422 de validación nunca lo arregla.
+        if (!r.ok) {
+          if (r.status >= 500 && retryCountRef.current < 5) {
+            const delay = 3000 * Math.pow(2, retryCountRef.current);
+            retryCountRef.current += 1;
+            retryTimerRef.current = setTimeout(() => setRetryTick((t) => t + 1), delay);
+          }
+          setStoredComments([]);
+          return;
+        }
+        const data = await r.json();
         const arr = Array.isArray(data) ? data : [];
         setStoredComments(arr);
-        if (arr.length === 0 && retryCountRef.current < 5) {
+        if (arr.length > 0) retryCountRef.current = 0;
+      })
+      .catch(() => {
+        if (retryCountRef.current < 5) {
           const delay = 3000 * Math.pow(2, retryCountRef.current);
           retryCountRef.current += 1;
           retryTimerRef.current = setTimeout(() => setRetryTick((t) => t + 1), delay);
-        } else if (arr.length > 0) {
-          retryCountRef.current = 0;
         }
-      })
-      .catch(() => {});
+      });
     return () => { if (retryTimerRef.current) clearTimeout(retryTimerRef.current); };
   }, [selectedPlatform, days, effectiveSourceType, selectedNewspaper, retryTick, autoRefreshTick]);
 

@@ -740,10 +740,12 @@ class DailyBriefGenerator:
 
             # 7b. Distribute via Telegram
             telegram_sent = 0
+            telegram_eligible = 0
             try:
                 from features.notifications import dispatch_brief
                 tg_result = await dispatch_brief(analysis, html, pdf_bytes)
                 telegram_sent = tg_result.get("telegram_sent", 0)
+                telegram_eligible = tg_result.get("telegram_eligible", 0)
             except Exception as tg_err:
                 print(f"[DailyBrief] Error Telegram: {tg_err}")
 
@@ -763,6 +765,7 @@ class DailyBriefGenerator:
                 "semaforo": analysis.get("semaforo", "?"),
                 "emails_sent": emails_sent,
                 "telegram_sent": telegram_sent,
+                "telegram_eligible": telegram_eligible,
                 "pdf_generated": len(pdf_bytes) > 0,
             }
             print(f"[DailyBrief] Completado: {result}")
@@ -871,10 +874,12 @@ async def send_existing_brief(brief_id: str) -> dict:
 
     # Also send via Telegram
     telegram_sent = 0
+    telegram_eligible = 0
     try:
         from features.notifications import dispatch_brief
         tg_result = await dispatch_brief(brief.get("data", brief), html, pdf_bytes)
         telegram_sent = tg_result.get("telegram_sent", 0)
+        telegram_eligible = tg_result.get("telegram_eligible", 0)
     except Exception as tg_err:
         print(f"[DailyBrief] Error Telegram en send_existing: {tg_err}")
 
@@ -883,6 +888,7 @@ async def send_existing_brief(brief_id: str) -> dict:
         "brief_id": brief_id,
         "emails_sent": emails_sent,
         "telegram_sent": telegram_sent,
+        "telegram_eligible": telegram_eligible,
     }
 
 

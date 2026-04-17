@@ -5,11 +5,64 @@ Canales: Telegram, Email. Extensible a WhatsApp, push, etc.
 Fire-and-forget: nunca bloquea la operacion principal.
 """
 import asyncio
+import os
 import traceback
 
-from clients.telegram_service import send_message, send_document, get_alert_chat_id
+from clients.telegram_service import send_message, send_document, get_alert_chat_id, list_connected_accounts
 from clients.email_service import send_email
 from storage.telegram_storage import get_alert_subscribers, get_brief_subscribers
+
+
+# ---- Telegram Relevance Gate ----
+# Filtra alertas de bajo impacto antes del dispatch a Telegram.
+# Formula: relevance = monitor_score*0.6 + |sentiment_score|*5 + crisis_bonus
+# - monitor_score: 0-10 (peso keywords de la campana)
+# - sentiment_score: -1..+1 (intensidad emocional, signo no importa)
+# - crisis_bonus: +2 si category == "crisis"
+# Overrides (siempre envia, ignora threshold):
+# - severity=="critical" AND category=="crisis"  (crisis real confirmada)
+# Override por env: PALOMA_TELEGRAM_RELEVANCE_THRESHOLD (default 7.0)
+# Fail-open: ante error o datos faltantes graves, envia igual.
+
+_DEFAULT_RELEVANCE_THRESHOLD = 7.0
+
+
+def _get_relevance_threshold() -> float:
+    raw = os.getenv("PALOMA_TELEGRAM_RELEVANCE_THRESHOLD")
+    if not raw:
+        return _DEFAULT_RELEVANCE_THRESHOLD
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return _DEFAULT_RELEVANCE_THRESHOLD
+
+
+def _compute_relevance_score(alert: dict) -> float:
+    try:
+        monitor_score = float(alert.get("monitor_score") or 0.0)
+        sentiment_score = float(alert.get("sentiment_score") or 0.0)
+        category = (alert.get("category") or "").lower()
+        crisis_bonus = 2.0 if category == "crisis" else 0.0
+        return monitor_score * 0.6 + abs(sentiment_score) * 5.0 + crisis_bonus
+    except (TypeError, ValueError):
+        return float("inf")  # fail-open: ante basura, deja pasar
+
+
+def _should_send_to_telegram(alert: dict) -> tuple[bool, float, str]:
+    """Devuelve (enviar, relevance_score, razon)."""
+    severity = (alert.get("severity") or "info").lower()
+    category = (alert.get("category") or "").lower()
+
+    # Override: crisis critica real, siempre enviar.
+    if severity == "critical" and category == "crisis":
+        return True, float("inf"), "override:crisis_critica"
+
+    relevance = _compute_relevance_score(alert)
+    threshold = _get_relevance_threshold()
+
+    if relevance >= threshold:
+        return True, relevance, f"relevance>={threshold:.1f}"
+    return False, relevance, f"relevance<{threshold:.1f}"
 
 
 # ---- Alert Dispatch ----
@@ -45,6 +98,17 @@ async def dispatch_alert(alert: dict) -> dict:
 
 async def _dispatch_alert_telegram(alert: dict, severity: str, category: str) -> int:
     """Envia alerta a suscriptores de Telegram."""
+    # Relevance gate: filtrar ruido (alertas de bajo impacto / sentimiento neutro).
+    send, relevance, reason = _should_send_to_telegram(alert)
+    if not send:
+        title = (alert.get("title") or "")[:80]
+        print(
+            f"[Notifications] Alerta filtrada (no Telegram) | "
+            f"relevance={relevance:.2f} sev={severity} cat={category} "
+            f"motivo={reason} | {title}"
+        )
+        return 0
+
     # Get matching subscribers
     subscribers = await get_alert_subscribers(severity, category)
 
@@ -131,48 +195,88 @@ async def _dispatch_alert_email(alert: dict) -> int:
 
 async def dispatch_brief(brief_data: dict, html: str, pdf_bytes: bytes) -> dict:
     """
-    Distribuye un brief via Telegram a suscriptores con receive_briefs=True.
-    Email ya es manejado por daily_brief._send_to_subscribers().
+    Distribuye un brief via Telegram en modo multi-tenant.
+
+    Cada `platform_account` con `status=connected` tiene su propio `bot_token`
+    y `alert_chat_id`. Enviamos con el token de cada cuenta a su propio chat
+    (un bot no puede escribir a un chat que pertenece a otro bot distinto — por
+    eso antes solo 1 de 3 llegaba).
+
+    Adicionalmente procesa `telegram_subscribers` legacy (receive_briefs=true)
+    que no estén cubiertos por una platform_account: estos reciben con el token
+    del primer account conectado (mejor esfuerzo, puede fallar si el bot no
+    conoce ese chat).
+
+    Email se maneja por daily_brief._send_to_subscribers().
     """
-    result = {"telegram_sent": 0}
+    result = {"telegram_sent": 0, "telegram_eligible": 0}
 
     try:
-        subscribers = await get_brief_subscribers()
+        accounts = await list_connected_accounts()
+        legacy_subscribers = await get_brief_subscribers()
 
-        # Also send to alert chat if configured
-        chat_ids = set()
-        _alert_chat_id = get_alert_chat_id()
-        if _alert_chat_id:
-            chat_ids.add(int(_alert_chat_id))
-        for sub in subscribers:
-            chat_ids.add(sub["chat_id"])
+        # chat_ids ya cubiertos por las cuentas conectadas (evitar duplicados)
+        covered_chat_ids = {str(a["alert_chat_id"]) for a in accounts}
 
-        if not chat_ids:
+        # Legacy subscribers = los que NO tienen account con su propio token
+        legacy_pending = [
+            s for s in legacy_subscribers
+            if str(s.get("chat_id")) not in covered_chat_ids
+        ]
+
+        eligible = len(accounts) + len(legacy_pending)
+        result["telegram_eligible"] = eligible
+
+        if eligible == 0:
             return result
 
         text = _format_brief_telegram(brief_data)
         date_str = brief_data.get("fecha_generacion", "hoy")[:10]
+        pdf_filename = f"briefing_{date_str}.pdf"
+        pdf_caption = f"Briefing completo — {date_str}"
 
         sent = 0
-        for chat_id in chat_ids:
-            # Send summary text
-            r = await send_message(chat_id, text)
-            if not (isinstance(r, dict) and r.get("ok")):
-                continue
+        failed = []  # (chat_id, reason)
 
-            # Send PDF if available
+        # 1) Enviar a cada cuenta conectada con SU propio token → SU propio chat
+        for account in accounts:
+            chat_id = account["alert_chat_id"]
+            token = account["token"]
+            r = await send_message(chat_id, text, token_override=token)
+            if not (isinstance(r, dict) and r.get("ok")):
+                failed.append((chat_id, r.get("reason", "unknown")))
+                continue
             if pdf_bytes:
                 await send_document(
-                    chat_id,
-                    pdf_bytes,
-                    f"briefing_{date_str}.pdf",
-                    caption=f"Briefing completo — {date_str}",
+                    chat_id, pdf_bytes, pdf_filename, caption=pdf_caption,
+                    token_override=token,
+                )
+            sent += 1
+
+        # 2) Legacy subscribers: usar el token del primer account disponible
+        #    (no ideal, puede fallar si el bot no conoce ese chat, pero mantiene
+        #    compatibilidad con suscripciones manuales que no usaron el flujo OAuth).
+        fallback_token = accounts[0]["token"] if accounts else None
+        for sub in legacy_pending:
+            chat_id = sub.get("chat_id")
+            if not chat_id:
+                continue
+            r = await send_message(chat_id, text, token_override=fallback_token)
+            if not (isinstance(r, dict) and r.get("ok")):
+                failed.append((chat_id, r.get("reason", "unknown")))
+                continue
+            if pdf_bytes:
+                await send_document(
+                    chat_id, pdf_bytes, pdf_filename, caption=pdf_caption,
+                    token_override=fallback_token,
                 )
             sent += 1
 
         result["telegram_sent"] = sent
-        if sent > 0:
-            print(f"[Notifications] Brief Telegram enviado a {sent}/{len(chat_ids)}")
+        print(f"[Notifications] Brief Telegram enviado a {sent}/{eligible} elegibles"
+              f" ({len(accounts)} cuentas + {len(legacy_pending)} legacy)")
+        for chat_id, reason in failed:
+            print(f"[Notifications] Brief falló a chat_id={chat_id}: {reason}")
 
     except Exception as e:
         print(f"[Notifications] Error en dispatch_brief: {e}")

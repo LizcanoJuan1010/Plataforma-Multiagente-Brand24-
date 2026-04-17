@@ -79,8 +79,29 @@ export default function BriefsPage() {
   } | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [sendResult, setSendResult] = useState<string | null>(null);
+  // Cronómetro visible durante la generación (toma ~3 min: LLM + PDF + distribución)
+  const [progressSecs, setProgressSecs] = useState(0);
+  const progressIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const listEndRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
+
+  const startProgress = () => {
+    setProgressSecs(0);
+    if (progressIntervalRef.current) clearInterval(progressIntervalRef.current);
+    progressIntervalRef.current = setInterval(() => {
+      setProgressSecs((s) => s + 1);
+    }, 1000);
+  };
+  const stopProgress = () => {
+    if (progressIntervalRef.current) {
+      clearInterval(progressIntervalRef.current);
+      progressIntervalRef.current = null;
+    }
+    setProgressSecs(0);
+  };
+
+  // Limpiar intervalo al desmontar
+  useEffect(() => () => { if (progressIntervalRef.current) clearInterval(progressIntervalRef.current); }, []);
 
   const fetchBriefs = useCallback(async () => {
     try {
@@ -159,22 +180,30 @@ export default function BriefsPage() {
 
   const generateBrief = async () => {
     setGenerating(true);
+    startProgress();
     try {
       const res = await fetch(`${BACKEND}/api/briefs/generate`, { method: "POST" });
       if (res.ok) {
         const data = await res.json();
         await fetchBriefs();
         if (data.id) loadBrief(data.id);
+      } else {
+        setSendResult("Error generando brief (timeout o backend caído)");
+        setTimeout(() => setSendResult(null), 5000);
       }
     } catch (e) {
       console.error("Error generating brief:", e);
+      setSendResult("Error de red generando brief");
+      setTimeout(() => setSendResult(null), 5000);
     } finally {
       setGenerating(false);
+      stopProgress();
     }
   };
 
   const generateAndSend = async () => {
     setSending(true);
+    startProgress();
     try {
       const res = await fetch(`${BACKEND}/api/briefs/generate-and-send`, { method: "POST" });
       if (res.ok) {
@@ -183,15 +212,26 @@ export default function BriefsPage() {
         if (data.id) loadBrief(data.id);
         const emailCount = data.emails_sent ?? 0;
         const tgCount = data.telegram_sent ?? 0;
-        setSendResult(`Generado y enviado: ${emailCount} email${emailCount !== 1 ? 's' : ''}, ${tgCount} Telegram`);
+        const tgEligible = data.telegram_eligible;
+        const tgMsg = tgEligible != null ? `${tgCount}/${tgEligible} Telegram` : `${tgCount} Telegram`;
+        setSendResult(`Generado y enviado: ${emailCount} email${emailCount !== 1 ? 's' : ''}, ${tgMsg}`);
+        setTimeout(() => setSendResult(null), 5000);
+      } else {
+        setSendResult("Error generando brief (timeout o backend caído)");
         setTimeout(() => setSendResult(null), 5000);
       }
     } catch (e) {
       console.error("Error generating and sending:", e);
+      setSendResult("Error de red generando brief");
+      setTimeout(() => setSendResult(null), 5000);
     } finally {
       setSending(false);
+      stopProgress();
     }
   };
+
+  // Formato mm:ss para el cronómetro
+  const formatProgress = (s: number) => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
 
   const sendBrief = async (id: string) => {
     setSending(true);
@@ -287,19 +327,21 @@ export default function BriefsPage() {
               </Link>
               <button
                 onClick={generateAndSend}
-                disabled={sending}
+                disabled={sending || generating}
+                title={sending ? "Generar un brief toma ~3 minutos (LLM + PDF + distribución)" : undefined}
                 className="flex items-center px-4 py-2.5 bg-white/10 backdrop-blur-sm border border-white/10 text-white font-bold text-sm rounded-xl hover:bg-white/20 transition-all disabled:opacity-50"
               >
                 <Send size={16} className={`mr-2 text-cyan-300 ${sending ? "animate-pulse" : ""}`} />
-                {sending ? "Enviando..." : "Generar y Enviar"}
+                {sending ? `Generando y enviando... ${formatProgress(progressSecs)}` : "Generar y Enviar"}
               </button>
               <button
                 onClick={generateBrief}
-                disabled={generating}
+                disabled={generating || sending}
+                title={generating ? "Generar un brief toma ~3 minutos" : undefined}
                 className="flex items-center px-5 py-2.5 bg-campaign-yellow text-campaign-dark font-black text-sm rounded-xl hover:bg-campaign-yellow/90 transition-all shadow-lg shadow-campaign-yellow/20 disabled:opacity-50 active:scale-95"
               >
                 <RefreshCw size={16} className={`mr-2 ${generating ? "animate-spin" : ""}`} />
-                {generating ? "Generando..." : "Generar Ahora"}
+                {generating ? `Generando... ${formatProgress(progressSecs)}` : "Generar Ahora"}
               </button>
             </div>
           </div>

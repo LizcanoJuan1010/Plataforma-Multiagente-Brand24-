@@ -1476,7 +1476,7 @@ async def social_comments(
     source_type: str = Query("all"),
     news_source: str = Query("all"),
     candidate: str = Query("all"),
-    limit: int = Query(500, ge=1, le=1000),
+    limit: int = Query(500, ge=1, le=5000),
     offset: int = Query(0, ge=0, le=100000),
     sort_by: str = Query("relevance"),
 ):
@@ -1945,47 +1945,101 @@ async def social_overview(
     candidate: str = Query("all"),
     days: int = Query(7, ge=1, le=365),
 ):
-    """Brand24-style overview metrics with % change vs previous period."""
+    """Brand24-style overview metrics with % change vs previous period.
+    Cálculos 100% en MongoDB via $facet — no carga documentos a memoria."""
     from datetime import timedelta
+    from db import get_db
 
-    current = await sm_get_comments_async(days=days, candidate=candidate, limit=50000)
-    previous = await sm_get_comments_async(days=days * 2, candidate=candidate, limit=50000)
+    db = get_db()
+    cutoff_current = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    cutoff_previous = (datetime.now(timezone.utc) - timedelta(days=days * 2)).isoformat()
 
-    # Filter previous to only the previous period (exclude current)
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-    prev_only = [c for c in previous if (c.get("collected_at") or "") < cutoff]
-
-    def _metrics(comments):
-        total = len(comments)
-        pos = sum(1 for c in comments if c.get("sentiment") == "positive")
-        neg = sum(1 for c in comments if c.get("sentiment") == "negative")
-        reach = sum(c.get("reach_estimate", 0) for c in comments)
-        engagement = sum(c.get("engagement_score", 0) for c in comments)
-        reactions = sum((c.get("likes", 0) or 0) + (c.get("shares", 0) or 0) for c in comments)
-        social = sum(1 for c in comments if c.get("source_type", "social") == "social")
-        news = sum(1 for c in comments if c.get("source_type") == "news")
-        social_reach = sum(c.get("reach_estimate", 0) for c in comments if c.get("source_type", "social") == "social")
-        nonsocial_reach = sum(c.get("reach_estimate", 0) for c in comments if c.get("source_type") == "news")
-        return {
-            "total_mentions": total, "positive_count": pos, "negative_count": neg,
-            "total_reach": reach, "total_engagement": engagement,
-            "reactions_count": reactions, "social_mentions": social, "news_mentions": news,
-            "social_reach": social_reach, "nonsocial_reach": nonsocial_reach,
-        }
+    empty_metrics = {
+        "total_mentions": 0, "positive_count": 0, "negative_count": 0,
+        "total_reach": 0, "total_engagement": 0,
+        "reactions_count": 0, "social_mentions": 0, "news_mentions": 0,
+        "social_reach": 0, "nonsocial_reach": 0,
+    }
 
     def _pct_change(cur, prev):
         if prev == 0:
             return 100 if cur > 0 else 0
         return round((cur - prev) / prev * 100, 1)
 
-    cur = _metrics(current)
-    prev = _metrics(prev_only)
+    # Fallback a Python si Mongo no está disponible (mantiene compatibilidad JSON)
+    if db is None:
+        current = await sm_get_comments_async(days=days, candidate=candidate, limit=50000)
+        previous = await sm_get_comments_async(days=days * 2, candidate=candidate, limit=50000)
+        prev_only = [c for c in previous if (c.get("collected_at") or "") < cutoff_current]
 
-    # Presence score (latest)
+        def _metrics(comments):
+            return {
+                "total_mentions": len(comments),
+                "positive_count": sum(1 for c in comments if c.get("sentiment") == "positive"),
+                "negative_count": sum(1 for c in comments if c.get("sentiment") == "negative"),
+                "total_reach": sum(c.get("reach_estimate", 0) or 0 for c in comments),
+                "total_engagement": sum(c.get("engagement_score", 0) or 0 for c in comments),
+                "reactions_count": sum((c.get("likes", 0) or 0) + (c.get("shares", 0) or 0) for c in comments),
+                "social_mentions": sum(1 for c in comments if c.get("source_type", "social") == "social"),
+                "news_mentions": sum(1 for c in comments if c.get("source_type") == "news"),
+                "social_reach": sum((c.get("reach_estimate", 0) or 0) for c in comments if c.get("source_type", "social") == "social"),
+                "nonsocial_reach": sum((c.get("reach_estimate", 0) or 0) for c in comments if c.get("source_type") == "news"),
+            }
+        cur = _metrics(current)
+        prev = _metrics(prev_only)
+    else:
+        # Un solo $facet calcula métricas del período actual y del previo en MongoDB.
+        # Match extra por entities cuando candidate != "all" (entities es array;
+        # {entities: <id>} matchea si el array contiene ese id).
+        base_match_current = {"collected_at": {"$gte": cutoff_current}}
+        base_match_previous = {"collected_at": {"$gte": cutoff_previous, "$lt": cutoff_current}}
+        if candidate and candidate != "all":
+            base_match_current["entities"] = candidate
+            base_match_previous["entities"] = candidate
+
+        group_metrics = {
+            "_id": None,
+            "total_mentions": {"$sum": 1},
+            "positive_count": {"$sum": {"$cond": [{"$eq": ["$sentiment", "positive"]}, 1, 0]}},
+            "negative_count": {"$sum": {"$cond": [{"$eq": ["$sentiment", "negative"]}, 1, 0]}},
+            "total_reach": {"$sum": {"$ifNull": ["$reach_estimate", 0]}},
+            "total_engagement": {"$sum": {"$ifNull": ["$engagement_score", 0]}},
+            "reactions_count": {"$sum": {"$add": [
+                {"$ifNull": ["$likes", 0]},
+                {"$ifNull": ["$shares", 0]},
+            ]}},
+            "social_mentions": {"$sum": {"$cond": [{"$eq": ["$source_type", "news"]}, 0, 1]}},
+            "news_mentions": {"$sum": {"$cond": [{"$eq": ["$source_type", "news"]}, 1, 0]}},
+            "social_reach": {"$sum": {"$cond": [
+                {"$eq": ["$source_type", "news"]}, 0, {"$ifNull": ["$reach_estimate", 0]},
+            ]}},
+            "nonsocial_reach": {"$sum": {"$cond": [
+                {"$eq": ["$source_type", "news"]}, {"$ifNull": ["$reach_estimate", 0]}, 0,
+            ]}},
+        }
+
+        pipeline = [
+            {"$facet": {
+                "current": [{"$match": base_match_current}, {"$group": group_metrics}],
+                "previous": [{"$match": base_match_previous}, {"$group": group_metrics}],
+            }}
+        ]
+        try:
+            rows = await db["social_comments"].aggregate(pipeline).to_list(length=1)
+            facet = rows[0] if rows else {"current": [], "previous": []}
+            cur_rows = facet.get("current") or []
+            prev_rows = facet.get("previous") or []
+            cur = {**empty_metrics, **(cur_rows[0] if cur_rows else {})}
+            prev = {**empty_metrics, **(prev_rows[0] if prev_rows else {})}
+            # _id del $group viene en el dict — lo quitamos para no contaminar JSON
+            cur.pop("_id", None); prev.pop("_id", None)
+        except Exception:
+            cur = dict(empty_metrics)
+            prev = dict(empty_metrics)
+
+    # Presence score (latest) — query separada, barata
     presence_score = 0
     try:
-        from db import get_db
-        db = get_db()
         if db is not None:
             if candidate != "all":
                 doc = await db["presence_scores"].find_one(
@@ -1994,7 +2048,6 @@ async def social_overview(
                 if doc:
                     presence_score = doc.get("score", 0)
             else:
-                # Average presence score across all candidates
                 cursor = db["presence_scores"].aggregate([
                     {"$sort": {"date": -1}},
                     {"$group": {"_id": "$candidate_id", "score": {"$first": "$score"}}},

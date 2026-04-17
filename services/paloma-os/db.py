@@ -397,6 +397,25 @@ async def ensure_indexes() -> None:
         [("collected_at", DESCENDING)],
         name="collected_desc_social",
     )
+    # Compound: el dashboard de redes filtra collected_at + platform/source_type/
+    # entities/sentiment. Sin estos, Mongo caía a collected_desc_social y
+    # filtraba el resto en memoria.
+    await col.create_index(
+        [("collected_at", DESCENDING), ("platform", ASCENDING)],
+        name="collected_platform",
+    )
+    await col.create_index(
+        [("collected_at", DESCENDING), ("source_type", ASCENDING)],
+        name="collected_sourcetype",
+    )
+    await col.create_index(
+        [("collected_at", DESCENDING), ("entities", ASCENDING)],
+        name="collected_entities",
+    )
+    await col.create_index(
+        [("collected_at", DESCENDING), ("sentiment", ASCENDING)],
+        name="collected_sentiment",
+    )
 
     # --- Presence scores ---
     col = _db["presence_scores"]

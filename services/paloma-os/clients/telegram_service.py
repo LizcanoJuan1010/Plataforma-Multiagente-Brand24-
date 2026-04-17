@@ -115,15 +115,21 @@ _TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 
 
 async def _api_call(method: str, *, json: dict | None = None, data: dict | None = None,
-                    files: dict | None = None, timeout: float = 30.0) -> dict:
+                    files: dict | None = None, timeout: float = 30.0,
+                    token_override: str | None = None) -> dict:
     """
     Llamada a la API de Telegram con 1 retry en errores transitorios.
     Retorna el JSON de respuesta o un dict de error.
+
+    token_override: usar este token en vez del global (para multi-tenant, permite
+    enviar desde bots diferentes sin mutar el estado global). Si se provee pero
+    está vacío, devuelve 'skipped'.
     """
-    if not _is_configured():
+    token = token_override if token_override is not None else _bot_token
+    if not token:
         return {"status": "skipped", "reason": "Telegram bot no configurado"}
 
-    url = f"{_base_url()}/{method}"
+    url = f"https://api.telegram.org/bot{token}/{method}"
     client = _get_client()
 
     for attempt in range(2):  # max 1 retry
@@ -173,6 +179,7 @@ async def send_message(
     parse_mode: str = "HTML",
     disable_web_page_preview: bool = True,
     reply_markup: dict | None = None,
+    token_override: str | None = None,
 ) -> dict:
     """Envia un mensaje de texto a un chat de Telegram."""
     payload: dict = {
@@ -184,7 +191,7 @@ async def send_message(
     if reply_markup:
         payload["reply_markup"] = reply_markup
 
-    result = await _api_call("sendMessage", json=payload)
+    result = await _api_call("sendMessage", json=payload, token_override=token_override)
     if result.get("ok"):
         logger.debug(f"Mensaje enviado a {chat_id}")
         return {"ok": True, "message_id": result["result"]["message_id"]}
@@ -196,16 +203,47 @@ async def send_document(
     document_bytes: bytes,
     filename: str,
     caption: str = "",
+    token_override: str | None = None,
 ) -> dict:
     """Envia un documento (PDF, etc) a un chat de Telegram."""
     files = {"document": (filename, document_bytes)}
     form_data = {"chat_id": str(chat_id), "caption": caption[:1024], "parse_mode": "HTML"}
 
-    result = await _api_call("sendDocument", data=form_data, files=files)
+    result = await _api_call("sendDocument", data=form_data, files=files, token_override=token_override)
     if result.get("ok"):
         logger.debug(f"Documento '{filename}' enviado a {chat_id}")
         return {"ok": True, "message_id": result["result"]["message_id"]}
     return result
+
+
+async def list_connected_accounts() -> list[dict]:
+    """Lista todas las cuentas de Telegram 'connected' en platform_accounts.
+    Cada cuenta es {user_id, token, alert_chat_id}. Se usa para enviar briefs/
+    alertas en modo multi-tenant (cada bot manda a su propio alert_chat_id)."""
+    try:
+        from db import get_db
+        db = get_db()
+        if db is None:
+            return []
+        cursor = db["platform_accounts"].find(
+            {"platform": "telegram", "status": "connected"},
+            {"_id": 0, "user_id": 1, "config": 1},
+        )
+        out = []
+        async for doc in cursor:
+            cfg = doc.get("config", {}) or {}
+            token = cfg.get("bot_token", "")
+            chat_id = cfg.get("alert_chat_id", "")
+            if token and chat_id:
+                out.append({
+                    "user_id": doc.get("user_id", ""),
+                    "token": token,
+                    "alert_chat_id": chat_id,
+                })
+        return out
+    except Exception as e:
+        logger.warning(f"list_connected_accounts error: {e}")
+        return []
 
 
 async def get_bot_info() -> dict:
