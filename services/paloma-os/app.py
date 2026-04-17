@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -466,6 +467,42 @@ app.mount("/uploads", StaticFiles(directory=str(STATIC_DIR.parent / "uploads")),
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
+# ---- Helper: parse JSON query params con 400 en lugar de 500 (fix C8 audit) ----
+def _parse_json_query(name: str, raw: str, default):
+    """Parse un query string JSON; si es invalido retorna 400 con mensaje claro."""
+    if raw is None or raw == "" or raw == "[]" or raw == "{}":
+        return default
+    try:
+        return json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail=f"Parametro '{name}' no es JSON valido")
+
+
+# ---- Global exception handlers (fix C7 audit) ----
+# Antes multiples endpoints hacian `raise HTTPException(500, detail=str(e))`
+# lo que exponia stacktraces, paths internos, queries Mongo al cliente.
+# Ahora: Starlette HTTPException pasa tal cual (4xx intencionales); cualquier
+# Exception no manejada se loguea internamente con request_id y el cliente
+# recibe mensaje generico. Los endpoints pueden simplemente re-raise y
+# este handler se encarga.
+from uuid import uuid4 as _uuid4
+from starlette.exceptions import HTTPException as _StarletteHTTPException
+
+@app.exception_handler(_StarletteHTTPException)
+async def _http_exception_handler(request, exc):
+    # Respeta codigos 4xx con el detail intencional del endpoint
+    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request, exc):
+    rid = _uuid4().hex[:12]
+    logger.exception("Unhandled [%s] %s %s", rid, request.method, request.url.path)
+    return JSONResponse(
+        {"error": "Internal server error", "request_id": rid},
+        status_code=500,
+    )
+
+
 # ---- Routes ----
 
 from features.salud.router import router as salud_router
@@ -747,8 +784,8 @@ async def chat_stream(
     history: str = Query("[]"),
     file_ids: str = Query("[]"),
 ):
-    parsed_history = json.loads(history)
-    parsed_file_ids = json.loads(file_ids)
+    parsed_history = _parse_json_query("history", history, [])
+    parsed_file_ids = _parse_json_query("file_ids", file_ids, [])
 
     # Enriquecer mensaje con archivos adjuntos
     enriched_message = message
@@ -783,13 +820,13 @@ async def orchestrator_stream(
     generation_caps: str = Query("[]"),
 ):
     """Chat unificado: clasifica el intent y rutea al agente correcto."""
-    parsed_history = json.loads(history)
-    parsed_file_ids = json.loads(file_ids)
-    parsed_agent_divisions = json.loads(agent_divisions) if agent_divisions != "[]" else None
-    parsed_kb_filter = json.loads(kb_filter) if kb_filter != "[]" else None
-    parsed_roles = json.loads(roles_context) if roles_context != "[]" else None
-    parsed_rag_cats = json.loads(rag_categories) if rag_categories != "[]" else None
-    parsed_gen_caps = json.loads(generation_caps) if generation_caps != "[]" else None
+    parsed_history = _parse_json_query("history", history, [])
+    parsed_file_ids = _parse_json_query("file_ids", file_ids, [])
+    parsed_agent_divisions = _parse_json_query("agent_divisions", agent_divisions, None)
+    parsed_kb_filter = _parse_json_query("kb_filter", kb_filter, None)
+    parsed_roles = _parse_json_query("roles_context", roles_context, None)
+    parsed_rag_cats = _parse_json_query("rag_categories", rag_categories, None)
+    parsed_gen_caps = _parse_json_query("generation_caps", generation_caps, None)
 
     # Cargar contexto de archivos adjuntos
     file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
@@ -918,8 +955,8 @@ async def astrology_stream(
     tz: str = Query("America/Bogota"),
 ):
     """Chat astrologico: clasifica el intent y rutea al agente astrologico correcto."""
-    parsed_history = json.loads(history)
-    parsed_file_ids = json.loads(file_ids)
+    parsed_history = _parse_json_query("history", history, [])
+    parsed_file_ids = _parse_json_query("file_ids", file_ids, [])
 
     # Enrich message with device geolocation for astrology calculations
     enriched_message = message
@@ -3774,12 +3811,33 @@ async def video_characters_endpoint():
     return JSONResponse(characters)
 
 
+_REFIMG_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_REFIMG_FILE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}\.(png|jpe?g|webp|gif)$", re.IGNORECASE)
+
+
 @app.get("/api/video/reference-image/{slug}/{filename}")
 async def video_reference_image(slug: str, filename: str):
-    """Sirve una imagen de referencia de un personaje."""
-    img_path = REFERENCE_IMAGES_DIR / slug / filename
-    if not img_path.exists():
+    """Sirve una imagen de referencia de un personaje.
+
+    Hardened contra path traversal (fix C1 audit):
+    - slug/filename pasan por regex whitelist antes de usarse en filesystem.
+    - Path final se resuelve y se valida que este dentro de REFERENCE_IMAGES_DIR
+      (evita bypass con ..%2F, %00, symlinks, etc).
+    """
+    if not _REFIMG_SLUG_RE.match(slug) or not _REFIMG_FILE_RE.match(filename):
+        raise HTTPException(status_code=400, detail="Nombre invalido")
+
+    base = REFERENCE_IMAGES_DIR.resolve()
+    img_path = (base / slug / filename).resolve()
+
+    try:
+        img_path.relative_to(base)
+    except ValueError:
         raise HTTPException(status_code=404, detail="Imagen no encontrada")
+
+    if not img_path.is_file():
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+
     suffix = img_path.suffix.lower()
     media_types = {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
     return FileResponse(str(img_path), media_type=media_types.get(suffix, "image/jpeg"))
