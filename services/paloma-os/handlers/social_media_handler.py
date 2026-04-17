@@ -1584,10 +1584,10 @@ async def collect_social_mentions(
     if "twitter" in platforms and not mcp_twitter and not _twitter_api_io_available:
         ddg_platforms.append("twitter")
 
-    # YouTube: fallback si API Key no configurada
+    # YouTube: fallback si no hay keys activas en el manager de rotacion
     try:
-        from config import YOUTUBE_API_KEY as yt_key
-        if "youtube" in platforms and not yt_key:
+        from core.youtube_keys import get_active_youtube_key
+        if "youtube" in platforms and not get_active_youtube_key():
             ddg_platforms.append("youtube")
     except ImportError:
         if "youtube" in platforms:

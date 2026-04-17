@@ -150,32 +150,41 @@ async def _collect_twitter_official(candidate_id: str, username: str) -> list[di
 
 
 async def _collect_youtube_official(candidate_id: str, channel_id: str) -> list[dict]:
-    """Fetch recent videos from a candidate's YouTube channel."""
+    """Fetch recent videos from a candidate's YouTube channel.
+
+    Usa rotacion de keys (core/youtube_keys): si la primera se agota
+    (quotaExceeded), intenta con la siguiente sin interrumpir el ciclo.
+    """
     try:
-        from config import YOUTUBE_API_KEY
-        if not YOUTUBE_API_KEY:
-            return []
-        from googleapiclient.discovery import build
+        from core.youtube_keys import execute_with_rotation, get_manager
     except ImportError:
+        return []
+    if not get_manager()._keys:
         return []
 
     loop = asyncio.get_running_loop()
     posts = []
 
     try:
-        yt = build("youtube", "v3", developerKey=YOUTUBE_API_KEY)
+        published_after = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        # Get recent videos from channel
-        request = yt.search().list(
-            part="snippet",
-            channelId=channel_id,
-            order="date",
-            maxResults=10,
-            type="video",
-            # YouTube rechaza nanoseconds — truncamos a segundos y forzamos formato Z
-            publishedAfter=(datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        def _do_search(yt):
+            return yt.search().list(
+                part="snippet",
+                channelId=channel_id,
+                order="date",
+                maxResults=10,
+                type="video",
+                publishedAfter=published_after,
+            ).execute()
+
+        response = await loop.run_in_executor(
+            None,
+            lambda: execute_with_rotation(_do_search),
         )
-        response = await loop.run_in_executor(None, request.execute)
+        if response is None:
+            # Todas las keys agotadas; no logueamos por canal para no spam
+            return []
 
         video_ids = [
             item["id"]["videoId"]
@@ -186,12 +195,19 @@ async def _collect_youtube_official(candidate_id: str, channel_id: str) -> list[
         if not video_ids:
             return []
 
-        # Get video statistics
-        stats_request = yt.videos().list(
-            part="statistics,snippet",
-            id=",".join(video_ids),
+        # Get video statistics (tambien con rotacion)
+        def _do_stats(yt):
+            return yt.videos().list(
+                part="statistics,snippet",
+                id=",".join(video_ids),
+            ).execute()
+
+        stats_response = await loop.run_in_executor(
+            None,
+            lambda: execute_with_rotation(_do_stats),
         )
-        stats_response = await loop.run_in_executor(None, stats_request.execute)
+        if stats_response is None:
+            return []
 
         for item in stats_response.get("items", []):
             vid = item["id"]

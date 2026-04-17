@@ -653,6 +653,19 @@ async def health_ready():
     return JSONResponse({"ready": _warmup_complete})
 
 
+@app.get("/api/health/youtube-keys")
+async def health_youtube_keys():
+    """Estado del pool de YouTube API keys (rotation manager).
+    Util para el equipo cuando se agote la cuota y quieran saber
+    cuantas keys quedan activas y cuando se recupera la siguiente.
+    """
+    try:
+        from core.youtube_keys import get_manager
+        return get_manager().status()
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
 @app.get("/api/health/workers")
 async def health_workers():
     """Returns status of background worker threads."""

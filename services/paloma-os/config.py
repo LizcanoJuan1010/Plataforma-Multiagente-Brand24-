@@ -82,6 +82,11 @@ TWSCRAPE_ACCOUNTS_FILE: str = os.getenv("TWSCRAPE_ACCOUNTS_FILE", str(BASE_DIR /
 TWSCRAPE_PROXY: str = os.getenv("TWSCRAPE_PROXY", "")  # ej: http://user:pass@proxy:port
 
 # YouTube Data API v3
+# Pool de keys (coma-separado) para rotacion automatica en caso de quotaExceeded.
+# Si esta vacio, el manager usa YOUTUBE_API_KEY singular como fallback.
+YOUTUBE_API_KEYS: list[str] = [
+    k.strip() for k in os.getenv("YOUTUBE_API_KEYS", "").split(",") if k.strip()
+]
 YOUTUBE_API_KEY: str = os.getenv("YOUTUBE_API_KEY", "")
 YOUTUBE_CHANNEL_ID: str = os.getenv("YOUTUBE_CHANNEL_ID", "")
 YOUTUBE_MONITOR_CHANNELS: list[str] = [

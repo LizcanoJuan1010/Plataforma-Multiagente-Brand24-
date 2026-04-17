@@ -84,3 +84,4 @@ services/paloma-os/monitor_data/
 services/paloma-os/.venv/
 frontend/.env
 
+services/paloma-os/cache/

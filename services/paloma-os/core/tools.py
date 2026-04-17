@@ -3238,24 +3238,54 @@ async def _social_get_stats(arguments: dict) -> str:
 
 # ---- YouTube Tool Implementations ----
 
-_youtube_service = None
+_youtube_service_cache: dict = {}  # key -> client
 
 
 def _get_youtube_service():
-    """Lazy-init del servicio YouTube Data API v3 (lectura con API Key)."""
-    global _youtube_service
-    if _youtube_service is not None:
-        return _youtube_service
-    if not YOUTUBE_API_KEY:
+    """Retorna el cliente YouTube v3 con la key actualmente activa.
+
+    Usa el manager de rotacion (core/youtube_keys): si todas las keys estan
+    exhausted retorna None (caller muestra error limpio). Al cambiar la
+    key activa, el singleton se reemplaza automaticamente.
+    """
+    try:
+        from core.youtube_keys import get_active_youtube_key
+    except ImportError:
         return None
+    active = get_active_youtube_key()
+    if not active:
+        return None
+    client = _youtube_service_cache.get(active)
+    if client is not None:
+        return client
     try:
         from googleapiclient.discovery import build
-        _youtube_service = build("youtube", "v3", developerKey=YOUTUBE_API_KEY)
-        print("[YouTube] Servicio inicializado con API Key")
-        return _youtube_service
+        client = build("youtube", "v3", developerKey=active, cache_discovery=False)
+        _youtube_service_cache[active] = client
+        print(f"[YouTube] Servicio inicializado con API Key (rotation pool)")
+        return client
     except Exception as e:
         print(f"[YouTube] Error: {e}")
         return None
+
+
+def _execute_youtube_request(request, loop=None):
+    """Ejecuta un request YouTube ya construido; si recibe quotaExceeded
+    marca la key activa como exhausted y devuelve None. Caller maneja None.
+    """
+    try:
+        return request.execute()
+    except Exception as e:
+        try:
+            from core.youtube_keys import _is_quota_exceeded, mark_youtube_key_exhausted, get_active_youtube_key
+            if _is_quota_exceeded(e):
+                k = get_active_youtube_key()
+                if k:
+                    mark_youtube_key_exhausted(k)
+                return None
+        except ImportError:
+            pass
+        raise
 
 
 _youtube_auth_service = None

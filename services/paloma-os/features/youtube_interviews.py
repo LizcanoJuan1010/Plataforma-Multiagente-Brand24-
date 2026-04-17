@@ -45,25 +45,22 @@ class InterviewAnalyzer:
         Returns videos sorted by a combined relevance+recency score.
         """
         try:
-            from config import YOUTUBE_API_KEY
-            if not YOUTUBE_API_KEY:
-                logger.warning("[Interviews] No YOUTUBE_API_KEY configured")
-                return []
-            from googleapiclient.discovery import build
+            from core.youtube_keys import execute_with_rotation, get_manager
         except ImportError:
-            logger.error("[Interviews] google-api-python-client not installed")
+            logger.error("[Interviews] core.youtube_keys import failed")
+            return []
+        if not get_manager()._keys:
+            logger.warning("[Interviews] No YouTube keys configured")
             return []
 
         loop = asyncio.get_running_loop()
-        yt = build("youtube", "v3", developerKey=YOUTUBE_API_KEY)
 
-        # More search queries for broader coverage
+        # Reducido de 5 a 2 keywords: mayor cobertura con menor costo de cuota
+        # (cada search.list = 100 unidades). Cuando haya extension aprobada de
+        # Google, se pueden volver a subir a 5.
         queries = [
             f'"{candidate_name}" entrevista',
             f'"{candidate_name}" debate 2026',
-            f'"{candidate_name}" podcast',
-            f'"{candidate_name}" elecciones 2026',
-            f'"{candidate_name}" candidato',
         ]
 
         published_after = (
@@ -74,18 +71,29 @@ class InterviewAnalyzer:
         seen_ids: set[str] = set()
         videos: list[dict] = []
 
+        quota_exhausted = False
         for query in queries:
+            if quota_exhausted:
+                break  # Circuit breaker: no intentar mas queries si ya agotamos todas las keys
             try:
-                request = yt.search().list(
-                    part="snippet",
-                    q=query,
-                    order="relevance",
-                    maxResults=min(max_results, 15),
-                    type="video",
-                    publishedAfter=published_after,
-                    relevanceLanguage="es",
+                def _do_search(yt, q=query):
+                    return yt.search().list(
+                        part="snippet",
+                        q=q,
+                        order="relevance",
+                        maxResults=min(max_results, 15),
+                        type="video",
+                        publishedAfter=published_after,
+                        relevanceLanguage="es",
+                    ).execute()
+
+                response = await loop.run_in_executor(
+                    None, lambda: execute_with_rotation(_do_search)
                 )
-                response = await loop.run_in_executor(None, request.execute)
+                if response is None:
+                    quota_exhausted = True
+                    logger.warning(f"[Interviews] Todas las YT keys agotadas, skip resto de queries")
+                    break
 
                 for item in response.get("items", []):
                     vid = item.get("id", {}).get("videoId")
@@ -104,18 +112,24 @@ class InterviewAnalyzer:
             except Exception as e:
                 logger.error(f"[Interviews] Search error for '{query}': {e}")
 
-        # Enrich with stats (views, duration)
-        if videos:
+        # Enrich with stats (views, duration) con rotacion
+        if videos and not quota_exhausted:
             try:
-                # YouTube API allows max 50 IDs per call
                 for batch_start in range(0, len(videos), 50):
                     batch = videos[batch_start:batch_start + 50]
                     video_ids = [v["video_id"] for v in batch]
-                    stats_req = yt.videos().list(
-                        part="statistics,contentDetails",
-                        id=",".join(video_ids),
+
+                    def _do_stats(yt, ids=video_ids):
+                        return yt.videos().list(
+                            part="statistics,contentDetails",
+                            id=",".join(ids),
+                        ).execute()
+
+                    stats_resp = await loop.run_in_executor(
+                        None, lambda: execute_with_rotation(_do_stats)
                     )
-                    stats_resp = await loop.run_in_executor(None, stats_req.execute)
+                    if stats_resp is None:
+                        break  # quota agotada, sin stats
                     stats_map = {it["id"]: it for it in stats_resp.get("items", [])}
                     for v in batch:
                         st = stats_map.get(v["video_id"], {})
