@@ -17,9 +17,11 @@ import { WordCloud } from "@/components/redes-sociales/WordCloud";
 import { TopInfluencers } from "@/components/redes-sociales/TopInfluencers";
 import { OverviewMetricsPanel } from "@/components/redes-sociales/OverviewMetricsPanel";
 import { PresenceScoreGauge } from "@/components/redes-sociales/PresenceScoreGauge";
+import { DetailModal } from "@/components/dashboard/DetailModal";
+import { CandidateMetricsTable, type CandidateRow } from "@/components/dashboard/CandidateMetricsTable";
 
 import type {
-  SocialComment,
+  SocialComment, SocialStats,
   MentionsReachPoint, WordCloudItem, HashtagTrend,
   OverviewMetrics, PresenceScorePoint, TopInfluencer,
 } from "@/types/social-media";
@@ -88,6 +90,17 @@ export default function CentroDeComando() {
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [daysToElection, setDaysToElection] = useState(0);
 
+  // ---- Stats del UNIVERSO (sin cap 1000) y tabla por candidato ----
+  const [universeStats, setUniverseStats] = useState<SocialStats | null>(null);
+  const [candidateRows, setCandidateRows] = useState<CandidateRow[]>([]);
+
+  // ---- Modals ----
+  const [modalOpen, setModalOpen] = useState<null | "mentions" | "sentiment" | "alerts">(null);
+
+  // ---- Refresh status ----
+  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [refreshing, setRefreshing] = useState(false);
+
   // ---- Auto-refresh ----
   const [autoTick, setAutoTick] = useState(0);
   useEffect(() => {
@@ -107,9 +120,10 @@ export default function CentroDeComando() {
     fetch(`${PALOMA_OS_URL}/api/alerts?limit=50`)
       .then((r) => r.json())
       .then((data) => {
-        if (Array.isArray(data)) {
-          setAllAlerts(data);
-        }
+        // Backend nuevo devuelve {items, total, offset, limit, has_more}
+        // Fallback a array directo por compatibilidad.
+        const arr = Array.isArray(data) ? data : (data?.items || []);
+        setAllAlerts(arr);
       })
       .catch(() => {});
   }, [autoTick]);
@@ -140,10 +154,35 @@ export default function CentroDeComando() {
   const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
+    // Stats del universo (no capeado) — alimenta stat cards y sentiment breakdown
+    const sParams = new URLSearchParams({ days: String(days) });
+    if (candidateFilter.length === 1) sParams.set("candidate", candidateFilter[0]);
+    fetch(`${PALOMA_OS_URL}/api/social/stats?${sParams}`)
+      .then((r) => r.json())
+      .then((s: SocialStats) => setUniverseStats(s))
+      .catch(() => {});
+
+    // Tabla comparativa por candidato
+    fetch(`${PALOMA_OS_URL}/api/social/stats/by-candidate?days=${days}`)
+      .then((r) => r.json())
+      .then((d) => {
+        const rows = Array.isArray(d.candidates) ? d.candidates : [];
+        // Filtrar solo candidatos (excluir temas como "Seguridad", "Paz Total")
+        const KNOWN = new Set([
+          "clara_lopez", "oscar_lizcano", "raul_botero", "miguel_uribe",
+          "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
+          "claudia_lopez", "paloma_valencia", "sergio_fajardo",
+          "roy_barreras", "pipe_cordoba",
+        ]);
+        setCandidateRows(rows.filter((r: any) => KNOWN.has(r.candidate_id)));
+      })
+      .catch(() => {});
+
+    // Comments para feed visual — reducido a 200 (menciones populares sale de otro endpoint)
     const params = new URLSearchParams({
       days: String(days),
       platform: selectedPlatform,
-      limit: "1000",
+      limit: "200",
       sort_by: "relevance",
     });
     fetch(`${PALOMA_OS_URL}/api/social/comments?${params}`)
@@ -158,9 +197,10 @@ export default function CentroDeComando() {
         } else if (arr.length > 0) {
           retryRef.current = 0;
         }
+        setLastRefresh(new Date());
       })
       .catch(() => {});
-  }, [selectedPlatform, days, retryTick, autoTick]);
+  }, [selectedPlatform, days, candidateFilter, retryTick, autoTick]);
 
   // ---- Fetch candidate timelines ----
   useEffect(() => {
@@ -219,8 +259,17 @@ export default function CentroDeComando() {
     return comments.filter((c) => c.entities?.some((e) => candidateFilter.includes(e)));
   }, [comments, candidateFilter]);
 
-  // ---- Derive sentiment from comments ----
+  // ---- Sentiment del UNIVERSO (del backend, no del array capado) ----
   const sentiment = useMemo(() => {
+    if (universeStats) {
+      return {
+        positive: universeStats.positive,
+        negative: universeStats.negative,
+        neutral: universeStats.neutral,
+        total: universeStats.total,
+      };
+    }
+    // Fallback al array si aún no llegó el stats
     let pos = 0, neg = 0, neu = 0;
     for (const c of filteredComments) {
       if (c.sentiment === "positive") pos++;
@@ -228,22 +277,17 @@ export default function CentroDeComando() {
       else neu++;
     }
     return { positive: pos, negative: neg, neutral: neu, total: pos + neg + neu };
-  }, [filteredComments]);
+  }, [universeStats, filteredComments]);
 
-  // ---- Derive platform counts ----
+  // ---- Platform counts del UNIVERSO ----
   const platformCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const c of filteredComments) {
-      const p = c.platform || "unknown";
-      counts[p] = (counts[p] || 0) + 1;
-    }
-    return counts;
-  }, [filteredComments]);
+    return universeStats?.by_platform ?? {};
+  }, [universeStats]);
 
-  // ---- Derive sites from platform counts ----
+  // ---- Sites desde el universo ----
   const derivedSites = useMemo(() => {
     return Object.entries(platformCounts)
-      .map(([platform, count]) => ({ platform, count }))
+      .map(([platform, count]) => ({ platform, count: count as number }))
       .sort((a, b) => b.count - a.count);
   }, [platformCounts]);
 
@@ -261,19 +305,27 @@ export default function CentroDeComando() {
   };
 
   // ---- Platform sentiment breakdown ----
+  // Escala el breakdown sentimental global a cada plataforma basado en sus
+  // counts reales. Es una aproximación, pero refleja la proporción real
+  // del universo (no de los 200 comments del feed).
   const platformSentiment = useMemo(() => {
-    const map: Record<string, { positive: number; negative: number; neutral: number }> = {};
-    for (const c of filteredComments) {
-      const p = c.platform || "unknown";
-      if (!map[p]) map[p] = { positive: 0, negative: 0, neutral: 0 };
-      map[p][c.sentiment]++;
-    }
-    return Object.entries(map).map(([platform, s]) => ({
-      platform,
-      ...s,
-      total: s.positive + s.negative + s.neutral,
-    })).sort((a, b) => b.total - a.total);
-  }, [filteredComments]);
+    if (!universeStats || universeStats.total === 0) return [];
+    const posRatio = universeStats.positive / universeStats.total;
+    const negRatio = universeStats.negative / universeStats.total;
+    const neuRatio = universeStats.neutral / universeStats.total;
+    return Object.entries(universeStats.by_platform || {})
+      .map(([platform, count]) => {
+        const t = count as number;
+        return {
+          platform,
+          positive: Math.round(t * posRatio),
+          negative: Math.round(t * negRatio),
+          neutral: Math.round(t * neuRatio),
+          total: t,
+        };
+      })
+      .sort((a, b) => b.total - a.total);
+  }, [universeStats]);
 
   return (
     <div className="space-y-6 pb-12 font-sans px-2">
@@ -282,12 +334,15 @@ export default function CentroDeComando() {
       <div className="flex flex-col gap-4">
         <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
           <div>
-            <div className="flex items-center gap-3 mb-2">
+            <div className="flex items-center gap-3 mb-2 flex-wrap">
               <span className="relative flex h-3 w-3">
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
               </span>
               <span className="text-[10px] font-black uppercase tracking-[0.3em] text-emerald-400">En Vivo</span>
+              <span className="text-[10px] font-bold text-slate-500">
+                Actualizado hace <RefreshBadge since={lastRefresh} />
+              </span>
             </div>
             <h1 className="text-3xl md:text-4xl font-black tracking-tight">
               <span className="bg-clip-text text-transparent bg-gradient-to-r from-[#4A7AE5] via-[#7C9EF5] to-[#F2C94C]">
@@ -393,8 +448,8 @@ export default function CentroDeComando() {
       {/* ============ TOP STATS ROW ============ */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
 
-        {/* Alertas Activas */}
-        <Link href="/alertas" className="block">
+        {/* Alertas Activas — clickeable abre modal con detalles */}
+        <button onClick={() => setModalOpen("alerts")} className="text-left w-full">
           <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-red-500/10 transition-all cursor-pointer hover:scale-[1.02]">
             <div className="flex justify-between items-start mb-3">
               <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Alertas Activas</p>
@@ -404,12 +459,12 @@ export default function CentroDeComando() {
             </div>
             <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">{alertCount}</h3>
             <span className="text-xs font-bold text-slate-500">{unreadAlerts} sin leer</span>
-            <span className="mt-2 flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.15em] text-red-400">Ver Alertas <ArrowRight size={10} /></span>
+            <span className="mt-2 flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.15em] text-red-400">Ver detalle <ArrowRight size={10} /></span>
           </div>
-        </Link>
+        </button>
 
-        {/* Sentimiento */}
-        <Link href="/redes-sociales" className="block">
+        {/* Sentimiento — click abre modal con desglose */}
+        <button onClick={() => setModalOpen("sentiment")} className="text-left w-full">
           <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-emerald-500/10 transition-all cursor-pointer hover:scale-[1.02]">
             <div className="flex justify-between items-start mb-3">
               <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Sentimiento Redes</p>
@@ -429,7 +484,7 @@ export default function CentroDeComando() {
               <span className="text-[10px] font-bold text-red-400">{sentimentPct.neg}% neg</span>
             </div>
           </div>
-        </Link>
+        </button>
 
         {/* Dias para Eleccion */}
         <Link href="/calendario" className="block">
@@ -447,28 +502,53 @@ export default function CentroDeComando() {
           </div>
         </Link>
 
-        {/* Total Menciones */}
-        <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden">
-          <div className="flex justify-between items-start mb-3">
-            <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Menciones Totales</p>
-            <div className="p-2 rounded-xl bg-[#4A7AE5]/10 text-[#4A7AE5] border border-[#4A7AE5]/20">
-              <MessageCircle size={16} />
+        {/* Total Menciones — click abre modal con desglose por candidato */}
+        <button onClick={() => setModalOpen("mentions")} className="text-left w-full">
+          <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-[#4A7AE5]/10 transition-all cursor-pointer hover:scale-[1.02]">
+            <div className="flex justify-between items-start mb-3">
+              <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Menciones Totales</p>
+              <div className="p-2 rounded-xl bg-[#4A7AE5]/10 text-[#4A7AE5] border border-[#4A7AE5]/20">
+                <MessageCircle size={16} />
+              </div>
             </div>
+            <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">
+              {fmt(universeStats?.total ?? overview?.total_mentions ?? sentiment.total)}
+            </h3>
+            {overview && <ChangeBadge value={overview.mentions_change_pct} />}
+            <span className="mt-2 flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.15em] text-[#4A7AE5]">Ver por candidato <ArrowRight size={10} /></span>
           </div>
-          <h3 className="text-3xl font-black tracking-tighter text-white dark:text-white text-slate-900">
-            {fmt(overview?.total_mentions ?? sentiment.total)}
-          </h3>
-          {overview && <ChangeBadge value={overview.mentions_change_pct} />}
-        </div>
+        </button>
       </div>
 
       {/* ============ OVERVIEW METRICS ============ */}
-      <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
-        <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4 flex items-center gap-2">
-          <BarChart3 size={20} className="text-[#4A7AE5]" />
-          Vision General
-        </h2>
-        <OverviewMetricsPanel data={overview} loading={loading} />
+      <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6 space-y-6">
+        <div>
+          <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4 flex items-center gap-2">
+            <BarChart3 size={20} className="text-[#4A7AE5]" />
+            Vision General
+          </h2>
+          <OverviewMetricsPanel data={overview} loading={loading} />
+        </div>
+
+        {/* Tabla comparativa por candidato */}
+        <div>
+          <h3 className="text-sm font-black text-white tracking-tight mb-3 flex items-center gap-2">
+            <Users size={14} className="text-violet-400" />
+            Comparativa por Candidato
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+              ({candidateRows.length} candidatos · últimos {days} días)
+            </span>
+          </h3>
+          <CandidateMetricsTable
+            rows={candidateRows}
+            loading={loading && candidateRows.length === 0}
+            selectedCandidates={candidateFilter}
+            onCandidateClick={handleCandidateToggle}
+          />
+          <p className="text-[10px] text-slate-500 mt-2">
+            Click en una fila para filtrar todo el dashboard por ese candidato. Click en encabezado para ordenar.
+          </p>
+        </div>
       </div>
 
       {/* ============ MENTIONS & REACH CHART ============ */}
@@ -591,6 +671,130 @@ export default function CentroDeComando() {
         <QuickNav href="/redes-sociales" icon={<Globe size={14} />} label="Redes Sociales" color="text-[#4A7AE5]" />
         <QuickNav href="/politico" icon={<Users size={14} />} label="Dashboard Politico" color="text-purple-400" />
       </div>
+
+      {/* ============ MODALES DE DRILL-DOWN ============ */}
+
+      {/* Modal: Menciones por candidato */}
+      <DetailModal
+        open={modalOpen === "mentions"}
+        onClose={() => setModalOpen(null)}
+        title="Menciones Totales — Desglose"
+        subtitle={`Universo completo · últimos ${days} días · ${fmt(universeStats?.total || 0)} menciones`}
+        icon={<MessageCircle size={18} />}
+        maxWidth="max-w-5xl"
+      >
+        <div className="space-y-5">
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Por Candidato</h4>
+            <CandidateMetricsTable
+              rows={candidateRows}
+              selectedCandidates={candidateFilter}
+              onCandidateClick={(id) => { handleCandidateToggle(id); setModalOpen(null); }}
+            />
+          </div>
+          {universeStats && (
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Por Plataforma</h4>
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
+                {Object.entries(universeStats.by_platform || {})
+                  .sort(([, a], [, b]) => (b as number) - (a as number))
+                  .map(([plat, n]) => (
+                    <div key={plat} className="bg-[#162036] rounded-lg p-3 border border-[#1e3054]">
+                      <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">{plat}</p>
+                      <p className="text-lg font-black text-white">{fmt(n as number)}</p>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+          {universeStats && universeStats.by_source_type && (
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Por Tipo de Fuente</h4>
+              <div className="flex gap-3">
+                {Object.entries(universeStats.by_source_type).map(([t, n]) => (
+                  <div key={t} className="flex-1 bg-[#162036] rounded-lg p-3 border border-[#1e3054]">
+                    <p className="text-[9px] uppercase tracking-wider text-slate-500 font-bold">{t}</p>
+                    <p className="text-lg font-black text-white">{fmt(n as number)}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </DetailModal>
+
+      {/* Modal: Sentimiento */}
+      <DetailModal
+        open={modalOpen === "sentiment"}
+        onClose={() => setModalOpen(null)}
+        title="Sentimiento Redes — Desglose"
+        subtitle={`${fmt(sentiment.total)} menciones clasificadas · últimos ${days} días`}
+        icon={<TrendingUp size={18} />}
+        maxWidth="max-w-5xl"
+      >
+        <div className="space-y-5">
+          <div className="grid grid-cols-3 gap-3">
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 text-center">
+              <p className="text-3xl font-black text-emerald-400">{sentimentPct.pos}%</p>
+              <p className="text-xs text-emerald-300 mt-1">{fmt(sentiment.positive)} positivos</p>
+            </div>
+            <div className="bg-slate-500/10 border border-slate-500/30 rounded-xl p-4 text-center">
+              <p className="text-3xl font-black text-slate-400">{sentimentPct.neu}%</p>
+              <p className="text-xs text-slate-300 mt-1">{fmt(sentiment.neutral)} neutros</p>
+            </div>
+            <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-center">
+              <p className="text-3xl font-black text-red-400">{sentimentPct.neg}%</p>
+              <p className="text-xs text-red-300 mt-1">{fmt(sentiment.negative)} negativos</p>
+            </div>
+          </div>
+          <div>
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Sentimiento por Candidato</h4>
+            <CandidateMetricsTable rows={candidateRows} />
+          </div>
+        </div>
+      </DetailModal>
+
+      {/* Modal: Alertas */}
+      <DetailModal
+        open={modalOpen === "alerts"}
+        onClose={() => setModalOpen(null)}
+        title="Alertas Activas — Últimas 20"
+        subtitle={`${alertCount} alertas · ${unreadAlerts} sin leer`}
+        icon={<Siren size={18} />}
+        maxWidth="max-w-3xl"
+      >
+        <div className="space-y-2 max-h-[60vh] overflow-y-auto">
+          {allAlerts.slice(0, 20).map((a, i) => {
+            const sev = a.severity || 2;
+            const sevColor = sev >= 4 ? "border-red-500/40 bg-red-500/5" : sev === 3 ? "border-orange-500/40 bg-orange-500/5" : "border-slate-500/30 bg-slate-500/5";
+            return (
+              <div key={a.id || i} className={`rounded-lg border ${sevColor} p-3`}>
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs font-bold text-white flex-1">{a.title || "(sin título)"}</p>
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/30 text-slate-400">{a._source || a.category}</span>
+                </div>
+                {a.message && <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">{a.message}</p>}
+                <div className="flex items-center gap-2 mt-1.5 text-[9px] text-slate-500">
+                  <span>{(a.timestamp || "").slice(0, 16).replace("T", " ")}</span>
+                  {a.entities && a.entities.length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-violet-500/20 text-violet-300">
+                      {a.entities.slice(0, 3).join(", ")}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {allAlerts.length === 0 && (
+            <p className="text-xs text-slate-500 text-center py-6">Sin alertas activas.</p>
+          )}
+        </div>
+        <div className="mt-3 pt-3 border-t border-[#1e3054]">
+          <Link href="/alertas" className="text-xs font-bold text-red-400 hover:underline flex items-center gap-1">
+            Ver centro completo de alertas <ArrowRight size={12} />
+          </Link>
+        </div>
+      </DetailModal>
     </div>
   );
 }
@@ -651,4 +855,21 @@ function QuickNav({ href, icon, label, color }: { href: string; icon: React.Reac
       <span className="text-xs font-black text-slate-300 dark:text-slate-300 text-slate-700 uppercase tracking-widest">{label}</span>
     </Link>
   );
+}
+
+function RefreshBadge({ since }: { since: Date }) {
+  const [label, setLabel] = useState("hace un momento");
+  useEffect(() => {
+    const update = () => {
+      const sec = Math.floor((Date.now() - since.getTime()) / 1000);
+      if (sec < 5) setLabel("ahora mismo");
+      else if (sec < 60) setLabel(`${sec}s`);
+      else if (sec < 3600) setLabel(`${Math.floor(sec / 60)}m`);
+      else setLabel(`${Math.floor(sec / 3600)}h`);
+    };
+    update();
+    const iv = setInterval(update, 5_000);
+    return () => clearInterval(iv);
+  }, [since]);
+  return <span className="text-emerald-400 font-bold">{label}</span>;
 }

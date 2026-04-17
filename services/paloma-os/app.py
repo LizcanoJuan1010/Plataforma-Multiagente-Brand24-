@@ -59,6 +59,7 @@ from storage.social_media_storage import (
     get_settings as sm_get_settings, update_settings as sm_update_settings,
     get_comments_async as sm_get_comments_async,
     get_comments_stats_async as sm_get_comments_stats_async,
+    get_stats_by_candidate_async as sm_get_stats_by_candidate_async,
     get_sentiment_history_async as sm_get_sentiment_async,
     get_pending_responses_async,
     get_response_audit_async,
@@ -77,7 +78,7 @@ from workers.scheduler import (
 )
 from workers.monitor import (
     monitor_loop, get_monitor_status, get_monitor_items,
-    get_monitor_alerts, monitor_alert_subscribers,
+    get_monitor_alerts, get_monitor_alerts_async, monitor_alert_subscribers,
 )
 from workers.fiscal_monitor import (
     fiscal_monitor_loop, get_fiscal_monitor_status,
@@ -243,7 +244,7 @@ async def warmup_caches():
     steps = [
         ("alerts", lambda: alerts_get_all(limit=100)),
         ("monitor_items", lambda: get_monitor_items(limit=50)),
-        ("monitor_alerts", lambda: get_monitor_alerts(limit=20)),
+        ("monitor_alerts", lambda: get_monitor_alerts_async(limit=20)),
         ("fiscal_stats", lambda: fiscal_get_stats_storage(hours=24)),
         ("fiscal_alerts", lambda: fiscal_get_alerts_storage(limit=20)),
         ("legal_stats", lambda: get_legal_stats()),
@@ -1403,6 +1404,29 @@ async def social_stats(
         news_source=news_source, candidate=candidate,
     )
     return JSONResponse(content=stats)
+
+
+@app.get("/api/social/stats/by-candidate")
+async def social_stats_by_candidate(days: int = Query(7, ge=1, le=365)):
+    """Stats por candidato para la tabla comparativa del dashboard.
+    Una query con $unwind + $group sobre entities → devuelve un row por candidato
+    con total, sentimientos, reach acumulado, engagement acumulado y top platform."""
+    rows = await sm_get_stats_by_candidate_async(days=days)
+    labels = {
+        "clara_lopez": "Clara López", "oscar_lizcano": "Óscar Lizcano",
+        "raul_botero": "Raúl Botero", "miguel_uribe": "Miguel Uribe",
+        "sondra_macollins": "Sondra Macollins", "ivan_cepeda": "Iván Cepeda",
+        "abelardo_espriella": "Abelardo de la Espriella", "claudia_lopez": "Claudia López",
+        "paloma_valencia": "Paloma Valencia", "sergio_fajardo": "Sergio Fajardo",
+        "roy_barreras": "Roy Barreras", "pipe_cordoba": "Pipe Córdoba",
+    }
+    for r in rows:
+        r["label"] = labels.get(r["candidate_id"], r["candidate_id"].replace("_", " ").title())
+    return JSONResponse({
+        "window_days": days,
+        "candidates": rows,
+        "total_candidates": len(rows),
+    })
 
 
 @app.get("/api/social/comments/stream")
@@ -3101,7 +3125,7 @@ async def monitor_items(limit: int = Query(50, ge=1, le=1000)):
 @app.get("/api/monitor/alerts/recent")
 async def monitor_alerts_recent(limit: int = Query(10, ge=1, le=1000)):
     """Alertas recientes del monitor (REST, no SSE)."""
-    return JSONResponse(content=get_monitor_alerts(limit=limit))
+    return JSONResponse(content=await get_monitor_alerts_async(limit=limit))
 
 
 @app.post("/api/monitor/_debug_inject_item")
@@ -3202,13 +3226,17 @@ async def monitor_alerts_stream():
 
     async def event_generator():
         try:
-            # Enviar alertas recientes al conectar
-            for alert in get_monitor_alerts(limit=10):
-                yield {"event": "alert", "data": json.dumps(alert)}
+            # Backfill reciente desde Mongo (antes leía un JSON inexistente)
+            try:
+                recent = await get_monitor_alerts_async(limit=20)
+            except Exception:
+                recent = get_monitor_alerts(limit=10)
+            for alert in reversed(recent):
+                yield {"event": "alert", "data": json.dumps(alert, default=str, ensure_ascii=False)}
             # Stream nuevas
             while True:
                 alert = await queue.get()
-                yield {"event": "alert", "data": json.dumps(alert)}
+                yield {"event": "alert", "data": json.dumps(alert, default=str, ensure_ascii=False)}
         except asyncio.CancelledError:
             pass
         finally:
@@ -4110,12 +4138,20 @@ async def analytics_summary_endpoint(days: int = Query(7, ge=1, le=365)):
 
 # ---- Alerts Endpoints ----
 
-@app.get("/api/alerts")
-async def api_get_alerts(limit: int = Query(50, ge=1, le=1000)):
-    """Obtiene alertas unificadas de todos los módulos: sistema, legal, fiscal, monitor."""
+async def _collect_alerts(
+    limit: int,
+    offset: int,
+    candidate: str,
+    category: str,
+    severity_min: int,
+    days: int,
+    unread_only: bool,
+) -> dict:
+    """Lógica pura reusable por endpoint y stats (sin Query wrappers)."""
+    from datetime import datetime, timezone, timedelta
+    from features.entity_extractor import extract_candidates
 
     def _normalize_severity(raw) -> int:
-        """Convierte severity a número 1-5."""
         if isinstance(raw, (int, float)) and raw > 0:
             return min(int(raw), 5)
         s = str(raw).lower()
@@ -4123,89 +4159,198 @@ async def api_get_alerts(limit: int = Query(50, ge=1, le=1000)):
                 "media": 3, "warning": 3, "medium": 3,
                 "info": 2, "low": 2, "baja": 1}.get(s, 2)
 
-    all_alerts = []
+    def _enrich_entities(alert: dict) -> dict:
+        """Fallback: si viene sin entities en origen, las infiere."""
+        if alert.get("entities"):
+            return alert
+        text = f"{alert.get('title', '')} {alert.get('message', '')}"
+        alert["entities"] = extract_candidates(text)
+        return alert
 
-    # 1. Alertas generales del sistema (MongoDB/JSON)
-    try:
-        system_alerts = await alerts_get_all(limit)
-        for a in system_alerts:
-            a["_source"] = "system"
-            a["severity"] = _normalize_severity(a.get("severity"))
-        all_alerts.extend(system_alerts)
-    except Exception:
-        pass
+    cutoff_ts = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
-    # 2. Alertas legales
-    try:
-        legal = await legal_get_alerts_async(limit=limit)
-        for a in legal:
-            all_alerts.append({
-                "id": a.get("id", ""),
-                "agent_id": "legal_agent",
-                "agent_name": "Monitor Jurídico",
-                "title": a.get("titulo", ""),
-                "message": a.get("descripcion", ""),
-                "severity": _normalize_severity(a.get("tipo", "info")),
-                "category": "legal",
-                "timestamp": a.get("fecha", ""),
-                "read": a.get("leida", False),
-                "source_name": a.get("fuente", ""),
-                "source_url": a.get("enlace", ""),
-                "_source": "legal",
-            })
-    except Exception:
-        pass
+    # Pedimos por fuente un múltiplo del limit para que el top-k mezcle bien.
+    # Si el usuario filtra por categoría, una sola fuente carga todo.
+    if category == "all":
+        per_source_limit = max((limit + offset) * 3, 300)
+    else:
+        per_source_limit = limit + offset
 
-    # 3. Alertas fiscales
-    try:
-        fiscal = await fiscal_get_alerts_async(days=7, limit=limit)
-        for a in fiscal:
-            all_alerts.append({
-                "id": a.get("id", ""),
-                "agent_id": "fiscal_control",
-                "agent_name": "Control Fiscal",
-                "title": a.get("title", a.get("titulo", "")),
-                "message": a.get("description", a.get("descripcion", "")),
-                "severity": _normalize_severity(a.get("severity", a.get("tipo", "info"))),
-                "category": "fiscal",
-                "timestamp": a.get("created_at", a.get("fecha", "")),
-                "read": a.get("read", False),
-                "source_name": a.get("entity", a.get("fuente", "")),
-                "_source": "fiscal",
-            })
-    except Exception:
-        pass
+    want = {"system", "legal", "fiscal", "monitor"} if category == "all" else {category}
+    all_alerts: list[dict] = []
 
-    # 4. Alertas del monitor proactivo
-    try:
-        monitor = get_monitor_alerts(limit=limit)
-        for a in monitor:
-            all_alerts.append({
-                "id": a.get("id", ""),
-                "agent_id": a.get("agent_id", "proactive_monitor"),
-                "agent_name": a.get("agent_name", "Monitor Proactivo"),
-                "title": a.get("title", ""),
-                "message": a.get("message", ""),
-                "severity": _normalize_severity(a.get("severity", "info")),
-                "category": a.get("category", "monitor"),
-                "timestamp": a.get("timestamp") or a.get("created_at", ""),
-                "read": a.get("read", False),
-                "source_type": a.get("source_type", ""),
-                "source_name": a.get("source_name", ""),
-                "source_url": a.get("source_url", ""),
-                "sentiment": a.get("sentiment", ""),
-                "sentiment_score": a.get("sentiment_score", 0),
-                "entities": a.get("entities", []),
-                "monitor_keywords": a.get("monitor_keywords", []),
-                "monitor_score": a.get("monitor_score", 0),
-                "_source": "monitor",
-            })
-    except Exception:
-        pass
+    # 1. Sistema
+    if "system" in want:
+        try:
+            system_alerts = await alerts_get_all(per_source_limit)
+            for a in system_alerts:
+                a["_source"] = "system"
+                a["severity"] = _normalize_severity(a.get("severity"))
+            all_alerts.extend(system_alerts)
+        except Exception as e:
+            logger.warning(f"[api_get_alerts] system fuente fallo: {e}")
 
-    # Ordenar por timestamp descendente y limitar
-    all_alerts.sort(key=lambda a: a.get("timestamp", ""), reverse=True)
-    return JSONResponse(content=all_alerts[:limit])
+    # 2. Legales
+    if "legal" in want:
+        try:
+            legal = await legal_get_alerts_async(limit=per_source_limit)
+            for a in legal:
+                all_alerts.append({
+                    "id": a.get("id", ""),
+                    "agent_id": "legal_agent",
+                    "agent_name": "Monitor Jurídico",
+                    "title": a.get("titulo", ""),
+                    "message": a.get("descripcion", ""),
+                    "severity": _normalize_severity(a.get("tipo", "info")),
+                    "category": "legal",
+                    "timestamp": a.get("fecha", ""),
+                    "read": a.get("leida", False),
+                    "source_name": a.get("fuente", ""),
+                    "source_url": a.get("enlace", ""),
+                    "entities": a.get("entities", []),
+                    "_source": "legal",
+                })
+        except Exception as e:
+            logger.warning(f"[api_get_alerts] legal fuente fallo: {e}")
+
+    # 3. Fiscales (ventana por días = la solicitada)
+    if "fiscal" in want:
+        try:
+            fiscal = await fiscal_get_alerts_async(days=days, limit=per_source_limit)
+            for a in fiscal:
+                all_alerts.append({
+                    "id": a.get("id", ""),
+                    "agent_id": "fiscal_control",
+                    "agent_name": "Control Fiscal",
+                    "title": a.get("title", a.get("titulo", "")),
+                    "message": a.get("description", a.get("descripcion", "")),
+                    "severity": _normalize_severity(a.get("severity", a.get("tipo", "info"))),
+                    "category": "fiscal",
+                    "timestamp": a.get("created_at", a.get("fecha", "")),
+                    "read": a.get("read", False),
+                    "source_name": a.get("entity", a.get("fuente", "")),
+                    "entities": a.get("entities", []),
+                    "_source": "fiscal",
+                })
+        except Exception as e:
+            logger.warning(f"[api_get_alerts] fiscal fuente fallo: {e}")
+
+    # 4. Monitor proactivo (Mongo primario via helper async)
+    if "monitor" in want:
+        try:
+            monitor = await get_monitor_alerts_async(limit=per_source_limit)
+            for a in monitor:
+                all_alerts.append({
+                    "id": a.get("id", ""),
+                    "agent_id": a.get("agent_id", "proactive_monitor"),
+                    "agent_name": a.get("agent_name", "Monitor Proactivo"),
+                    "title": a.get("title", ""),
+                    "message": a.get("message", ""),
+                    "severity": _normalize_severity(a.get("severity", "info")),
+                    "category": a.get("category", "monitor"),
+                    "timestamp": a.get("timestamp") or a.get("created_at", ""),
+                    "read": a.get("read", False),
+                    "source_type": a.get("source_type", ""),
+                    "source_name": a.get("source_name", ""),
+                    "source_url": a.get("source_url", ""),
+                    "sentiment": a.get("sentiment", ""),
+                    "sentiment_score": a.get("sentiment_score", 0),
+                    "entities": a.get("entities", []),
+                    "monitor_keywords": a.get("monitor_keywords", []),
+                    "monitor_score": a.get("monitor_score", 0),
+                    "_source": "monitor",
+                })
+        except Exception as e:
+            logger.warning(f"[api_get_alerts] monitor fuente fallo: {e}")
+
+    # 5. Enriquecer entities faltantes (fallback — el origen ya debe poblarlas)
+    for a in all_alerts:
+        _enrich_entities(a)
+
+    # 6. Filtros post-fetch
+    filtered = all_alerts
+    if severity_min > 1:
+        filtered = [a for a in filtered if (a.get("severity") or 0) >= severity_min]
+    if days < 365:
+        filtered = [a for a in filtered if (a.get("timestamp") or "") >= cutoff_ts]
+    if candidate != "all":
+        filtered = [a for a in filtered if candidate in (a.get("entities") or [])]
+    if unread_only:
+        filtered = [a for a in filtered if not a.get("read")]
+
+    filtered.sort(key=lambda a: a.get("timestamp", ""), reverse=True)
+    total = len(filtered)
+    page = filtered[offset: offset + limit]
+    return {
+        "items": page,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "has_more": (offset + len(page)) < total,
+    }
+
+
+@app.get("/api/alerts")
+async def api_get_alerts(
+    limit: int = Query(200, ge=1, le=5000),
+    offset: int = Query(0, ge=0, le=100000),
+    candidate: str = Query("all", description="slug de candidato o 'all'"),
+    category: str = Query("all", description="system|legal|fiscal|monitor|all"),
+    severity_min: int = Query(1, ge=1, le=5),
+    days: int = Query(30, ge=1, le=365, description="ventana de tiempo"),
+    unread_only: bool = Query(False),
+):
+    """Alertas unificadas (system+legal+fiscal+monitor). Ver _collect_alerts."""
+    payload = await _collect_alerts(
+        limit=limit, offset=offset, candidate=candidate, category=category,
+        severity_min=severity_min, days=days, unread_only=unread_only,
+    )
+    # jsonable_encoder convierte datetime, ObjectId, etc. a JSON-safe
+    from fastapi.encoders import jsonable_encoder
+    return JSONResponse(content=jsonable_encoder(payload))
+
+
+@app.get("/api/alerts/stats")
+async def api_get_alerts_stats(
+    days: int = Query(30, ge=1, le=365),
+    candidate: str = Query("all"),
+):
+    """Stats de alertas: total, unread, por categoría, por severidad, por candidato.
+    Solo contadores — nunca retorna los docs completos, por lo que es seguro
+    incluso si las alertas traen campos no serializables (datetime raw)."""
+    payload = await _collect_alerts(
+        limit=5000, offset=0, candidate="all", category="all",
+        severity_min=1, days=days, unread_only=False,
+    )
+    alerts = payload["items"] if isinstance(payload, dict) else payload
+
+    by_category: dict[str, int] = {}
+    by_severity: dict[int, int] = {}
+    by_candidate: dict[str, int] = {}
+    unread = 0
+    for a in alerts:
+        src = a.get("_source", "unknown")
+        by_category[src] = by_category.get(src, 0) + 1
+        sev = int(a.get("severity") or 0)
+        by_severity[sev] = by_severity.get(sev, 0) + 1
+        if not a.get("read"):
+            unread += 1
+        for ent in (a.get("entities") or []):
+            by_candidate[ent] = by_candidate.get(ent, 0) + 1
+
+    filtered_for_candidate = alerts
+    if candidate != "all":
+        filtered_for_candidate = [a for a in alerts if candidate in (a.get("entities") or [])]
+
+    return JSONResponse({
+        "window_days": days,
+        "total": len(alerts),
+        "total_filtered": len(filtered_for_candidate),
+        "unread": unread,
+        "by_category": by_category,
+        "by_severity": by_severity,
+        "by_candidate": by_candidate,
+    })
 
 
 @app.patch("/api/alerts/{alert_id}/read")

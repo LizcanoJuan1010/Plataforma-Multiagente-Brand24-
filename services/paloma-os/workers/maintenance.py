@@ -60,6 +60,7 @@ async def run_maintenance_cycle() -> dict:
         ("social_comments",     "collected_at", 180),
         ("alerts",              "timestamp", 90),
         ("fiscal_alerts",       "created_at", 180),
+        ("legal_alerts",        "fecha", 90),  # legal mete ~500/día → agresivo 90d
         ("influencer_scores",   "date", 180),
         ("presence_scores",     "date", 180),
         ("social_metrics_history", "timestamp", 180),
@@ -69,6 +70,32 @@ async def run_maintenance_cycle() -> dict:
         stats[col] = n
         if n > 0:
             logger.info(f"[Maintenance] {col}: purgados {n} docs > {days}d")
+
+    # Auto-mark-read: alertas legales/fiscales/monitor > 7 días como leídas
+    # para que el badge "sin leer" del dashboard sea util (antes siempre en miles).
+    try:
+        from db import get_db
+        from datetime import datetime, timezone, timedelta
+        db = get_db()
+        if db is not None:
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+            marked = 0
+            for col, field in [
+                ("monitor_alerts", "created_at"),
+                ("legal_alerts",   "fecha"),
+                ("fiscal_alerts",  "created_at"),
+                ("alerts",         "timestamp"),
+            ]:
+                r = await db[col].update_many(
+                    {field: {"$lt": cutoff}, "read": {"$ne": True}},
+                    {"$set": {"read": True, "leida": True}},
+                )
+                marked += r.modified_count
+            stats["_alerts_auto_read"] = marked
+            if marked > 0:
+                logger.info(f"[Maintenance] Auto-read alertas > 7d: {marked}")
+    except Exception as e:
+        logger.warning(f"[Maintenance] auto-read alertas fallo: {e}")
 
     # Rotar JSONs locales
     try:

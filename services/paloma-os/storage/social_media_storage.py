@@ -341,6 +341,68 @@ async def get_comments_async(
     return results[:fallback_limit] if limit > 0 else results
 
 
+async def get_stats_by_candidate_async(days: int = 7) -> list[dict]:
+    """Stats agregados por candidato para la tabla comparativa del dashboard.
+    Una sola query con $facet / $group por entity. Devuelve array con
+    {candidate_id, total, positive, negative, neutral, crisis, reach_total,
+     engagement_total, top_platform, pos_pct, neg_pct}."""
+    from datetime import datetime, timezone, timedelta
+    db = get_db()
+    if db is None:
+        return []
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    col = db["social_comments"]
+
+    pipeline = [
+        {"$match": {"collected_at": {"$gte": cutoff}, "entities": {"$ne": None, "$not": {"$size": 0}}}},
+        {"$unwind": "$entities"},
+        {"$group": {
+            "_id": "$entities",
+            "total":        {"$sum": 1},
+            "positive":     {"$sum": {"$cond": [{"$eq": ["$sentiment", "positive"]}, 1, 0]}},
+            "negative":     {"$sum": {"$cond": [{"$eq": ["$sentiment", "negative"]}, 1, 0]}},
+            "neutral":      {"$sum": {"$cond": [{"$eq": ["$sentiment", "neutral"]}, 1, 0]}},
+            "crisis":       {"$sum": {"$cond": [{"$eq": ["$is_crisis", True]}, 1, 0]}},
+            "reach_total":  {"$sum": {"$ifNull": ["$reach_estimate", 0]}},
+            "engagement_total": {"$sum": {"$ifNull": ["$engagement_score", 0]}},
+            "platforms":    {"$push": "$platform"},
+        }},
+        {"$sort": {"total": -1}},
+        {"$limit": 50},
+    ]
+    try:
+        rows = await col.aggregate(pipeline).to_list(length=50)
+    except Exception as e:
+        return []
+
+    result = []
+    for r in rows:
+        cand_id = r["_id"]
+        plats = r.get("platforms", []) or []
+        top_platform = max(set(plats), key=plats.count) if plats else ""
+        total = r.get("total", 0)
+        pos = r.get("positive", 0)
+        neg = r.get("negative", 0)
+        neu = r.get("neutral", 0)
+        result.append({
+            "candidate_id": cand_id,
+            "total": total,
+            "positive": pos,
+            "negative": neg,
+            "neutral": neu,
+            "pos_pct": round(pos / total * 100, 1) if total else 0,
+            "neg_pct": round(neg / total * 100, 1) if total else 0,
+            "neu_pct": round(neu / total * 100, 1) if total else 0,
+            "crisis": r.get("crisis", 0),
+            "reach_total": int(r.get("reach_total", 0) or 0),
+            "engagement_total": int(r.get("engagement_total", 0) or 0),
+            "top_platform": top_platform,
+            "platform_diversity": len(set(plats)),
+        })
+    return result
+
+
 async def get_comments_stats_async(
     days: int = 1,
     hours: int = 0,
