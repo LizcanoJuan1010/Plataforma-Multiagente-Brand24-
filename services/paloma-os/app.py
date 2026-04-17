@@ -3856,6 +3856,128 @@ async def video_reference_image(slug: str, filename: str):
     return FileResponse(str(img_path), media_type=media_types.get(suffix, "image/jpeg"))
 
 
+# ---- Character management (CRUD) ----
+
+class CreateCharacterRequest(BaseModel):
+    slug: str
+    name: str = ""
+    description: str = ""
+    party: str = ""
+
+
+@app.post("/api/video/characters")
+async def video_create_character(req: CreateCharacterRequest):
+    """Crea un nuevo personaje (folder + metadata.json).
+    El slug debe ser [A-Za-z0-9_-], unico. Despues se suben imagenes via
+    POST /api/video/characters/{slug}/images."""
+    if not _REFIMG_SLUG_RE.match(req.slug):
+        raise HTTPException(status_code=400, detail="Slug inválido. Usar [A-Za-z0-9_-] hasta 64 chars")
+    base = REFERENCE_IMAGES_DIR.resolve()
+    char_dir = (base / req.slug).resolve()
+    try:
+        char_dir.relative_to(base)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Slug inválido")
+    if char_dir.exists():
+        raise HTTPException(status_code=409, detail=f"Personaje '{req.slug}' ya existe")
+    char_dir.mkdir(parents=True, exist_ok=False)
+    meta = {
+        "display_name": req.name.strip() or req.slug.replace("_", " ").title(),
+        "description": req.description.strip(),
+        "party": req.party.strip(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    (char_dir / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return JSONResponse({
+        "slug": req.slug,
+        "name": meta["display_name"],
+        "image_count": 0,
+        "images": [],
+        "description": meta["description"],
+        "party": meta["party"],
+    }, status_code=201)
+
+
+@app.post("/api/video/characters/{slug}/images")
+async def video_upload_character_image(slug: str, file: UploadFile = File(...)):
+    """Sube una imagen al personaje. Acepta png/jpg/jpeg/webp/gif hasta 10MB."""
+    if not _REFIMG_SLUG_RE.match(slug):
+        raise HTTPException(status_code=400, detail="Slug inválido")
+    base = REFERENCE_IMAGES_DIR.resolve()
+    char_dir = (base / slug).resolve()
+    try:
+        char_dir.relative_to(base)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Slug inválido")
+    if not char_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Personaje '{slug}' no existe")
+
+    # Validación de extensión
+    orig_name = file.filename or "upload"
+    ext = Path(orig_name).suffix.lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        raise HTTPException(status_code=400, detail="Formato no soportado (png/jpg/webp/gif)")
+
+    # Leer con cap de tamaño (10MB)
+    content = await file.read()
+    if len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Imagen > 10MB")
+    if len(content) < 100:
+        raise HTTPException(status_code=400, detail="Archivo vacío")
+
+    # Nombrar secuencialmente (01, 02, ...) o agregar sufijo si ya existe
+    existing = sorted([p for p in char_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif")])
+    next_num = len(existing) + 1
+    out_name = f"{next_num:02d}{ext}"
+    out_path = char_dir / out_name
+    while out_path.exists():
+        next_num += 1
+        out_name = f"{next_num:02d}{ext}"
+        out_path = char_dir / out_name
+
+    out_path.write_bytes(content)
+    return JSONResponse({
+        "filename": out_name,
+        "url": f"/api/video/reference-image/{slug}/{out_name}",
+        "size_bytes": len(content),
+    }, status_code=201)
+
+
+@app.delete("/api/video/characters/{slug}/images/{filename}")
+async def video_delete_character_image(slug: str, filename: str):
+    """Borra una imagen del personaje."""
+    if not _REFIMG_SLUG_RE.match(slug) or not _REFIMG_FILE_RE.match(filename):
+        raise HTTPException(status_code=400, detail="Nombre inválido")
+    base = REFERENCE_IMAGES_DIR.resolve()
+    img_path = (base / slug / filename).resolve()
+    try:
+        img_path.relative_to(base)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Path inválido")
+    if not img_path.is_file():
+        raise HTTPException(status_code=404, detail="Imagen no encontrada")
+    img_path.unlink()
+    return JSONResponse({"deleted": filename})
+
+
+@app.delete("/api/video/characters/{slug}")
+async def video_delete_character(slug: str):
+    """Borra un personaje y todas sus imágenes."""
+    if not _REFIMG_SLUG_RE.match(slug):
+        raise HTTPException(status_code=400, detail="Slug inválido")
+    base = REFERENCE_IMAGES_DIR.resolve()
+    char_dir = (base / slug).resolve()
+    try:
+        char_dir.relative_to(base)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Slug inválido")
+    if not char_dir.exists():
+        raise HTTPException(status_code=404, detail="Personaje no existe")
+    import shutil
+    shutil.rmtree(char_dir)
+    return JSONResponse({"deleted": slug})
+
+
 @app.get("/api/video/camera-presets")
 async def video_camera_presets():
     return JSONResponse(hf_camera_presets())

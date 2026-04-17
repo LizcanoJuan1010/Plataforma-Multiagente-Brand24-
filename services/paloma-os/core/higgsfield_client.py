@@ -440,6 +440,10 @@ async def _poll_request(client: httpx.AsyncClient, request_id: str, on_progress:
 # ---- Reference Images Management ----
 
 def get_available_characters() -> list[dict]:
+    """Lista todos los personajes (folders) en REFERENCE_IMAGES_DIR.
+    Incluye los que no tienen imágenes aún (UX para 'crear nuevo'),
+    excepto si no tienen metadata.json (carpetas huérfanas de tests).
+    """
     characters = []
     if not REFERENCE_IMAGES_DIR.exists():
         return characters
@@ -447,16 +451,18 @@ def get_available_characters() -> list[dict]:
     for person_dir in sorted(REFERENCE_IMAGES_DIR.iterdir()):
         if not person_dir.is_dir():
             continue
-        images = sorted([str(f) for f in person_dir.iterdir() if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")])
-        if images:
-            meta_file = person_dir / "metadata.json"
-            metadata = {}
-            if meta_file.exists():
-                try:
-                    metadata = json.loads(meta_file.read_text(encoding="utf-8"))
-                except Exception:
-                    pass
+        images = sorted([str(f) for f in person_dir.iterdir() if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".gif")])
+        meta_file = person_dir / "metadata.json"
+        metadata = {}
+        if meta_file.exists():
+            try:
+                metadata = json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
 
+        # Incluir si tiene al menos 1 imagen O si tiene metadata (creado via API).
+        # Los dirs huérfanos sin imágenes ni metadata los ignoramos.
+        if images or metadata:
             characters.append({
                 "name": metadata.get("display_name", person_dir.name.replace("_", " ").title()),
                 "slug": person_dir.name,
