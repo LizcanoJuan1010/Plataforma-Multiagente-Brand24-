@@ -49,7 +49,7 @@ export default function EngagementPage() {
         `${PALOMA_OS_URL}/api/social/candidate-engagement/comparison?days=${days}&metric=${metric}`
       );
       const data = await res.json();
-      setComparisons(Array.isArray(data) ? data : data.comparisons || []);
+      setComparisons(Array.isArray(data) ? data : (data.candidates || data.comparisons || []));
     } catch (e) {
       console.error("Error fetching comparisons:", e);
     } finally {
@@ -74,7 +74,7 @@ export default function EngagementPage() {
           `${PALOMA_OS_URL}/api/social/candidate-engagement?candidate=${selectedCandidate}&days=${days}`
         );
         const data = await res.json();
-        setTimeline(Array.isArray(data) ? data : data.daily || []);
+        setTimeline(Array.isArray(data) ? data : (data.data || data.daily || []));
       } catch (e) {
         console.error("Error fetching timeline:", e);
       } finally {
