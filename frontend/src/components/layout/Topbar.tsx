@@ -83,10 +83,12 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
   const fetchAlerts = useCallback(async () => {
     try {
-      const res = await fetch(apiUrl("/api/alerts?limit=30"));
+      const res = await fetch(apiUrl("/api/alerts?limit=50&unread_only=true"));
       if (!res.ok) return;
       const data = await res.json();
-      const alertList: Alert[] = ((Array.isArray(data) ? data : data.alerts || []) as Record<string, unknown>[]).map((a) => ({
+      // Backend post-audit returns {items, total, has_more}; accept legacy shapes too.
+      const raw = Array.isArray(data) ? data : (data.items || data.alerts || []);
+      const alertList: Alert[] = (raw as Record<string, unknown>[]).map((a) => ({
         id: String(a.id || ""),
         agent_id: String(a.agent_id || a._source || ""),
         agent_name: String(a.agent_name || a.source_name || ""),

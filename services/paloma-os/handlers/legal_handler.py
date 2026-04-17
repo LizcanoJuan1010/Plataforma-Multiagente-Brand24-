@@ -340,6 +340,7 @@ def _is_opponent_action(text: str) -> bool:
 
 async def classify_and_store_items(items: list[dict]):
     """Classify items and store as alerts AND norms when applicable."""
+    from features.entity_extractor import extract_candidates
     for item in items:
         full_text = f"{item['titulo']} {item.get('descripcion', '')}"
         severity = _classify_severity(full_text)
@@ -351,6 +352,7 @@ async def classify_and_store_items(items: list[dict]):
             "fuente": item.get("fuente", ""),
             "enlace": item.get("enlace", ""),
             "es_accion_opositor": _is_opponent_action(full_text),
+            "entities": extract_candidates(full_text),
         })
 
         # Also save as a tracked norm if it looks like legislation/regulation

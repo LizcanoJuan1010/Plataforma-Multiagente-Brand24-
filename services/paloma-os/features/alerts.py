@@ -15,7 +15,9 @@ from db import get_db
 from event_bus import emit
 
 ALERTS_DIR = Path(__file__).resolve().parent / "alerts"
-MAX_ALERTS = 100
+# Tope del fallback JSON (solo local, no destructivo sobre MongoDB).
+# La retención real la gobierna el TTL index `ts_date_ttl` en `alerts`.
+MAX_ALERTS_JSON = 2000
 
 # In-memory cache (already sorted: newest first)
 _alerts_cache: list[dict] | None = None
@@ -49,7 +51,7 @@ def _load_alerts_json() -> list[dict]:
 
 def _save_alerts_json(alerts: list[dict]) -> None:
     global _alerts_cache, _unread_count
-    trimmed = alerts[:MAX_ALERTS]
+    trimmed = alerts[:MAX_ALERTS_JSON]
     path = _alerts_file()
     path.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
     path.chmod(0o644)
@@ -112,15 +114,13 @@ async def create_alert(
 
     db = get_db()
     if db is not None:
-        await db["alerts"].insert_one({**alert, "_id": alert["id"]})
-        # Trim: mantener solo las MAX_ALERTS mas recientes
-        count = await db["alerts"].count_documents({})
-        if count > MAX_ALERTS:
-            oldest = await db["alerts"].find(
-                {}, {"_id": 1}
-            ).sort("timestamp", 1).limit(count - MAX_ALERTS).to_list(None)
-            if oldest:
-                await db["alerts"].delete_many({"_id": {"$in": [d["_id"] for d in oldest]}})
+        # ts_date es campo Date BSON que alimenta el TTL index `ts_date_ttl`.
+        ts_raw = alert.get("timestamp")
+        try:
+            ts_dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00")) if ts_raw else datetime.now(timezone.utc)
+        except Exception:
+            ts_dt = datetime.now(timezone.utc)
+        await db["alerts"].insert_one({**alert, "_id": alert["id"], "ts_date": ts_dt})
     else:
         alerts = _load_alerts_json()
         alerts = [alert] + alerts

@@ -22,14 +22,28 @@ export function useMonitorAlerts(): UseMonitorAlertsReturn {
     const es = new EventSource(`${getSSEBaseUrl()}/api/monitor/alerts`);
     esRef.current = es;
 
-    es.addEventListener("monitor_alert", (e) => {
+    // También escuchamos "alert" porque el backend emite ambos event-names
+    // según el canal (monitor_alerts stream vs /api/monitor/alerts).
+    const handler = (e: MessageEvent) => {
       try {
         const alert: MonitorAlert = JSON.parse(e.data);
-        setAlerts((prev) => [alert, ...prev].slice(0, 100));
+        // Tope por edad (24h) en vez de corte duro a 100 — así no se pierden
+        // alertas nuevas que antes se descartaban al llegar a 100.
+        setAlerts((prev) => {
+          const now = Date.now();
+          const merged = [alert, ...prev];
+          const fresh = merged.filter(a => {
+            const ts = new Date(a.timestamp || "").getTime();
+            return !ts || now - ts < 24 * 60 * 60 * 1000;
+          });
+          return fresh.slice(0, 1000);
+        });
       } catch {
         /* ignore parse errors */
       }
-    });
+    };
+    es.addEventListener("monitor_alert", handler as EventListener);
+    es.addEventListener("alert", handler as EventListener);
 
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);

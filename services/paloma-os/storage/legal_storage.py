@@ -2,6 +2,7 @@
 PalomaOS - Legal Storage.
 MongoDB primary, JSON fallback si no hay conexion.
 """
+import hashlib
 import json
 import os
 import tempfile
@@ -65,27 +66,53 @@ def save_alert(alert: dict) -> dict:
     alert.setdefault("fecha", datetime.now(timezone.utc).isoformat())
     alert.setdefault("leida", False)
 
-    # JSON siempre
-    alerts = _load_json(ALERTS_FILE)
-    alerts.append(alert)
-    if len(alerts) > 500:
-        alerts = alerts[-500:]
-    _save_json(ALERTS_FILE, alerts)
+    # content_hash idempotente: evita 12k duplicados como los observados
+    # cuando el scraper re-ingesta las mismas noticias RSS.
+    raw = f"{alert.get('titulo','')}|{alert.get('enlace','')}".strip().lower()
+    alert.setdefault("content_hash", hashlib.sha1(raw.encode("utf-8")).hexdigest())
 
-    # MongoDB best-effort
+    # fecha_dt como BSON Date — alimenta TTL index `fecha_dt_ttl` (90d).
+    try:
+        fecha_dt = datetime.fromisoformat(alert["fecha"].replace("Z", "+00:00"))
+    except Exception:
+        fecha_dt = datetime.now(timezone.utc)
+
+    # JSON fallback (cuando no hay DB)
     db = get_db()
+    inserted = True
     if db is not None:
-        mongo_fire_and_forget(db[_COLLECTIONS["alerts"]].insert_one({**alert}))
+        # Upsert por content_hash — si existe ya, no duplica ni toca fecha.
+        to_store = {**alert, "fecha_dt": fecha_dt}
+        result = mongo_fire_and_forget(
+            db[_COLLECTIONS["alerts"]].update_one(
+                {"content_hash": alert["content_hash"]},
+                {"$setOnInsert": to_store},
+                upsert=True,
+            )
+        )
+        # mongo_fire_and_forget no bloquea; tratamos como "probablemente inserted"
+        # para dispatch. Si era duplicado, el dispatcher hace dedup por su lado.
+    else:
+        alerts = _load_json(ALERTS_FILE)
+        # Dedup local por content_hash
+        if any(a.get("content_hash") == alert["content_hash"] for a in alerts):
+            inserted = False
+        else:
+            alerts.append(alert)
+            if len(alerts) > 2000:
+                alerts = alerts[-2000:]
+            _save_json(ALERTS_FILE, alerts)
 
-    # Dispatch to Telegram via centralized queue (sync-safe)
-    from features.alert_dispatcher import enqueue_alert
-    enqueue_alert({
-        "title": alert.get("titulo", alert.get("title", "Alerta Legal")),
-        "message": str(alert.get("descripcion", alert.get("message", "")))[:500],
-        "severity": _map_legal_severity(alert.get("tipo", alert.get("severity", "info"))),
-        "category": "legal",
-        "timestamp": alert.get("fecha", ""),
-    })
+    if inserted:
+        # Dispatch to Telegram via centralized queue (sync-safe)
+        from features.alert_dispatcher import enqueue_alert
+        enqueue_alert({
+            "title": alert.get("titulo", alert.get("title", "Alerta Legal")),
+            "message": str(alert.get("descripcion", alert.get("message", "")))[:500],
+            "severity": _map_legal_severity(alert.get("tipo", alert.get("severity", "info"))),
+            "category": "legal",
+            "timestamp": alert.get("fecha", ""),
+        })
 
     return alert
 

@@ -165,21 +165,29 @@ export default function CentroDeAlertasPage() {
   const retryRef2 = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const offsetRef = useRef(0);
+  const PAGE_SIZE = 500;
+
   const fetchInitialAlerts = useRef(() => {
     Promise.all([
-      fetch(apiUrl("/api/alerts?limit=100")).then(r => r.json()).catch(() => []),
+      fetch(apiUrl(`/api/alerts?limit=${PAGE_SIZE}&offset=0&days=90`)).then(r => r.json()).catch(() => ({items: []})),
       fetch(apiUrl("/api/whatsapp/alerts/history")).then(r => r.json()).catch(() => []),
     ]).then(([alertsData, waHistory]) => {
-      const stored = alertsData.alerts || alertsData;
+      // Backend returns {items, total, has_more} after audit fix.
+      // Keep back-compat with legacy array shape.
+      const stored = alertsData?.items || alertsData?.alerts || alertsData;
       if (Array.isArray(stored) && stored.length > 0) {
         const mapped = stored.map(mapAlert);
         mapped.forEach((a: CrisisAlert) => seenKeysRef.current.add(alertKey(a)));
         setAlerts(mapped);
         prevAlertCountRef.current = mapped.length;
+        offsetRef.current = mapped.length;
       }
+      if (alertsData?.has_more) setHasMore(true);
       if (Array.isArray(waHistory)) waHistory.map(mapAlert).forEach((a: CrisisAlert) => addAlertIfNew(a));
 
-      // Retry if empty (backend may still be warming up)
       const total = (Array.isArray(stored) ? stored.length : 0) + (Array.isArray(waHistory) ? waHistory.length : 0);
       if (total === 0 && retryRef2.current < 5) {
         const delay = 3000 * Math.pow(2, retryRef2.current);
@@ -188,6 +196,29 @@ export default function CentroDeAlertasPage() {
       }
     });
   });
+
+  async function loadMore() {
+    if (loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetch(apiUrl(`/api/alerts?limit=${PAGE_SIZE}&offset=${offsetRef.current}&days=90`)).then(r => r.json()).catch(() => ({items: []}));
+      const stored = data?.items || [];
+      if (Array.isArray(stored) && stored.length > 0) {
+        const mapped = stored.map(mapAlert);
+        const fresh = mapped.filter((a: CrisisAlert) => {
+          const key = alertKey(a);
+          if (seenKeysRef.current.has(key)) return false;
+          seenKeysRef.current.add(key);
+          return true;
+        });
+        setAlerts(prev => [...prev, ...fresh]);
+        offsetRef.current += mapped.length;
+      }
+      setHasMore(!!data?.has_more);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     fetchInitialAlerts.current();
@@ -795,6 +826,19 @@ export default function CentroDeAlertasPage() {
               </button>
             );
           })}
+
+          {/* Load more */}
+          {hasMore && filterCat === "all" && candidateFilter.length === 0 && (
+            <div className="p-4 text-center border-t border-gray-100 dark:border-[#1e3054]">
+              <button
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="px-4 py-2 rounded-lg text-xs font-bold bg-campaign-red/10 text-campaign-red hover:bg-campaign-red/20 disabled:opacity-50 transition-colors"
+              >
+                {loadingMore ? "Cargando..." : `Cargar ${PAGE_SIZE} más`}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

@@ -166,8 +166,42 @@ def get_monitor_items(limit: int = 50) -> list[dict]:
 
 
 def get_monitor_alerts(limit: int = 20) -> list[dict]:
+    """Lectura sync — solo JSON fallback. Para Mongo usar get_monitor_alerts_async."""
     alerts = _load_json(ALERTS_FILE)
     return sorted(alerts, key=lambda x: x.get("created_at", ""), reverse=True)[:limit]
+
+
+async def get_monitor_alerts_async(
+    limit: int = 20,
+    category: str | None = None,
+    candidate: str | None = None,
+    severity_min: int | None = None,
+) -> list[dict]:
+    """Mongo primary, JSON fallback. Usado por /api/alerts y streams.
+    La sync `get_monitor_alerts` quedó como fallback porque leía un JSON
+    que no existe en prod y dejaba el mix de alertas sin fuente monitor."""
+    try:
+        _db = get_db()
+        if _db is not None:
+            query: dict = {}
+            if category:
+                query["category"] = category
+            if candidate:
+                query["entities"] = candidate
+            if severity_min and severity_min > 1:
+                sev_map = {5:["critical","critica"], 4:["alta","high"], 3:["media","warning","medium"]}
+                levels = []
+                for k, v in sev_map.items():
+                    if k >= severity_min:
+                        levels.extend(v)
+                if levels:
+                    query["severity"] = {"$in": levels}
+            cursor = _db["monitor_alerts"].find(query, {"_id": 0}).sort("created_at", -1).limit(limit)
+            return await cursor.to_list(length=limit)
+    except Exception as e:
+        logger.warning(f"[Monitor] get_monitor_alerts_async Mongo fallo: {e}")
+    # Fallback JSON
+    return get_monitor_alerts(limit)
 
 
 def _save_item(item: dict) -> bool:
@@ -292,6 +326,29 @@ def _classify_alert_sentiment(alert: dict) -> dict:
 
 def _save_alert(alert: dict):
     alert = _classify_alert_sentiment(alert)
+
+    # entities: poblar en origen para que el filtro por candidato
+    # del dashboard NO dependa de regex post-hoc.
+    if not alert.get("entities"):
+        try:
+            from features.entity_extractor import extract_candidates
+            alert["entities"] = extract_candidates(
+                f"{alert.get('title', '')} {alert.get('message', '')}"
+            )
+        except Exception:
+            alert["entities"] = []
+
+    # created_at_dt: BSON Date para TTL index `created_at_dt_ttl`.
+    try:
+        from datetime import datetime, timezone
+        ca = alert.get("created_at")
+        alert["created_at_dt"] = (
+            datetime.fromisoformat(ca.replace("Z", "+00:00"))
+            if ca else datetime.now(timezone.utc)
+        )
+    except Exception:
+        from datetime import datetime, timezone
+        alert["created_at_dt"] = datetime.now(timezone.utc)
 
     # Mongo primary: usar mongo_fire_and_forget para manejar cross-loop gracefully.
     # Si estamos en un loop donde el cliente no esta atado, el helper loggea y
