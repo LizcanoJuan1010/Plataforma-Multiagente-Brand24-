@@ -132,7 +132,11 @@ services:
     deploy:
       resources:
         limits:
-          memory: 3072M
+          # Bajamos de 3GB a 2.5GB: el host es 3.8GB y el global_oom mataba uvicorn
+          # cuando paloma-os + mongo + otros saturaban la RAM. Con 2.5GB el
+          # container OOM-saldra antes que el host, y el supervisor lo recupera.
+          # Uso típico actual: ~1.6GB → 900MB de margen es suficiente.
+          memory: 2560M
         reservations:
           memory: 1536M
 

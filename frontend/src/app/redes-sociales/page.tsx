@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, RefreshCw, Users } from "lucide-react";
 import {
   SentimentDonut, PlatformBar, PlatformRingsGrid,
@@ -36,6 +37,7 @@ const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 // ALL_CANDIDATE_IDS imported from CandidateSelector
 
 export default function RedesSocialesDashboard() {
+  const router = useRouter();
   const { comments: streamComments, connected } = useSocialMediaStream();
   const [storedComments, setStoredComments] = useState<SocialComment[]>([]);
   const [pendingCount, setPendingCount] = useState(0);
@@ -322,6 +324,24 @@ export default function RedesSocialesDashboard() {
     );
   }, []);
 
+  // ---- Drill-down helper → /redes-sociales/menciones ----
+  const drillToMenciones = useCallback(
+    (extras: Record<string, string | undefined>) => {
+      const usp = new URLSearchParams();
+      usp.set("days", String(days));
+      if (selectedPlatform !== "all") usp.set("platform", selectedPlatform);
+      if (candidateFilter.length === 1) usp.set("candidate", candidateFilter[0]);
+      if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
+        usp.set("news_source", selectedNewspaper);
+      }
+      for (const [k, v] of Object.entries(extras)) {
+        if (v) usp.set(k, v);
+      }
+      router.push(`/redes-sociales/menciones?${usp.toString()}`);
+    },
+    [router, days, selectedPlatform, candidateFilter, effectiveSourceType, selectedNewspaper]
+  );
+
 
   const handleCollect = async () => {
     setCollecting(true);
@@ -514,7 +534,12 @@ export default function RedesSocialesDashboard() {
               }
             </h3>
           </div>
-          <SentimentDonut positive={posDisplay} negative={negDisplay} neutral={neuDisplay} />
+          <SentimentDonut
+            positive={posDisplay}
+            negative={negDisplay}
+            neutral={neuDisplay}
+            onSliceClick={(sent) => drillToMenciones({ sentiment: sent })}
+          />
           <div className="grid grid-cols-3 gap-2 mt-4">
             {[
               { label: "Positivo", value: posDisplay, color: "#10B981" },
@@ -543,7 +568,12 @@ export default function RedesSocialesDashboard() {
               Por Plataforma
             </h3>
           </div>
-          <PlatformBar data={platformData} />
+          <PlatformBar
+            data={platformData}
+            onBarClick={(platform, sent) =>
+              drillToMenciones({ platform: platform.toLowerCase(), sentiment: sent })
+            }
+          />
         </div>
       </div>
 
@@ -562,7 +592,11 @@ export default function RedesSocialesDashboard() {
 
       {/* Ranking del Dia + Google Trends */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <CandidateRankingGrid comments={allCommentsRaw} candidates={candidates} />
+        <CandidateRankingGrid
+          comments={allCommentsRaw}
+          candidates={candidates}
+          onCandidateClick={(id) => setCandidateFilter([id])}
+        />
         <GoogleTrendsRanking />
       </div>
 
@@ -597,12 +631,21 @@ export default function RedesSocialesDashboard() {
       <PartySentimentSection comments={allCommentsRaw} />
 
       {/* Mentions & Reach chart (Brand24 style) */}
-      <MentionsReachChart data={mentionsReach} />
+      <MentionsReachChart
+        data={mentionsReach}
+        onPointClick={(pt) => drillToMenciones({ date: pt.date?.slice(0, 10) })}
+      />
 
       {/* Word Cloud + Trending Hashtags */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <WordCloud words={wordCloudData} />
-        <TrendingHashtags hashtags={hashtagsData} />
+        <WordCloud
+          words={wordCloudData}
+          onWordClick={(word) => drillToMenciones({ q: word })}
+        />
+        <TrendingHashtags
+          hashtags={hashtagsData}
+          onHashtagClick={(h) => drillToMenciones({ hashtag: h.replace(/^#/, "") })}
+        />
       </div>
 
       {/* Top Positive / Negative comments */}

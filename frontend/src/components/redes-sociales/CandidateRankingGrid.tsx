@@ -21,6 +21,7 @@ interface CandidateStats {
 interface CandidateRankingGridProps {
   comments: SocialComment[];
   candidates: Record<string, string>;
+  onCandidateClick?: (candidateId: string) => void;
 }
 
 const CANDIDATE_PARTIES: Record<string, string> = {
@@ -43,7 +44,7 @@ const CANDIDATE_IDS = ALL_CANDIDATE_IDS;
 const RANK_ICONS = [Crown, Trophy, Medal];
 const RANK_MEDAL_COLORS = ["#F59E0B", "#94A3B8", "#CD7F32"];
 
-export function CandidateRankingGrid({ comments, candidates }: CandidateRankingGridProps) {
+export function CandidateRankingGrid({ comments, candidates, onCandidateClick }: CandidateRankingGridProps) {
   const stats = useMemo<CandidateStats[]>(() => {
     const map: Record<string, { pos: number; neg: number; neu: number; crisis: number }> = {};
 
@@ -121,14 +122,21 @@ export function CandidateRankingGrid({ comments, candidates }: CandidateRankingG
           const medalColor = RANK_MEDAL_COLORS[idx] || color;
           const netPositive = s.netScore >= 0;
 
+          const clickable = Boolean(onCandidateClick);
           return (
             <div
               key={s.id}
-              className={`relative flex items-center gap-4 rounded-2xl border p-4 transition-all duration-300 hover:shadow-md ${
+              onClick={clickable ? () => onCandidateClick?.(s.id) : undefined}
+              role={clickable ? "button" : undefined}
+              tabIndex={clickable ? 0 : undefined}
+              className={`relative flex items-center gap-4 rounded-2xl border p-4 transition-all duration-300 ${
+                clickable ? "cursor-pointer hover:shadow-lg hover:scale-[1.01]" : "hover:shadow-md"
+              } ${
                 isPaloma
                   ? "bg-gradient-to-r from-violet-500/10 via-purple-500/5 to-transparent border-violet-500/30 ring-1 ring-violet-500/20"
                   : "bg-gray-50/50 dark:bg-[#0f1729]/50 border-gray-100 dark:border-[#1e3054]"
               }`}
+              title={clickable ? `Ver menciones de ${s.label}` : undefined}
             >
               {/* Paloma badge */}
               {isPaloma && (

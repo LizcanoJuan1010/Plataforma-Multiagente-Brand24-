@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Users } from "lucide-react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Users, X } from "lucide-react";
 import { PlatformFilterBar } from "@/components/redes-sociales/PlatformFilterBar";
 import { SourceTypeFilter } from "@/components/redes-sociales/SourceTypeFilter";
 import { CandidateSelector, ALL_CANDIDATE_IDS, CANDIDATE_LABELS } from "@/components/redes-sociales/CandidateSelector";
@@ -19,34 +20,69 @@ const sentimentOptions = [
 ];
 
 export default function MencionesPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-slate-500 text-sm">Cargando…</div>}>
+      <MencionesPageInner />
+    </Suspense>
+  );
+}
+
+function MencionesPageInner() {
+  const searchParams = useSearchParams();
+  const initialPlatform = searchParams.get("platform") || "all";
+  const initialSentiment = searchParams.get("sentiment") || "all";
+  const initialDays = Number(searchParams.get("days")) || 7;
+  const initialCandidate = searchParams.get("candidate");
+  const initialHashtag = searchParams.get("hashtag") || "";
+  const initialQuery = searchParams.get("q") || "";
+  const initialAuthor = searchParams.get("author") || "";
+  const initialNewsSource = searchParams.get("news_source") || "all";
+  const initialDate = searchParams.get("date") || "";
+
   const { comments: streamComments } = useSocialMediaStream();
   const [storedComments, setStoredComments] = useState<SocialComment[]>([]);
-  const [selectedPlatform, setSelectedPlatform] = useState("all");
-  const [sentiment, setSentiment] = useState("all");
-  const [days, setDays] = useState(7);
+  const [selectedPlatform, setSelectedPlatform] = useState(initialPlatform);
+  const [sentiment, setSentiment] = useState(initialSentiment);
+  const [days, setDays] = useState(initialDays);
   const [sortBy, setSortBy] = useState<"relevance" | "recent">("relevance");
 
+  // Client-side free-text / hashtag / author / date filters (from URL or user)
+  const [textFilters, setTextFilters] = useState({
+    hashtag: initialHashtag,
+    q: initialQuery,
+    author: initialAuthor,
+    date: initialDate,
+  });
+
   // Source type / news filtering
-  const [sourceType, setSourceType] = useState<"all" | "social" | "news">("all");
-  const [selectedNewspaper, setSelectedNewspaper] = useState("all");
+  const [sourceType, setSourceType] = useState<"all" | "social" | "news">(
+    initialNewsSource !== "all" ? "news" : "all"
+  );
+  const [selectedNewspaper, setSelectedNewspaper] = useState(initialNewsSource);
   const [newspapers, setNewspapers] = useState<Record<string, number>>({});
 
   // Candidate / entity filter
   const [candidates, setCandidates] = useState<Record<string, string>>({});
-  const [selectedCandidates, setSelectedCandidates] = useState<string[]>([]);
+  const [selectedCandidates, setSelectedCandidates] = useState<string[]>(
+    initialCandidate ? [initialCandidate] : []
+  );
 
   // Derived effective source type
   const effectiveSourceType = selectedPlatform === "news" ? "news"
     : selectedPlatform !== "all" ? "social"
     : sourceType;
 
-  // Fetch comments
+  // Fetch comments. Con filtros client-side (hashtag/q/author/date) subimos
+  // el limit para que el filtro tenga suficientes candidatos a qué aplicar.
+  const hasClientFilter = Boolean(
+    textFilters.hashtag || textFilters.q || textFilters.author || textFilters.date
+  );
   useEffect(() => {
     const params = new URLSearchParams({
       days: String(days),
       platform: selectedPlatform,
       sentiment,
-      limit: "500",
+      limit: hasClientFilter ? "2000" : "500",
       sort_by: sortBy,
     });
     if (effectiveSourceType !== "all") params.set("source_type", effectiveSourceType);
@@ -57,7 +93,7 @@ export default function MencionesPage() {
       .then((r) => r.json())
       .then((data) => setStoredComments(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper, sortBy]);
+  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper, sortBy, hasClientFilter]);
 
   // Fetch candidates list (once)
   useEffect(() => {
@@ -87,6 +123,31 @@ export default function MencionesPage() {
   if (selectedCandidates.length > 0) {
     allComments = allComments.filter((c) =>
       c.entities?.some((e) => selectedCandidates.includes(e))
+    );
+  }
+
+  // Client-side hashtag / free-text / author / date filters (desde URL drilldown).
+  // El backend guarda hashtags en dos campos: `c.hashtags[]` (sin `#`) y/o en el
+  // texto (con `#`). Buscar en ambos para no perder matches.
+  if (textFilters.hashtag) {
+    const h = textFilters.hashtag.toLowerCase().replace(/^#/, "");
+    allComments = allComments.filter((c) => {
+      const inArr = (c.hashtags || []).some((t) => t.toLowerCase().replace(/^#/, "") === h);
+      const inText = (c.text || "").toLowerCase().includes(`#${h}`);
+      return inArr || inText;
+    });
+  }
+  if (textFilters.q) {
+    const q = textFilters.q.toLowerCase();
+    allComments = allComments.filter((c) => (c.text || "").toLowerCase().includes(q));
+  }
+  if (textFilters.author) {
+    const a = textFilters.author.toLowerCase().replace(/^@/, "");
+    allComments = allComments.filter((c) => (c.author || "").toLowerCase().includes(a));
+  }
+  if (textFilters.date) {
+    allComments = allComments.filter(
+      (c) => (c.timestamp || "").slice(0, 10) === textFilters.date
     );
   }
 
@@ -231,6 +292,45 @@ export default function MencionesPage() {
         })}
       </div>
 
+      {/* ── Filtros de drill-down (hashtag, texto, autor, fecha) ── */}
+      {(textFilters.hashtag || textFilters.q || textFilters.author || textFilters.date) && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3 bg-violet-500/10 border border-violet-500/30 rounded-xl">
+          <span className="text-[10px] font-black uppercase tracking-wider text-violet-400">
+            Filtros activos:
+          </span>
+          {textFilters.hashtag && (
+            <FilterPill
+              label={`#${textFilters.hashtag.replace(/^#/, "")}`}
+              onRemove={() => setTextFilters((t) => ({ ...t, hashtag: "" }))}
+            />
+          )}
+          {textFilters.q && (
+            <FilterPill
+              label={`"${textFilters.q}"`}
+              onRemove={() => setTextFilters((t) => ({ ...t, q: "" }))}
+            />
+          )}
+          {textFilters.author && (
+            <FilterPill
+              label={`@${textFilters.author.replace(/^@/, "")}`}
+              onRemove={() => setTextFilters((t) => ({ ...t, author: "" }))}
+            />
+          )}
+          {textFilters.date && (
+            <FilterPill
+              label={textFilters.date}
+              onRemove={() => setTextFilters((t) => ({ ...t, date: "" }))}
+            />
+          )}
+          <button
+            onClick={() => setTextFilters({ hashtag: "", q: "", author: "", date: "" })}
+            className="ml-auto text-[10px] font-bold text-violet-400 hover:underline"
+          >
+            Limpiar drill-down
+          </button>
+        </div>
+      )}
+
       {/* Sort toggle + Results count */}
       <div className="flex items-center gap-4">
         <div className="flex items-center gap-1 bg-gray-100 dark:bg-[#0f1729] rounded-lg p-0.5">
@@ -287,5 +387,20 @@ export default function MencionesPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function FilterPill({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-violet-500/20 border border-violet-500/40 text-[11px] font-bold text-violet-300">
+      {label}
+      <button
+        onClick={onRemove}
+        className="ml-0.5 p-0.5 rounded-full hover:bg-violet-500/30 transition-colors"
+        aria-label="Quitar filtro"
+      >
+        <X size={10} />
+      </button>
+    </span>
   );
 }

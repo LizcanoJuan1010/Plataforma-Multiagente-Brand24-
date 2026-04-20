@@ -5,6 +5,7 @@ Fallback: Resend SDK si SMTP no esta configurado.
 """
 import asyncio
 import smtplib
+import time
 import traceback
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -15,6 +16,33 @@ from config import (
     SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM_EMAIL,
     RESEND_API_KEY, RESEND_FROM_EMAIL,
 )
+
+# ---- Resend circuit breaker ----
+# Si el dominio del FROM no está verificado en Resend, los envíos fallan en
+# bloque y llenan los logs (374 errores/24h observados). Detectamos el primer
+# fallo de "domain not verified" y entramos en modo circuit-open por 1h:
+# durante ese tiempo, send via Resend devuelve {status:"skipped"} sin llamar
+# al API. Igual con rate-limit: respetamos un cool-down corto.
+_resend_circuit_open_until: float = 0.0
+_resend_circuit_reason: str = ""
+_resend_last_send_ts: float = 0.0
+_RESEND_DOMAIN_COOLDOWN = 3600  # 1h
+_RESEND_RATELIMIT_COOLDOWN = 30  # 30s
+_RESEND_MIN_INTERVAL = 0.25      # ≤4 req/s para evitar 429 (límite 5/s)
+
+
+def _resend_circuit_status() -> str | None:
+    """Devuelve la razón si el circuit está abierto, o None si OK."""
+    if time.time() < _resend_circuit_open_until:
+        return _resend_circuit_reason
+    return None
+
+
+def _open_resend_circuit(reason: str, cooldown: int):
+    global _resend_circuit_open_until, _resend_circuit_reason
+    _resend_circuit_open_until = time.time() + cooldown
+    _resend_circuit_reason = reason
+    print(f"[Email] Resend circuit OPEN ({cooldown}s): {reason}")
 
 
 async def send_email(
@@ -121,7 +149,18 @@ async def _send_via_resend(
     html: str,
     attachments: list[dict] | None = None,
 ) -> dict:
-    """Fallback: send via Resend SDK."""
+    """Fallback: send via Resend SDK con circuit breaker y throttle."""
+    global _resend_last_send_ts
+
+    # Circuit breaker: si está abierto, devolver skipped sin llamar al API.
+    if (reason := _resend_circuit_status()):
+        return {"status": "skipped", "reason": f"resend_circuit_open: {reason}"}
+
+    # Throttle local para no superar 5 req/s de Resend.
+    delta = time.time() - _resend_last_send_ts
+    if delta < _RESEND_MIN_INTERVAL:
+        await asyncio.sleep(_RESEND_MIN_INTERVAL - delta)
+
     try:
         import base64
         import resend
@@ -147,10 +186,20 @@ async def _send_via_resend(
             params["attachments"] = resend_attachments
 
         result = resend.Emails.send(params)
+        _resend_last_send_ts = time.time()
         print(f"[Email] Resend enviado a {recipients}: {result.get('id', 'ok')}")
         return {"id": result.get("id", ""), "status": "sent"}
 
     except Exception as e:
+        msg = str(e)
+        # Dominio no verificado: error permanente — abrir circuit por 1h.
+        if "not verified" in msg or "domain is not verified" in msg.lower():
+            _open_resend_circuit(f"domain not verified ({msg[:120]})", _RESEND_DOMAIN_COOLDOWN)
+            return {"status": "skipped", "reason": "domain_not_verified"}
+        # Rate limit: cool-down corto.
+        if "Too many requests" in msg or "rate limit" in msg.lower() or "429" in msg:
+            _open_resend_circuit(f"rate limit hit", _RESEND_RATELIMIT_COOLDOWN)
+            return {"status": "skipped", "reason": "rate_limited"}
+        # Resto: log normal.
         print(f"[Email] Resend error enviando a {to}: {e}")
-        traceback.print_exc()
-        return {"status": "error", "reason": str(e)}
+        return {"status": "error", "reason": msg}

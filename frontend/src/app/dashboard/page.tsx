@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Activity, ArrowRight, Calendar, Siren, TrendingUp, TrendingDown,
   BarChart3, Globe, Users, Hash, MessageCircle, Radio, ChevronDown,
@@ -63,11 +64,26 @@ interface SiteData {
 /* ------------------------------------------------------------------ */
 
 export default function CentroDeComando() {
+  const router = useRouter();
   // ---- Filters ----
   const [candidateFilter, setCandidateFilter] = useState<string[]>([]);
   const [showCandidateFilter, setShowCandidateFilter] = useState(false);
   const [days, setDays] = useState(14);
   const [selectedPlatform] = useState("all");
+
+  // ---- Drill-down helper: navega a /redes-sociales/menciones con params ----
+  const drillToMenciones = useCallback(
+    (params: Record<string, string | undefined>) => {
+      const usp = new URLSearchParams();
+      usp.set("days", String(days));
+      if (candidateFilter.length === 1) usp.set("candidate", candidateFilter[0]);
+      for (const [k, v] of Object.entries(params)) {
+        if (v) usp.set(k, v);
+      }
+      router.push(`/redes-sociales/menciones?${usp.toString()}`);
+    },
+    [router, days, candidateFilter]
+  );
 
   // ---- Data state ----
   const [comments, setComments] = useState<SocialComment[]>([]);
@@ -555,8 +571,13 @@ export default function CentroDeComando() {
       <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
         <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
           Menciones y Alcance
+          <span className="ml-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Click un día para ver menciones</span>
         </h2>
-        <MentionsReachChart data={mentionsReach} loading={loading} />
+        <MentionsReachChart
+          data={mentionsReach}
+          loading={loading}
+          onPointClick={(pt) => drillToMenciones({ date: pt.date?.slice(0, 10) })}
+        />
       </div>
 
       {/* ============ SENTIMENT ROW ============ */}
@@ -566,19 +587,30 @@ export default function CentroDeComando() {
         <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
           <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
             Sentimiento por Categorias
+            <span className="ml-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Click para filtrar</span>
           </h2>
-          <PlatformBar data={platformSentiment} />
+          <PlatformBar
+            data={platformSentiment}
+            onBarClick={(platform, sent) =>
+              drillToMenciones({
+                platform: platform.toLowerCase(),
+                sentiment: sent,
+              })
+            }
+          />
         </div>
 
         {/* Sentiment Donut (mentions by category) */}
         <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
           <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
             Menciones por Categorias
+            <span className="ml-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Click una categoría</span>
           </h2>
           <SentimentDonut
             positive={sentiment.positive}
             negative={sentiment.negative}
             neutral={sentiment.neutral}
+            onSliceClick={(sent) => drillToMenciones({ sentiment: sent })}
           />
         </div>
       </div>
@@ -612,7 +644,11 @@ export default function CentroDeComando() {
             <Hash size={18} className="text-[#4A7AE5]" />
             Hashtags de Tendencia
           </h2>
-          <TrendingHashtags hashtags={hashtagsData} loading={loading} />
+          <TrendingHashtags
+            hashtags={hashtagsData}
+            loading={loading}
+            onHashtagClick={(h) => drillToMenciones({ hashtag: h.replace(/^#/, "") })}
+          />
         </div>
 
         {/* Most Active Sites */}
@@ -621,7 +657,10 @@ export default function CentroDeComando() {
             <Globe size={18} className="text-[#4A7AE5]" />
             Sitios mas Activos
           </h2>
-          <SitesTable sites={derivedSites} />
+          <SitesTable
+            sites={derivedSites}
+            onSiteClick={(platform) => drillToMenciones({ platform })}
+          />
         </div>
       </div>
 
@@ -640,6 +679,9 @@ export default function CentroDeComando() {
             pages={influencerPages}
             onPageChange={setInfluencerPage}
             loading={loading}
+            onInfluencerClick={(inf) =>
+              drillToMenciones({ author: inf.author, platform: inf.platform })
+            }
           />
         </div>
 
@@ -660,8 +702,12 @@ export default function CentroDeComando() {
       <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
         <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight mb-4">
           Contexto de Discusion
+          <span className="ml-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">Click una palabra para ver menciones</span>
         </h2>
-        <WordCloud words={wordCloudData} />
+        <WordCloud
+          words={wordCloudData}
+          onWordClick={(word) => drillToMenciones({ q: word })}
+        />
       </div>
 
       {/* ============ QUICK NAVIGATION ============ */}
@@ -817,7 +863,7 @@ const PLATFORM_ICONS: Record<string, { label: string; color: string }> = {
   unknown: { label: "Otros", color: "text-slate-500" },
 };
 
-function SitesTable({ sites }: { sites: SiteData[] }) {
+function SitesTable({ sites, onSiteClick }: { sites: SiteData[]; onSiteClick?: (platform: string) => void }) {
   if (sites.length === 0) {
     return <p className="text-sm text-slate-500 text-center py-8">Sin datos de sitios</p>;
   }
@@ -829,16 +875,24 @@ function SitesTable({ sites }: { sites: SiteData[] }) {
       </div>
       {sites.slice(0, 8).map((s) => {
         const info = PLATFORM_ICONS[s.platform] || PLATFORM_ICONS.unknown;
+        const clickable = Boolean(onSiteClick);
+        const RowTag = clickable ? "button" : "div";
         return (
-          <div
+          <RowTag
             key={s.platform}
-            className="flex items-center justify-between px-2 py-2.5 rounded-lg hover:bg-white/5 dark:hover:bg-white/5 hover:bg-slate-50 transition-colors"
+            onClick={clickable ? () => onSiteClick?.(s.platform) : undefined}
+            className={`w-full flex items-center justify-between px-2 py-2.5 rounded-lg transition-colors text-left ${
+              clickable
+                ? "cursor-pointer hover:bg-[#4A7AE5]/10"
+                : "hover:bg-white/5 dark:hover:bg-white/5 hover:bg-slate-50"
+            }`}
+            title={clickable ? `Ver menciones de ${info.label}` : undefined}
           >
             <div className="flex items-center gap-2">
               <span className={`text-sm font-bold ${info.color}`}>{info.label}</span>
             </div>
             <span className="text-sm font-black text-white dark:text-white text-slate-900">{fmt(s.count)}</span>
-          </div>
+          </RowTag>
         );
       })}
     </div>

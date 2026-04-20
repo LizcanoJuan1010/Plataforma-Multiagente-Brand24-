@@ -132,6 +132,7 @@ export default function CentroDeAlertasPage() {
   const [monitorConnected, setMonitorConnected] = useState(false);
   const [filterCat, setFilterCat] = useState<string>("all");
   const [candidateFilter, setCandidateFilter] = useState<string[]>([]);
+  const [keywordFilter, setKeywordFilter] = useState<string>("");
   const [selectedPlatform, setSelectedPlatform] = useState<string>("twitter");
   const [generatingScript, setGeneratingScript] = useState(false);
   const [generatedScript, setGeneratedScript] = useState("");
@@ -396,9 +397,17 @@ export default function CentroDeAlertasPage() {
   });
 
   const filteredByCat = filterCat === "all" ? alerts : alerts.filter(a => getCategory(a) === filterCat);
-  const filtered = candidateFilter.length === 0
+  const filteredByCand = candidateFilter.length === 0
     ? filteredByCat
     : filteredByCat.filter(a => a.entities?.some(e => candidateFilter.includes(e)));
+  const filtered = !keywordFilter
+    ? filteredByCand
+    : filteredByCand.filter(a => {
+        const kw = keywordFilter.toLowerCase();
+        const inKeywords = (a.keywords || a.monitor_keywords || []).some(k => k.toLowerCase().includes(kw));
+        const inText = ((a.triggerMessage || "") + " " + (a.aiAnalysis || "")).toLowerCase().includes(kw);
+        return inKeywords || inText;
+      });
   const sortedFiltered = [...filtered].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   const criticalCount = alerts.filter(a => a.severity >= 4).length;
@@ -576,6 +585,25 @@ export default function CentroDeAlertasPage() {
           </p>
         )}
       </div>
+
+      {/* ─── Keyword filter pill ─── */}
+      {keywordFilter && (
+        <div className="flex items-center gap-2 px-4 py-3 bg-campaign-primary/10 border border-campaign-primary/30 rounded-xl">
+          <Hash size={14} className="text-campaign-primary" />
+          <span className="text-[10px] font-black uppercase tracking-wider text-campaign-primary">
+            Filtrando por keyword:
+          </span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-campaign-primary/20 text-[11px] font-bold text-campaign-primary">
+            {keywordFilter}
+            <button onClick={() => setKeywordFilter("")} className="ml-0.5 hover:opacity-70" aria-label="Quitar filtro">
+              <X size={10} />
+            </button>
+          </span>
+          <span className="text-[10px] text-campaign-text-sec dark:text-slate-500 ml-auto">
+            {filtered.length} alerta{filtered.length !== 1 ? "s" : ""} coinciden
+          </span>
+        </div>
+      )}
 
       {/* ─── Dashboard ─── */}
       {alerts.length > 0 && (
@@ -880,6 +908,48 @@ export default function CentroDeAlertasPage() {
               </div>
 
               <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
+                {/* ─── Drilldown chips: entidades y keywords de la alerta ─── */}
+                {((modalAlert.entities && modalAlert.entities.length > 0) ||
+                  ((modalAlert.keywords || modalAlert.monitor_keywords) || []).length > 0) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-campaign-text-sec dark:text-slate-500">
+                      Ver alertas relacionadas:
+                    </span>
+                    {modalAlert.entities?.map((eid, ei) => {
+                      const color = CANDIDATE_COLORS[eid] || "#6B7280";
+                      const label = eid.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+                      return (
+                        <button
+                          key={`ent-${ei}`}
+                          onClick={() => {
+                            setCandidateFilter(prev => prev.includes(eid) ? prev : [...prev, eid]);
+                            setModalAlert(null);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold hover:opacity-80 transition-opacity"
+                          style={{ backgroundColor: `${color}15`, color }}
+                          title={`Filtrar alertas por ${label}`}
+                        >
+                          <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+                          {label}
+                        </button>
+                      );
+                    })}
+                    {(modalAlert.keywords || modalAlert.monitor_keywords || []).slice(0, 6).map((kw, ki) => (
+                      <button
+                        key={`kw-${ki}`}
+                        onClick={() => {
+                          setKeywordFilter(kw);
+                          setModalAlert(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-campaign-primary/10 text-campaign-primary hover:bg-campaign-primary/20 transition-colors"
+                        title={`Filtrar alertas por ${kw}`}
+                      >
+                        <Hash size={9} />{kw}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* ─── Análisis completo (visible, primero) ─── */}
                 {modalAlert.aiAnalysis && (
                   <div className="bg-gray-50 dark:bg-[#162036] rounded-2xl p-5">

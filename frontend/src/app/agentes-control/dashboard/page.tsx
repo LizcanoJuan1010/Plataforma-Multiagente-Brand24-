@@ -133,6 +133,14 @@ export default function ControlFiscalDashboard() {
   const [selectedContract, setSelectedContract] = useState<FiscalContract | null>(null);
   const [showSuspicious, setShowSuspicious] = useState(false);
 
+  // Drill-down modal state
+  const [drillDown, setDrillDown] = useState<{
+    title: string;
+    subtitle: string;
+    contracts: FiscalContract[];
+  } | null>(null);
+  const [selectedAlert, setSelectedAlert] = useState<CrisisAlert | null>(null);
+
   const fiscalRetryRef = useRef(0);
   const fiscalRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -307,6 +315,41 @@ export default function ControlFiscalDashboard() {
 
   const maxBarValue = topEntities.length > 0 ? topEntities[0][1].count : 1;
 
+  // ---- Drill-down helpers ----
+  const drillByEntity = (name: string) => {
+    const list = allContracts.filter(c => (c.nombre_entidad || "Sin nombre") === name);
+    setDrillDown({
+      title: `Contratos de ${name}`,
+      subtitle: `${list.length} contratos · ${formatCOP(list.reduce((s, c) => s + safeNumber(c.valor_del_contrato), 0))}`,
+      contracts: list,
+    });
+  };
+  const drillByDept = (dept: string) => {
+    const list = allContracts.filter(c => (c.departamento || "Sin departamento") === dept);
+    setDrillDown({
+      title: `Contratos en ${dept}`,
+      subtitle: `${list.length} contratos · ${formatCOP(list.reduce((s, c) => s + safeNumber(c.valor_del_contrato), 0))}`,
+      contracts: list,
+    });
+  };
+  const drillByModality = (mod: string) => {
+    const list = allContracts.filter(c => (c.modalidad_de_contratacion || "Otro") === mod);
+    setDrillDown({
+      title: `Contratos — ${mod}`,
+      subtitle: `${list.length} contratos · ${formatCOP(list.reduce((s, c) => s + safeNumber(c.valor_del_contrato), 0))}`,
+      contracts: list,
+    });
+  };
+  const drillByFlag = (flag: string) => {
+    const cfg = FLAG_LABELS[flag] || { label: flag, color: "" };
+    const list = allContracts.filter(c => (c.anomaly_flags || []).includes(flag));
+    setDrillDown({
+      title: `Anomalía: ${cfg.label}`,
+      subtitle: `${list.length} contratos · ${formatCOP(list.reduce((s, c) => s + safeNumber(c.valor_del_contrato), 0))}`,
+      contracts: list,
+    });
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-[60vh]">
@@ -466,7 +509,12 @@ export default function ControlFiscalDashboard() {
                 const cfg = FLAG_LABELS[flag] || { color: "bg-gray-500/20 text-gray-400", label: flag };
                 const maxCount = flagDistribution[0][1];
                 return (
-                  <div key={flag} className="flex items-center gap-2">
+                  <button
+                    key={flag}
+                    onClick={() => drillByFlag(flag)}
+                    className="w-full flex items-center gap-2 p-1 -mx-1 rounded hover:bg-campaign-primary/10 transition-colors cursor-pointer"
+                    title={`Ver contratos con ${cfg.label}`}
+                  >
                     <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded ${cfg.color} whitespace-nowrap`}>
                       {cfg.label}
                     </span>
@@ -477,7 +525,7 @@ export default function ControlFiscalDashboard() {
                       />
                     </div>
                     <span className="text-[10px] font-bold text-campaign-text dark:text-slate-300 w-6 text-right">{count}</span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -508,11 +556,13 @@ export default function ControlFiscalDashboard() {
                 const sevColor = sev >= 4 ? "text-red-500" : sev === 3 ? "text-yellow-500" : "text-blue-400";
 
                 return (
-                  <div
+                  <button
                     key={`${alert.timestamp}-${i}`}
-                    className={`flex gap-3 p-3 rounded-xl border transition-colors hover:bg-gray-50 dark:hover:bg-[#162036] ${
-                      sev >= 4 ? "border-red-500/20 bg-red-500/5" : "border-gray-100 dark:border-[#1e3054]"
+                    onClick={() => setSelectedAlert(alert)}
+                    className={`w-full text-left flex gap-3 p-3 rounded-xl border transition-colors cursor-pointer hover:bg-campaign-primary/5 ${
+                      sev >= 4 ? "border-red-500/20 bg-red-500/5 hover:bg-red-500/10" : "border-gray-100 dark:border-[#1e3054]"
                     }`}
+                    title="Ver detalle completo"
                   >
                     <div className={`p-2 rounded-lg ${cfg.bg} shrink-0 self-start`}>
                       <CatIcon size={14} className={cfg.text} />
@@ -538,7 +588,7 @@ export default function ControlFiscalDashboard() {
                         </p>
                       )}
                     </div>
-                  </div>
+                  </button>
                 );
               })
             )}
@@ -562,8 +612,37 @@ export default function ControlFiscalDashboard() {
           <div className="space-y-2 max-h-[300px] overflow-y-auto">
             {effectiveAlerts.slice(0, 10).map((alert, i) => {
               const sev = severityConfig[alert.severity] || severityConfig.info;
+              // Si la alerta tiene contratos asociados, permitir abrir el primero.
+              const firstContractId = Array.isArray(alert.contracts) && alert.contracts.length > 0 ? alert.contracts[0] : "";
+              const linkedContract = firstContractId
+                ? allContracts.find(c => (c.proceso_de_compra || c.id) === firstContractId)
+                : null;
+              const handleClick = () => {
+                if (linkedContract) {
+                  setSelectedContract(linkedContract);
+                } else {
+                  // Fallback: abrir como alerta genérica
+                  setSelectedAlert({
+                    timestamp: alert.created_at,
+                    severity: alert.severity === "critica" ? 5 : alert.severity === "media" ? 3 : 2,
+                    sourceGroup: "fiscal",
+                    triggerMessage: alert.title,
+                    aiAnalysis: alert.description,
+                    suggestedResponse: "",
+                    status: "new",
+                    sentiment: "neutral",
+                    entities: [],
+                    keywords: [],
+                  } as CrisisAlert);
+                }
+              };
               return (
-                <div key={`fa-${i}`} className={`p-3 rounded-xl border border-gray-100 dark:border-[#1e3054] ${sev.bg}`}>
+                <button
+                  key={`fa-${i}`}
+                  onClick={handleClick}
+                  className={`w-full text-left p-3 rounded-xl border border-gray-100 dark:border-[#1e3054] cursor-pointer hover:shadow-md transition-shadow ${sev.bg}`}
+                  title={linkedContract ? "Ver contrato" : "Ver detalle"}
+                >
                   <div className="flex items-center gap-2 mb-1">
                     <span className={`w-2 h-2 rounded-full ${sev.dot}`} />
                     <span className={`text-[9px] font-bold uppercase ${sev.text}`}>{sev.label}</span>
@@ -575,7 +654,7 @@ export default function ControlFiscalDashboard() {
                   <p className="text-[10px] text-campaign-text-sec dark:text-slate-400 line-clamp-2 mt-0.5">
                     {alert.description}
                   </p>
-                </div>
+                </button>
               );
             })}
             {effectiveAlerts.length === 0 && (
@@ -655,7 +734,12 @@ export default function ControlFiscalDashboard() {
           </h2>
           <div className="space-y-3">
             {topEntities.map(([name, data]) => (
-              <div key={name}>
+              <button
+                key={name}
+                onClick={() => drillByEntity(name)}
+                className="w-full text-left p-2 -mx-2 rounded-lg hover:bg-campaign-primary/10 transition-colors cursor-pointer"
+                title={`Ver ${data.count} contratos de ${name}`}
+              >
                 <div className="flex items-center justify-between mb-1">
                   <p className="text-xs font-bold text-campaign-text dark:text-white truncate max-w-[60%]">{name}</p>
                   <div className="flex items-center gap-3 text-[10px]">
@@ -672,7 +756,7 @@ export default function ControlFiscalDashboard() {
                     style={{ width: `${(data.count / maxBarValue) * 100}%` }}
                   />
                 </div>
-              </div>
+              </button>
             ))}
             {topEntities.length === 0 && (
               <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-4">Sin datos</p>
@@ -690,10 +774,15 @@ export default function ControlFiscalDashboard() {
             </h2>
             <div className="space-y-1.5">
               {deptDistribution.map(([dept, count]) => (
-                <div key={dept} className="flex items-center justify-between text-xs">
-                  <span className="text-campaign-text-sec dark:text-slate-400 truncate max-w-[70%]">{dept}</span>
+                <button
+                  key={dept}
+                  onClick={() => drillByDept(dept)}
+                  className="w-full flex items-center justify-between text-xs p-1 -mx-1 rounded hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                  title={`Ver contratos en ${dept}`}
+                >
+                  <span className="text-campaign-text-sec dark:text-slate-400 truncate max-w-[70%] text-left">{dept}</span>
                   <span className="font-bold text-campaign-text dark:text-white">{count}</span>
-                </div>
+                </button>
               ))}
               {deptDistribution.length === 0 && (
                 <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 text-center">Sin datos</p>
@@ -709,10 +798,15 @@ export default function ControlFiscalDashboard() {
             </h2>
             <div className="space-y-1.5">
               {modalityDistribution.map(([mod, count]) => (
-                <div key={mod} className="flex items-center justify-between text-xs">
-                  <span className="text-campaign-text-sec dark:text-slate-400 truncate max-w-[70%]">{mod}</span>
+                <button
+                  key={mod}
+                  onClick={() => drillByModality(mod)}
+                  className="w-full flex items-center justify-between text-xs p-1 -mx-1 rounded hover:bg-indigo-500/10 transition-colors cursor-pointer"
+                  title={`Ver contratos de modalidad ${mod}`}
+                >
+                  <span className="text-campaign-text-sec dark:text-slate-400 truncate max-w-[70%] text-left">{mod}</span>
                   <span className="font-bold text-campaign-text dark:text-white">{count}</span>
-                </div>
+                </button>
               ))}
               {modalityDistribution.length === 0 && (
                 <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 text-center">Sin datos</p>
@@ -858,6 +952,173 @@ export default function ControlFiscalDashboard() {
           contract={selectedContract}
           onClose={() => setSelectedContract(null)}
         />
+      )}
+
+      {/* Drill-down Modal (entidad / depto / modalidad / bandera) */}
+      {drillDown && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          onClick={() => setDrillDown(null)}
+        >
+          <div
+            className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] w-[95%] max-w-3xl max-h-[80vh] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-[#1e3054]">
+              <div>
+                <h2 className="text-sm font-black text-campaign-text dark:text-white uppercase tracking-wider flex items-center gap-2">
+                  <Eye size={16} className="text-campaign-primary" />
+                  {drillDown.title}
+                </h2>
+                <p className="text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 uppercase tracking-wider mt-1">
+                  {drillDown.subtitle}
+                </p>
+              </div>
+              <button
+                onClick={() => setDrillDown(null)}
+                className="text-campaign-text-sec dark:text-slate-400 hover:text-campaign-text dark:hover:text-white text-lg font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="overflow-y-auto max-h-[65vh] p-5 space-y-2">
+              {drillDown.contracts.length === 0 && (
+                <p className="text-xs text-center text-campaign-text-sec dark:text-slate-500 py-6">
+                  Sin contratos que mostrar
+                </p>
+              )}
+              {drillDown.contracts.map((c, i) => {
+                const score = c.anomaly_score ?? 0;
+                const isCritical = score >= 8 || c.anomaly_severity === "critica";
+                const isReview = score >= 3 || c.anomaly_severity === "media";
+                return (
+                  <button
+                    key={`dd-${i}`}
+                    onClick={() => { setDrillDown(null); setSelectedContract(c); }}
+                    className={`w-full text-left p-3 rounded-xl border transition-colors hover:shadow-md ${
+                      isCritical
+                        ? "border-red-500/30 bg-red-500/5 hover:bg-red-500/10"
+                        : isReview
+                          ? "border-yellow-500/30 bg-yellow-500/5 hover:bg-yellow-500/10"
+                          : "border-gray-100 dark:border-[#1e3054] hover:bg-gray-50 dark:hover:bg-[#162036]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${
+                          isCritical ? "bg-red-500" : isReview ? "bg-yellow-500" : "bg-emerald-500"
+                        }`} />
+                        <p className="text-xs font-bold text-campaign-text dark:text-white truncate">
+                          {c.nombre_entidad}
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold text-campaign-text dark:text-white shrink-0 ml-2">
+                        {formatCOP(safeNumber(c.valor_del_contrato))}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-campaign-text-sec dark:text-slate-400 truncate">
+                      {c.proveedor_adjudicado || c.documento_proveedor || "Proveedor no identificado"}
+                    </p>
+                    {c.anomaly_flags && c.anomaly_flags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {c.anomaly_flags.slice(0, 3).map(f => {
+                          const cfg = FLAG_LABELS[f] || { color: "bg-gray-500/20 text-gray-400", label: f };
+                          return (
+                            <span key={f} className={`text-[8px] font-bold px-1 py-0.5 rounded ${cfg.color}`}>
+                              {cfg.label}
+                            </span>
+                          );
+                        })}
+                        {c.anomaly_flags.length > 3 && (
+                          <span className="text-[8px] text-campaign-text-sec dark:text-slate-500">+{c.anomaly_flags.length - 3}</span>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Alert Detail Modal */}
+      {selectedAlert && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          onClick={() => setSelectedAlert(null)}
+        >
+          <div
+            className="bg-white dark:bg-[#0f1729] rounded-2xl border border-gray-100 dark:border-[#1e3054] w-[95%] max-w-2xl max-h-[80vh] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-[#1e3054]">
+              <div className="min-w-0">
+                <h2 className="text-sm font-black text-campaign-text dark:text-white flex items-center gap-2">
+                  <Siren size={16} className="text-red-500 shrink-0" />
+                  <span className="truncate">{cleanTitle(selectedAlert.triggerMessage || "")}</span>
+                </h2>
+                <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-1">
+                  {new Date(selectedAlert.timestamp || "").toLocaleString("es-CO")} · Sev. {selectedAlert.severity}
+                </p>
+              </div>
+              <button
+                onClick={() => setSelectedAlert(null)}
+                className="text-campaign-text-sec dark:text-slate-400 hover:text-campaign-text dark:hover:text-white text-lg font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="overflow-y-auto max-h-[60vh] p-5 space-y-3">
+              {selectedAlert.aiAnalysis && (
+                <div>
+                  <h3 className="text-[10px] font-bold uppercase tracking-wider text-campaign-text-sec dark:text-slate-500 mb-1">
+                    Análisis
+                  </h3>
+                  <p className="text-xs text-campaign-text dark:text-slate-300 whitespace-pre-wrap">
+                    {selectedAlert.aiAnalysis}
+                  </p>
+                </div>
+              )}
+              {selectedAlert.entities && selectedAlert.entities.length > 0 && (
+                <div>
+                  <h3 className="text-[10px] font-bold uppercase tracking-wider text-campaign-text-sec dark:text-slate-500 mb-1">
+                    Entidades mencionadas
+                  </h3>
+                  <div className="flex flex-wrap gap-1">
+                    {selectedAlert.entities.map((e, i) => (
+                      <span key={`${e}-${i}`} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-400 border border-violet-500/20">
+                        {e}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {selectedAlert.keywords && selectedAlert.keywords.length > 0 && (
+                <div>
+                  <h3 className="text-[10px] font-bold uppercase tracking-wider text-campaign-text-sec dark:text-slate-500 mb-1">
+                    Keywords
+                  </h3>
+                  <div className="flex flex-wrap gap-1">
+                    {selectedAlert.keywords.map((k, i) => (
+                      <span key={`${k}-${i}`} className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-campaign-primary/10 text-campaign-primary border border-campaign-primary/20">
+                        {k}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="pt-3 border-t border-gray-100 dark:border-[#1e3054]">
+                <Link
+                  href="/alertas"
+                  className="text-xs font-bold text-campaign-primary hover:underline flex items-center gap-1"
+                >
+                  Abrir en Centro de Alertas <ChevronRight size={12} />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

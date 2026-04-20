@@ -56,20 +56,14 @@ LEGAL_RSS_FEEDS = [
         "url": "https://www.corteconstitucional.gov.co/rss/rss.xml",
         "fuente": "Corte Constitucional",
     },
-    {
-        "name": "Diario Oficial (SUIN-Juriscol)",
-        "url": "https://www.suin-juriscol.gov.co/rss/diario-oficial.xml",
-        "fuente": "Diario Oficial de Colombia",
-    },
+    # NOTA: SUIN-Juriscol, Imprenta Nacional y CNE rss endpoints retornan
+    # CERTIFICATE_VERIFY_FAILED + 404 (validado 2026-04-17). Quedan removidos
+    # de la rotación para no contaminar logs. La cobertura legal queda con
+    # Senado, Corte Constitucional, Procuraduria y Google News fallbacks.
     {
         "name": "Diario Oficial (Imprenta Nacional)",
         "url": "http://www.imprenta.gov.co/diariop/diario2.rss",
         "fuente": "Diario Oficial de Colombia",
-    },
-    {
-        "name": "CNE (Consejo Nacional Electoral)",
-        "url": "https://www.cne.gov.co/rss.xml",
-        "fuente": "Consejo Nacional Electoral",
     },
     {
         "name": "Procuraduria General",
@@ -213,7 +207,13 @@ async def _fetch_rss(feed: dict) -> list[dict]:
         else:
             logger.warning(f"[Legal RSS] {feed['name']}: HTTP {e.response.status_code}")
     except Exception as e:
-        logger.warning(f"[Legal RSS] Error fetching {feed['name']}: {e}")
+        # Errores de transporte/SSL/timeouts son ruido conocido en sitios .gov.co —
+        # los Google News fallbacks ya cubren la cobertura. Bajamos a debug.
+        msg = str(e)
+        if any(tag in msg for tag in ("CERTIFICATE_VERIFY_FAILED", "ConnectError", "ReadTimeout", "ConnectTimeout", "not well-formed")):
+            logger.debug(f"[Legal RSS] {feed['name']}: {msg[:120]}")
+        else:
+            logger.warning(f"[Legal RSS] Error fetching {feed['name']}: {e}")
     return items
 
 

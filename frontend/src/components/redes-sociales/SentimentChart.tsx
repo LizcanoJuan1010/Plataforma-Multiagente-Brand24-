@@ -39,13 +39,15 @@ interface SentimentDonutProps {
   positive: number;
   negative: number;
   neutral: number;
+  onSliceClick?: (sentiment: "positive" | "negative" | "neutral") => void;
 }
 
-export function SentimentDonut({ positive, negative, neutral }: SentimentDonutProps) {
+export function SentimentDonut({ positive, negative, neutral, onSliceClick }: SentimentDonutProps) {
+  // Usamos `sentKey` en vez de `key` para evitar conflicto con la prop reservada de React.
   const data = [
-    { name: "Positivo", value: positive, color: COLORS.positive },
-    { name: "Negativo", value: negative, color: COLORS.negative },
-    { name: "Neutro", value: neutral, color: COLORS.neutral },
+    { name: "Positivo", sentKey: "positive" as const, value: positive, color: COLORS.positive },
+    { name: "Negativo", sentKey: "negative" as const, value: negative, color: COLORS.negative },
+    { name: "Neutro", sentKey: "neutral" as const, value: neutral, color: COLORS.neutral },
   ].filter((d) => d.value > 0);
 
   const total = positive + negative + neutral;
@@ -70,6 +72,11 @@ export function SentimentDonut({ positive, negative, neutral }: SentimentDonutPr
             outerRadius={80}
             paddingAngle={3}
             dataKey="value"
+            onClick={(payload) => {
+              const k = (payload as unknown as { sentKey?: "positive" | "negative" | "neutral" })?.sentKey;
+              if (onSliceClick && k) onSliceClick(k);
+            }}
+            style={onSliceClick ? { cursor: "pointer" } : undefined}
           >
             {data.map((entry, index) => (
               <Cell key={`cell-${index}`} fill={entry.color} />
@@ -102,9 +109,10 @@ export function SentimentDonut({ positive, negative, neutral }: SentimentDonutPr
 
 interface PlatformBarProps {
   data: Array<{ platform: string; positive: number; negative: number; neutral: number }>;
+  onBarClick?: (platform: string, sentiment?: "positive" | "negative" | "neutral") => void;
 }
 
-export function PlatformBar({ data }: PlatformBarProps) {
+export function PlatformBar({ data, onBarClick }: PlatformBarProps) {
   if (!data.length) {
     return (
       <div className="flex items-center justify-center h-48 text-sm text-campaign-text-sec dark:text-slate-500">
@@ -115,7 +123,16 @@ export function PlatformBar({ data }: PlatformBarProps) {
 
   return (
     <ResponsiveContainer width="100%" height={250}>
-      <BarChart data={data} layout="vertical">
+      <BarChart
+        data={data}
+        layout="vertical"
+        onClick={(e) => {
+          const payload = (e as unknown as { activePayload?: Array<{ payload: { platform: string } }> })?.activePayload;
+          const plat = payload?.[0]?.payload?.platform;
+          if (plat && onBarClick) onBarClick(plat);
+        }}
+        style={onBarClick ? { cursor: "pointer" } : undefined}
+      >
         <CartesianGrid strokeDasharray="3 3" stroke="#1e3054" />
         <XAxis type="number" tick={{ fill: "#64748b", fontSize: 11 }} />
         <YAxis
@@ -132,9 +149,36 @@ export function PlatformBar({ data }: PlatformBarProps) {
             fontSize: "12px",
           }}
         />
-        <Bar dataKey="positive" stackId="a" fill={COLORS.positive} name="Positivo" />
-        <Bar dataKey="neutral" stackId="a" fill={COLORS.neutral} name="Neutro" />
-        <Bar dataKey="negative" stackId="a" fill={COLORS.negative} name="Negativo" />
+        <Bar
+          dataKey="positive"
+          stackId="a"
+          fill={COLORS.positive}
+          name="Positivo"
+          onClick={(p) => {
+            const plat = (p as unknown as { platform?: string })?.platform;
+            if (onBarClick && plat) onBarClick(plat, "positive");
+          }}
+        />
+        <Bar
+          dataKey="neutral"
+          stackId="a"
+          fill={COLORS.neutral}
+          name="Neutro"
+          onClick={(p) => {
+            const plat = (p as unknown as { platform?: string })?.platform;
+            if (onBarClick && plat) onBarClick(plat, "neutral");
+          }}
+        />
+        <Bar
+          dataKey="negative"
+          stackId="a"
+          fill={COLORS.negative}
+          name="Negativo"
+          onClick={(p) => {
+            const plat = (p as unknown as { platform?: string })?.platform;
+            if (onBarClick && plat) onBarClick(plat, "negative");
+          }}
+        />
       </BarChart>
     </ResponsiveContainer>
   );

@@ -153,7 +153,12 @@ def _load_json(path: Path) -> list:
 
 
 def _save_json(path: Path, data: list):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # default=str: serializa datetime/ObjectId a string en vez de TypeError.
+    # Necesario porque _save_alert añade `created_at_dt` (datetime BSON) al dict.
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
 
 
 def get_monitor_status() -> dict:

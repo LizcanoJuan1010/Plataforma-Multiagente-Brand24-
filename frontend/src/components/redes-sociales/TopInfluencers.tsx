@@ -10,6 +10,7 @@ interface TopInfluencersProps {
   pages: number;
   onPageChange?: (page: number) => void;
   loading?: boolean;
+  onInfluencerClick?: (influencer: TopInfluencer) => void;
 }
 
 const platformLabels: Record<string, string> = {
@@ -47,6 +48,7 @@ export function TopInfluencers({
   pages,
   onPageChange,
   loading,
+  onInfluencerClick,
 }: TopInfluencersProps) {
   if (loading) {
     return (
@@ -91,10 +93,19 @@ export function TopInfluencers({
           {influencers.map((inf, idx) => {
             const platLabel = platformLabels[inf.platform] || inf.platform;
             const platColor = platformColors[inf.platform] || "#6B7280";
+            const isClickable = Boolean(onInfluencerClick);
             return (
               <div
                 key={`${inf.author}-${inf.platform}-${idx}`}
-                className="grid grid-cols-[1fr_80px_80px_90px] gap-2 px-2 py-3 border-b border-gray-50 dark:border-[#1e3054]/50 hover:bg-gray-50 dark:hover:bg-[#0f1729] transition-colors items-center"
+                onClick={isClickable ? () => onInfluencerClick?.(inf) : undefined}
+                role={isClickable ? "button" : undefined}
+                tabIndex={isClickable ? 0 : undefined}
+                title={isClickable ? `Ver menciones de ${inf.author}` : undefined}
+                className={`grid grid-cols-[1fr_80px_80px_90px] gap-2 px-2 py-3 border-b border-gray-50 dark:border-[#1e3054]/50 transition-colors items-center ${
+                  isClickable
+                    ? "cursor-pointer hover:bg-campaign-primary/10"
+                    : "hover:bg-gray-50 dark:hover:bg-[#0f1729]"
+                }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <div

@@ -192,6 +192,7 @@ JOBS = [
         "schedule_hour": 5,
         "schedule_minute": 30,
         "interval_hours": 24,
+        "timeout": 900,  # cerebro_central produce 6 secciones + tools — 5min era poco
     },
     {
         "id": "weekly_video_strategy",
@@ -212,6 +213,7 @@ JOBS = [
         "schedule_hour": 8,
         "schedule_minute": 0,
         "interval_hours": 168,  # Semanal (lunes)
+        "timeout": 900,  # video_director planifica 15+ piezas con shot lists y guiones
     },
     {
         "id": "daily_content_generation",
@@ -232,6 +234,7 @@ JOBS = [
         "schedule_hour": 6,
         "schedule_minute": 30,
         "interval_hours": 24,
+        "timeout": 900,  # content_writer crea ~15 piezas para 5 plataformas
     },
     {
         "id": "weekly_strategic_report",
@@ -251,6 +254,7 @@ JOBS = [
         "schedule_hour": 18,  # Viernes 6 PM
         "schedule_minute": 0,
         "interval_hours": 168,  # Semanal
+        "timeout": 900,  # analyst_reporter genera reporte profundo con varias tools
     },
 ]
 
@@ -369,13 +373,17 @@ async def _execute_job(job: dict, orchestrator) -> dict:
         "task_name": job["name"],
     })
 
+    # Timeout configurable por job (default 600s). Algunos jobs pesados (cerebro_central,
+    # content_writer, video_director, weekly_strategic_report) producen documentos largos
+    # con varias rondas de tools y se quedaban cortos en 300s.
+    job_timeout = int(job.get("timeout", 600))
     try:
         response = await asyncio.wait_for(
             orchestrator.run_agent(
                 agent_id=agent_id,
                 user_message=prompt,
             ),
-            timeout=300,  # 5 minutes max per job
+            timeout=job_timeout,
         )
 
         # Estimate tokens (rough: 1 token per 4 chars)
@@ -402,7 +410,7 @@ async def _execute_job(job: dict, orchestrator) -> dict:
         return {"status": "success", "response_length": len(response)}
 
     except asyncio.TimeoutError:
-        error_msg = "Job timeout after 300s"
+        error_msg = f"Job timeout after {job_timeout}s"
         complete_activity(activity["id"], status="error", error=error_msg)
 
         emit_event({

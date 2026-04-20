@@ -9,6 +9,7 @@ import type { MentionsReachPoint } from "@/types/social-media";
 interface MentionsReachChartProps {
   data: MentionsReachPoint[];
   loading?: boolean;
+  onPointClick?: (point: MentionsReachPoint) => void;
 }
 
 function formatNumber(n: number): string {
@@ -17,7 +18,7 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-export function MentionsReachChart({ data, loading }: MentionsReachChartProps) {
+export function MentionsReachChart({ data, loading, onPointClick }: MentionsReachChartProps) {
   if (loading) {
     return (
       <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-6">
@@ -35,7 +36,15 @@ export function MentionsReachChart({ data, loading }: MentionsReachChartProps) {
         </div>
       ) : (
         <ResponsiveContainer width="100%" height={280}>
-          <ComposedChart data={data}>
+          <ComposedChart
+            data={data}
+            onClick={(e) => {
+              const payload = (e as unknown as { activePayload?: Array<{ payload: MentionsReachPoint }> })?.activePayload;
+              const pt = payload?.[0]?.payload;
+              if (pt && onPointClick) onPointClick(pt);
+            }}
+            style={onPointClick ? { cursor: "pointer" } : undefined}
+          >
             <CartesianGrid strokeDasharray="3 3" stroke="#1e3054" opacity={0.3} />
             <XAxis
               dataKey="date"
