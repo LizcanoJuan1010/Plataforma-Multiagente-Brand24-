@@ -384,7 +384,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
         <div className="p-4 relative z-10 bg-[#080d1a]/50 border-t border-[#1e3054]">
           <button
             onClick={() => signOut()}
-            className="flex items-center justify-center space-x-3 w-full px-4 py-3 border border-white/10 rounded-xl text-campaign-bg/70 hover:text-white transition-all hover:bg-campaign-red/20 hover:border-campaign-red/30"
+            className="flex items-center justify-center space-x-3 w-full px-4 py-3 border border-white/10 rounded-xl text-slate-300 hover:text-white transition-all hover:bg-campaign-red/20 hover:border-campaign-red/30"
           >
             <LogOut size={16} />
             <span className="font-bold text-xs tracking-wide">Cerrar Sesion</span>

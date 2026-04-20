@@ -257,11 +257,20 @@ function FloatingActionMenuInner({
   const step = guideSteps[currentStep];
   const StepIcon = step.icon;
 
-  /* ---- Listen for external trigger (from Topbar help button) ---- */
+  /* ---- Listen for external triggers (from Topbar help dropdown) ---- */
   useEffect(() => {
-    const handler = () => setIsExpanded((prev) => !prev);
-    window.addEventListener("fab:toggle", handler);
-    return () => window.removeEventListener("fab:toggle", handler);
+    const toggle = () => setIsExpanded((prev) => !prev);
+    const openGuide = () => {
+      setIsExpanded(false);
+      setShowGuide(true);
+      setCurrentStep(0);
+    };
+    window.addEventListener("fab:toggle", toggle);
+    window.addEventListener("fab:open-guide", openGuide);
+    return () => {
+      window.removeEventListener("fab:toggle", toggle);
+      window.removeEventListener("fab:open-guide", openGuide);
+    };
   }, []);
 
   /* ---- Effects ---- */
@@ -392,12 +401,13 @@ function FloatingActionMenuInner({
 
       const isMobile = window.innerWidth < 768;
       const captureScale = isMobile ? 0.4 : 0.6;
+      const isDark = document.documentElement.classList.contains("dark");
 
       const canvas = await html2canvas(target as HTMLElement, {
         scale: captureScale,
         useCORS: true,
         allowTaint: true,
-        backgroundColor: "#0f172a",
+        backgroundColor: isDark ? "#080d1a" : "#f5f7fb",
         logging: false,
         imageTimeout: 8000,
         removeContainer: true,
@@ -409,10 +419,26 @@ function FloatingActionMenuInner({
             id === "ticket-modal"
           );
         },
+        onclone: (clonedDoc) => {
+          // html2canvas 1.4 no entiende oklch() — inyectamos un override
+          // que reemplaza cualquier color moderno por equivalentes hex seguros.
+          const style = clonedDoc.createElement("style");
+          style.textContent = `
+            * {
+              color-scheme: light dark;
+            }
+            *[style*="oklch"], *[style*="color-mix"] {
+              color: ${isDark ? "#f1f5f9" : "#1D2433"} !important;
+              background-color: transparent !important;
+              border-color: ${isDark ? "#1e3054" : "#e2e8f0"} !important;
+            }
+          `;
+          clonedDoc.head.appendChild(style);
+        },
       });
 
       const dataUrl = canvas.toDataURL("image/jpeg", 0.6);
-      if (dataUrl && dataUrl.length > 100) {
+      if (dataUrl && dataUrl.length > 2000) {
         setScreenshot(dataUrl);
       } else {
         console.warn("html2canvas returned blank, using fallback");
@@ -433,6 +459,13 @@ function FloatingActionMenuInner({
     await captureScreenshot();
     setShowTicket(true);
   }, [captureScreenshot]);
+
+  // External trigger for ticket (from Topbar help dropdown)
+  useEffect(() => {
+    const openTicket = () => { void handleOpenTicket(); };
+    window.addEventListener("fab:open-ticket", openTicket);
+    return () => window.removeEventListener("fab:open-ticket", openTicket);
+  }, [handleOpenTicket]);
 
   const handleCloseTicket = useCallback(() => {
     setShowTicket(false);
@@ -751,24 +784,45 @@ function FloatingActionMenuInner({
               {/* Form */}
               <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
                 {/* Screenshot Preview */}
-                {screenshot && (
-                  <div className="space-y-1.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
                     <label className="text-[10px] font-bold uppercase tracking-wider text-[#7B8CA6] flex items-center gap-1.5">
-                      <Camera size={11} /> Captura automatica
+                      <Camera size={11} /> Captura automática
                     </label>
-                    <div className="relative rounded-xl overflow-hidden border border-[#1C2B45] bg-black/30">
-                      <img
-                        src={screenshot}
-                        alt="Captura de pantalla"
-                        className="w-full h-28 object-cover object-top opacity-80"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0D1526] to-transparent" />
-                      <span className="absolute bottom-2 left-3 text-[9px] text-emerald-400 font-bold flex items-center gap-1">
-                        <CheckCircle2 size={10} /> Captura adjuntada
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { void captureScreenshot(); }}
+                      disabled={isCapturing}
+                      className="text-[10px] font-bold text-cyan-400 hover:text-cyan-300 transition disabled:opacity-50 flex items-center gap-1"
+                    >
+                      {isCapturing ? <Loader2 size={10} className="animate-spin" /> : <Camera size={10} />}
+                      {isCapturing ? "Capturando..." : "Recapturar"}
+                    </button>
                   </div>
-                )}
+                  <div className="relative rounded-xl overflow-hidden border border-[#1C2B45] bg-black/30">
+                    {isCapturing ? (
+                      <div className="h-40 flex flex-col items-center justify-center gap-2 text-[#7B8CA6]">
+                        <Loader2 size={20} className="animate-spin text-cyan-400" />
+                        <span className="text-[10px] font-bold uppercase tracking-wider">Generando captura...</span>
+                      </div>
+                    ) : screenshot ? (
+                      <>
+                        <img
+                          src={screenshot}
+                          alt="Captura de pantalla actual"
+                          className="w-full h-40 object-cover object-top"
+                        />
+                        <span className="absolute bottom-2 left-3 text-[9px] text-emerald-400 font-bold flex items-center gap-1 bg-[#0D1526]/85 px-2 py-1 rounded-md backdrop-blur-sm">
+                          <CheckCircle2 size={10} /> Captura adjuntada ({Math.round(screenshot.length / 1024)}KB)
+                        </span>
+                      </>
+                    ) : (
+                      <div className="h-40 flex items-center justify-center text-[10px] text-[#7B8CA6] font-semibold">
+                        No se pudo generar captura
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 {/* Title */}
                 <div className="space-y-1.5">

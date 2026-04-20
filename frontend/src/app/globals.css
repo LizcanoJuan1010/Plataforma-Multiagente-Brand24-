@@ -236,6 +236,15 @@ body {
 :root:not(.dark) main [class*="text-slate-2"] {
   color: var(--color-campaign-text) !important;
 }
+:root:not(.dark) main [class*="text-slate-3"],
+:root:not(.dark) main [class*="text-slate-4"],
+:root:not(.dark) main [class*="text-slate-5"] {
+  color: var(--color-campaign-text-sec) !important;
+}
+:root:not(.dark) main [class*="text-slate-6"] {
+  color: var(--color-campaign-text-sec) !important;
+  opacity: 0.85;
+}
 
 /* --- Hover states --- */
 :root:not(.dark) [class*="hover\:bg-\[#1c2a47\]"]:hover {
@@ -251,6 +260,38 @@ body {
 }
 :root:not(.dark) [class*="ring-\[#0f1729\]"] {
   --tw-ring-color: #ffffff !important;
+}
+:root:not(.dark) [class*="ring-\[#080d1a\]"] {
+  --tw-ring-color: #ffffff !important;
+}
+
+/* --- Prose chat readable in light mode --- */
+:root:not(.dark) .prose-chat {
+  color: var(--color-campaign-text) !important;
+}
+:root:not(.dark) main .chat-prose {
+  color: var(--color-campaign-text);
+}
+:root:not(.dark) main .chat-prose h1,
+:root:not(.dark) main .chat-prose h2,
+:root:not(.dark) main .chat-prose h4,
+:root:not(.dark) main .chat-prose strong {
+  color: var(--color-campaign-text) !important;
+}
+:root:not(.dark) main .chat-prose em {
+  color: var(--color-campaign-text-sec);
+}
+:root:not(.dark) main .chat-prose blockquote {
+  color: var(--color-campaign-text);
+}
+:root:not(.dark) main .chat-prose :not(pre) > code {
+  background: rgba(31, 63, 120, 0.08);
+  color: var(--color-campaign-primary);
+}
+:root:not(.dark) main .chat-prose pre {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: var(--color-campaign-text);
 }
 
 /* --- Gradient text fix (ensure visibility) --- */

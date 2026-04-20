@@ -1,11 +1,13 @@
 "use client";
 
 import { useAuth } from "@/contexts/AuthContext";
-import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User, LifeBuoy } from "lucide-react";
+import { Bell, Settings, X, AlertTriangle, Info, AlertCircle, PanelLeftClose, PanelLeftOpen, LogOut, User, Sun, Moon, BookOpen, Bug, HelpCircle } from "lucide-react";
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { SmartSearch } from "./SmartSearch";
 import { apiUrl } from "@/lib/apiBase";
+import { useTheme } from "@/components/providers/ThemeProvider";
+import { ElectionCountdownBar } from "./ElectionCountdown";
 
 interface Alert {
   id: string;
@@ -27,6 +29,7 @@ interface TopbarProps {
 
 export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: TopbarProps) {
   const { user, signOut } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [showAlerts, setShowAlerts] = useState(false);
@@ -42,6 +45,8 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
   const userEmail = user?.email || "";
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const [showHelpMenu, setShowHelpMenu] = useState(false);
+  const helpMenuRef = useRef<HTMLDivElement>(null);
 
   // Close profile menu on outside click
   useEffect(() => {
@@ -54,6 +59,27 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, [showProfileMenu]);
+
+  // Close help menu on outside click
+  useEffect(() => {
+    if (!showHelpMenu) return;
+    const handler = (e: MouseEvent) => {
+      if (helpMenuRef.current && !helpMenuRef.current.contains(e.target as Node)) {
+        setShowHelpMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showHelpMenu]);
+
+  const openGuide = () => {
+    setShowHelpMenu(false);
+    window.dispatchEvent(new Event("fab:open-guide"));
+  };
+  const openTicket = () => {
+    setShowHelpMenu(false);
+    window.dispatchEvent(new Event("fab:open-ticket"));
+  };
 
   // --- Scroll hide/show logic ---
   useEffect(() => {
@@ -254,12 +280,35 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
         </h2>
 
         <div className="flex items-center gap-1.5">
+          <div className="relative" ref={helpMenuRef}>
+            <button
+              onClick={() => setShowHelpMenu((v) => !v)}
+              className="p-2 text-slate-400 hover:text-cyan-400 transition-colors rounded-lg hover:bg-white/10"
+              title="Ayuda"
+              aria-label="Ayuda"
+            >
+              <HelpCircle size={18} strokeWidth={2} />
+            </button>
+            {showHelpMenu && (
+              <div className="absolute right-0 top-full mt-2 w-56 bg-[#0f1729] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
+                <button onClick={openGuide} className="w-full flex items-center gap-3 px-3 py-2.5 text-slate-200 hover:bg-[#162036] text-sm transition-colors">
+                  <BookOpen size={16} className="text-cyan-400" />
+                  Tutorial
+                </button>
+                <button onClick={openTicket} className="w-full flex items-center gap-3 px-3 py-2.5 text-slate-200 hover:bg-[#162036] text-sm transition-colors border-t border-[#1e3054]">
+                  <Bug size={16} className="text-rose-400" />
+                  Reportar fallo
+                </button>
+              </div>
+            )}
+          </div>
           <button
-            onClick={() => window.dispatchEvent(new Event("fab:toggle"))}
-            className="p-2 text-slate-400 hover:text-cyan-400 transition-colors rounded-lg hover:bg-white/10"
-            title="Ayuda"
+            onClick={toggleTheme}
+            className="p-2 text-slate-400 hover:text-campaign-yellow transition-colors rounded-lg hover:bg-white/10"
+            title={theme === "light" ? "Modo oscuro" : "Modo claro"}
+            aria-label="Cambiar tema"
           >
-            <LifeBuoy size={18} strokeWidth={2} />
+            {theme === "light" ? <Moon size={18} strokeWidth={2} /> : <Sun size={18} strokeWidth={2} />}
           </button>
           {renderBell(18)}
           {/* Profile avatar with dropdown */}
@@ -346,12 +395,55 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
         <SmartSearch />
 
         <div className="flex items-center space-x-3">
+          <div className="relative" ref={helpMenuRef}>
+            <button
+              onClick={() => setShowHelpMenu((v) => !v)}
+              className="p-2.5 text-gray-400 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-cyan-400 transition-all bg-gray-50 dark:bg-[#162036] rounded-xl hover:bg-campaign-primary/5 dark:hover:bg-cyan-500/10 border border-transparent dark:border-[#1e3054]"
+              title="Ayuda y soporte"
+              aria-label="Ayuda y soporte"
+            >
+              <HelpCircle size={20} strokeWidth={2} />
+            </button>
+            {showHelpMenu && (
+              <div className="absolute right-0 top-full mt-2 w-64 bg-white dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] rounded-xl shadow-2xl shadow-black/10 dark:shadow-black/50 overflow-hidden z-50">
+                <div className="px-4 py-3 border-b border-gray-100 dark:border-[#1e3054]">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-campaign-text-sec dark:text-slate-400">
+                    Ayuda y soporte
+                  </p>
+                </div>
+                <button
+                  onClick={openGuide}
+                  className="w-full flex items-center gap-3 px-4 py-3 text-sm text-campaign-text dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-[#162036] transition-colors"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center flex-shrink-0">
+                    <BookOpen size={15} className="text-white" />
+                  </div>
+                  <div className="text-left">
+                    <p className="font-bold leading-tight">Tutorial</p>
+                    <p className="text-[10px] text-campaign-text-sec dark:text-slate-500">Recorrido por la plataforma</p>
+                  </div>
+                </button>
+                <button
+                  onClick={openTicket}
+                  className="w-full flex items-center gap-3 px-4 py-3 text-sm text-campaign-text dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-[#162036] transition-colors border-t border-gray-100 dark:border-[#1e3054]"
+                >
+                  <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-rose-500 to-orange-500 flex items-center justify-center flex-shrink-0">
+                    <Bug size={15} className="text-white" />
+                  </div>
+                  <div className="text-left">
+                    <p className="font-bold leading-tight">Reportar fallo</p>
+                    <p className="text-[10px] text-campaign-text-sec dark:text-slate-500">Captura automática incluida</p>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
           <button
-            onClick={() => window.dispatchEvent(new Event("fab:toggle"))}
-            className="p-2.5 text-gray-400 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-cyan-400 transition-all bg-gray-50 dark:bg-[#162036] rounded-xl hover:bg-campaign-primary/5 dark:hover:bg-cyan-500/10 border border-transparent dark:border-[#1e3054]"
-            title="Ayuda y soporte"
+            onClick={toggleTheme}
+            className="p-2.5 text-gray-400 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-campaign-yellow transition-all bg-gray-50 dark:bg-[#162036] rounded-xl hover:bg-campaign-primary/5 dark:hover:bg-campaign-yellow/10 border border-transparent dark:border-[#1e3054]"
+            title={theme === "light" ? "Modo oscuro" : "Modo claro"}
           >
-            <LifeBuoy size={20} strokeWidth={2} />
+            {theme === "light" ? <Moon size={20} strokeWidth={2} /> : <Sun size={20} strokeWidth={2} />}
           </button>
           {renderBell()}
 
@@ -402,6 +494,9 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
           </div>
         </div>
       </div>
+
+      {/* ============ COUNTDOWN SUB-NAVBAR (full width, all sizes) ============ */}
+      <ElectionCountdownBar />
     </header>
   );
 }
