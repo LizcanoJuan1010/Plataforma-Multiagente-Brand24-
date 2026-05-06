@@ -206,6 +206,12 @@ async def _polling_loop(bot_id: str) -> None:
                 updates = data.get("result", []) or []
                 retry_delay = TELEGRAM_RETRY_DELAY
                 state["retry_delay"] = retry_delay
+                # Heartbeat: marcar polling sano aunque updates esté vacío.
+                # Antes solo se actualizaba dentro del for, dando la falsa
+                # impresión de que el bot llevaba días sin responder cuando
+                # simplemente no había mensajes nuevos.
+                ctx.last_ok_at = datetime.now(timezone.utc).isoformat()
+                ctx.last_error = ""
 
                 for update in updates:
                     new_offset = update["update_id"] + 1
@@ -222,7 +228,6 @@ async def _polling_loop(bot_id: str) -> None:
                     offset = new_offset
                     state["offset"] = offset
                     await _save_offset(bot_id, offset)
-                    ctx.last_ok_at = datetime.now(timezone.utc).isoformat()
 
             except asyncio.CancelledError:
                 logger.info(f"[poll {bot_id}] cancelled")

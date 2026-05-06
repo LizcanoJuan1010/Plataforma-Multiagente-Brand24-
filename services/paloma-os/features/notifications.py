@@ -11,8 +11,38 @@ from datetime import datetime, timezone
 
 from clients.telegram_service import send_message, send_document, get_alert_chat_id, list_connected_accounts
 from clients.email_service import send_email
-from storage.telegram_storage import get_alert_subscribers, get_brief_subscribers
+from storage.telegram_storage import get_alert_subscribers, get_brief_subscribers, toggle_subscriber
 from db import get_db
+
+
+_BLOCKED_PATTERNS = (
+    "bot was blocked by the user",
+    "user is deactivated",
+    "chat not found",
+    "bot was kicked",
+)
+
+
+async def _maybe_deactivate_blocked(chat_id, reason: str) -> None:
+    """Si Telegram nos dice que el chat ya no es alcanzable, marca el sub
+    como inactivo para no seguir martillando. Idempotente: si chat_id no
+    está en telegram_subscribers, toggle_subscriber retorna False y no rompe.
+    """
+    if not reason:
+        return
+    low = reason.lower()
+    if not any(p in low for p in _BLOCKED_PATTERNS):
+        return
+    try:
+        cid_int = int(chat_id)
+    except (TypeError, ValueError):
+        return
+    try:
+        toggled = await toggle_subscriber(cid_int, False)
+        if toggled:
+            print(f"[Notifications] Sub {cid_int} desactivado automáticamente: {reason[:80]}")
+    except Exception as e:
+        print(f"[Notifications] _maybe_deactivate_blocked warn: {e}")
 
 
 async def _log_brief_delivery(
@@ -233,6 +263,7 @@ async def _dispatch_alert_telegram(alert: dict, severity: str, category: str) ->
         )
     for cid, bid, reason in failed:
         print(f"[Notifications] Alerta falló a chat_id={cid} bot_id={bid}: {reason}")
+        await _maybe_deactivate_blocked(cid, reason)
 
     return sent
 
@@ -327,6 +358,7 @@ async def dispatch_brief(
                 brief_id, "telegram", chat_id, "failed",
                 bot_id=bot_id, error=reason, sub_kind="message",
             )
+            await _maybe_deactivate_blocked(chat_id, reason)
             return False, reason, "message"
         if pdf_bytes:
             rd = await send_document(chat_id, pdf_bytes, pdf_filename, caption=pdf_caption, **kwargs)

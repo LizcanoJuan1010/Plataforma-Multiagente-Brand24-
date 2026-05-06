@@ -25,6 +25,7 @@ from pathlib import Path
 
 import httpx
 
+from clients._loop_cache import LoopClientCache
 from logger import get_logger
 
 logger = get_logger("telegram")
@@ -36,7 +37,13 @@ _bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
 _alert_chat_id: str = os.getenv("TELEGRAM_ALERT_CHAT_ID", "")
 _credentials_loaded: bool = False
 
-_client: httpx.AsyncClient | None = None
+# Multi-loop safe: un AsyncClient por event loop. Antes era singleton global,
+# pero workers (scheduler/brief) corren en threads con loops propios y al
+# tocarlo cross-loop tiraban "TCPTransport closed; the handler is closed"
+# (encode/httpx#3544). Ver clients/_loop_cache.py.
+_client_cache: LoopClientCache[httpx.AsyncClient] = LoopClientCache(
+    factory=lambda: httpx.AsyncClient(timeout=30.0),
+)
 
 # Per-task active bot token. Cada asyncio.Task copia el ContextVar al arrancar,
 # permitiendo que N polling loops corran en paralelo y que cualquier send_message
@@ -225,19 +232,13 @@ async def load_all_bots_from_db() -> int:
 
 
 def _get_client() -> httpx.AsyncClient:
-    global _client
-    if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(timeout=30.0)
-    return _client
+    return _client_cache.get()
 
 
 async def close_client() -> None:
-    """Cierra el cliente HTTP. Llamar en shutdown."""
-    global _client
-    if _client is not None and not _client.is_closed:
-        await _client.aclose()
-        _client = None
-        logger.info("HTTP client cerrado")
+    """Cierra el cliente HTTP del loop actual. Llamar en shutdown."""
+    await _client_cache.close_current()
+    logger.info("HTTP client cerrado (loop actual)")
 
 
 def _base_url() -> str:
