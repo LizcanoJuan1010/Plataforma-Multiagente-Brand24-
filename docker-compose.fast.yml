@@ -1,0 +1,38 @@
+# =============================================================================
+# Override "fast" del frontend: bind-mount del build output en lugar de imagen.
+#
+# Uso: NUNCA solo. Siempre como override del compose principal.
+#   docker compose -f docker-compose.prod.yml -f docker-compose.fast.yml up -d frontend
+#
+# O via el helper:
+#   bash scripts/deploy-frontend-fast.sh
+#
+# Que hace:
+#   - Anula `build:` del frontend → usa imagen base node:20-alpine directamente.
+#   - Bind-monta el build output del host (./frontend/.next/standalone, static, public).
+#   - El container ya no contiene codigo: el host es la fuente de verdad.
+#
+# Trade-off vs flow normal:
+#   + Restart en ~5s (sin rebuild de imagen)
+#   + Build se hace en container temporal Alpine (compatible musl), NO compite
+#     con frontend viejo + paloma-os por RAM.
+#   - Requiere correr `npm run build` previamente (lo hace el script helper).
+#   - Si falta `frontend/.next/standalone/server.js` el container falla al
+#     arrancar con "Cannot find module".
+# =============================================================================
+
+services:
+  frontend:
+    # Anula build: del compose principal (no genera imagen propia)
+    build: !reset null
+    image: node:20-alpine
+    working_dir: /app
+    user: "1001:1001"  # mismo UID/GID que el Dockerfile original (nextjs:nodejs)
+    volumes:
+      # Standalone output: contiene server.js + node_modules minimo + .next sin static
+      - ./frontend/.next/standalone:/app
+      # Static assets (CSS/JS chunks compilados) — Next.js los busca en /app/.next/static
+      - ./frontend/.next/static:/app/.next/static:ro
+      # Public assets (imagenes estaticas, favicon, etc.)
+      - ./frontend/public:/app/public:ro
+    command: ["node", "server.js"]

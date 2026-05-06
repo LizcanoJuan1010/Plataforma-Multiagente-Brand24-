@@ -66,6 +66,19 @@ def get_calendar_info() -> dict:
     }
 
 
+# ---- Custom Job Handlers ----
+# Jobs con "handler" en JOBS bypasean el orchestrator/agente LLM y ejecutan
+# directamente una funcion async. Util para pipelines compuestos (daily_brief
+# genera datos + LLM + HTML + PDF + email + Telegram en un solo flujo) que no
+# encajan en el modelo 1-agente-1-prompt.
+
+async def _run_daily_brief_handler() -> dict:
+    """Dispara el pipeline completo: datos -> LLM estrategico -> HTML+PDF ->
+    email subscribers + Telegram multi-tenant con PDF adjunto."""
+    from features.daily_brief import DailyBriefGenerator  # lazy: circular import
+    return await DailyBriefGenerator().generate_and_distribute()
+
+
 # ---- Job Definitions ----
 
 JOBS = [
@@ -73,6 +86,7 @@ JOBS = [
         "id": "daily_brief",
         "name": "Briefing Diario",
         "agent_id": "executive_summary_generator",
+        "handler": _run_daily_brief_handler,
         "prompt": (
             "Genera el briefing matutino del dia de hoy para el equipo de campana de Paloma Valencia. "
             f"Faltan {days_to_election()} dias para las elecciones. "
@@ -258,21 +272,105 @@ JOBS = [
     },
 ]
 
-# Track last run time per job and next run
+# Track last run time per job and next run.
+# Estado persistido en Mongo (scheduler_state) para sobrevivir restarts:
+# si el contenedor reinicia después de la hora programada del día sin haber
+# corrido todavía, el catch-up dispara el job inmediatamente en vez de
+# saltarlo a mañana (perdiendo el día).
 _job_state: dict[str, dict] = {}
+_state_loaded_from_db = False
+
+
+async def _load_state_from_db() -> None:
+    """Hidrata _job_state desde Mongo. Llamar una vez al boot.
+
+    Bootstrap: si no hay state para `daily_brief` pero ya existe un brief
+    de hoy en `daily_briefs`, asumimos que ya corrió hoy y registramos
+    last_run apropiado. Evita catch-up espurio en el primer despliegue.
+    """
+    global _state_loaded_from_db
+    try:
+        from db import get_db
+        db = get_db()
+        if db is None:
+            return
+        cursor = db["scheduler_state"].find({})
+        async for doc in cursor:
+            jid = doc.get("job_id")
+            if not jid:
+                continue
+            _job_state[jid] = {
+                "last_run": doc.get("last_run"),
+                "next_run": doc.get("next_run"),
+                "last_status": doc.get("last_status"),
+            }
+        _state_loaded_from_db = True
+
+        # Bootstrap daily_brief desde daily_briefs si no había state.
+        if "daily_brief" not in _job_state:
+            today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            today_brief = await db["daily_briefs"].find_one(
+                {"date": today_iso}, {"created_at": 1}
+            )
+            if today_brief and today_brief.get("created_at"):
+                last_run = today_brief["created_at"]
+                _job_state["daily_brief"] = {"last_run": last_run, "next_run": None}
+                await _save_job_state_to_db("daily_brief", _job_state["daily_brief"])
+                logger.info(f"Bootstrap daily_brief: last_run={last_run} (desde daily_briefs)")
+
+        logger.info(f"Scheduler state hidratado desde Mongo: {list(_job_state.keys())}")
+    except Exception as e:
+        logger.warning(f"No se pudo cargar scheduler_state desde Mongo: {e}")
+
+
+async def _save_job_state_to_db(jid: str, state: dict) -> None:
+    """Persiste el estado de un job tras una ejecución."""
+    try:
+        from db import get_db
+        db = get_db()
+        if db is None:
+            return
+        await db["scheduler_state"].update_one(
+            {"job_id": jid},
+            {"$set": {"job_id": jid, **state, "updated_at": datetime.now(timezone.utc).isoformat()}},
+            upsert=True,
+        )
+    except Exception as e:
+        logger.warning(f"No se pudo persistir scheduler_state[{jid}]: {e}")
 
 
 def _init_job_state():
-    """Inicializa el estado de cada job con next_run."""
+    """Inicializa next_run de cada job. Llamar después de _load_state_from_db.
+
+    Lógica catch-up:
+    - Si hay last_run en estado: next_run = last_run + interval (puede caer en
+      el pasado → el loop principal lo dispara inmediatamente).
+    - Si no hay last_run: usa la hora programada de hoy. Si ya pasó, dispara
+      ahora (catch-up del día) en vez de saltar a mañana.
+    """
     now = datetime.now(timezone.utc)
     colombia_offset = timedelta(hours=-5)
 
     for job in JOBS:
         jid = job["id"]
-        if jid in _job_state:
+        existing = _job_state.get(jid)
+        if existing and existing.get("next_run"):
             continue
 
-        # Calculate next run: today at schedule_hour (Colombia time) converted to UTC
+        last_run_str = (existing or {}).get("last_run")
+        if last_run_str:
+            try:
+                last_run = datetime.fromisoformat(last_run_str)
+                next_run_utc = last_run + timedelta(hours=job["interval_hours"])
+                _job_state[jid] = {
+                    "last_run": last_run_str,
+                    "next_run": next_run_utc.isoformat(),
+                    "last_status": (existing or {}).get("last_status"),
+                }
+                continue
+            except ValueError:
+                pass  # cae al cálculo por hora programada
+
         colombia_now = now + colombia_offset
         target = colombia_now.replace(
             hour=job["schedule_hour"],
@@ -280,15 +378,21 @@ def _init_job_state():
             second=0,
             microsecond=0,
         )
-        # If we already passed this time today, schedule for tomorrow
         if target <= colombia_now:
-            target += timedelta(days=1)
-        # Convert back to UTC
-        next_run_utc = target - colombia_offset
+            # Ya pasó la hora hoy: si el job es daily (interval >= 24h) y no ha
+            # corrido hoy, dispara ahora (catch-up). Si es sub-diario, igual
+            # vamos al próximo slot natural.
+            if job["interval_hours"] >= 24:
+                next_run_utc = now  # dispara en el primer tick del loop
+            else:
+                target += timedelta(hours=job["interval_hours"])
+                next_run_utc = target - colombia_offset
+        else:
+            next_run_utc = target - colombia_offset
 
         _job_state[jid] = {
-            "last_run": None,
-            "next_run": next_run_utc.isoformat(),
+            "last_run": (existing or {}).get("last_run"),
+            "next_run": next_run_utc.isoformat() if isinstance(next_run_utc, datetime) else next_run_utc,
         }
 
 
@@ -328,8 +432,111 @@ def get_scheduler_history(limit: int = 10) -> list[dict]:
     return scheduler_activities[:limit]
 
 
+async def _execute_handler_job(job: dict) -> dict:
+    """Ejecuta un job con handler custom (sin orchestrator/agente LLM).
+    Replica la telemetria + activity log del path agente para consistencia en la UI."""
+    job_id = job["id"]
+    job_name = job["name"]
+    handler = job["handler"]
+
+    activity = create_activity(
+        agent_id=job_id,
+        agent_name=job_name,
+        action=f"{job_id}_trigger",
+        metadata={"job_id": job_id, "job_name": job_name, "handler": True},
+    )
+
+    emit_event({
+        "type": "activity_update",
+        "agent_id": job_id,
+        "agent_name": job_name,
+        "activity_id": activity["id"],
+        "action": job_name,
+        "status": "running",
+    })
+
+    emit_event({
+        "type": "scheduler_task",
+        "agent_id": job_id,
+        "agent_name": job_name,
+        "task_name": job_name,
+    })
+
+    job_timeout = int(job.get("timeout", 600))
+    try:
+        result = await asyncio.wait_for(handler(), timeout=job_timeout)
+
+        result_dict = result if isinstance(result, dict) else {"result": str(result)}
+        completed = complete_activity(
+            activity["id"],
+            status="success",
+            result=result_dict,
+        )
+
+        emit_event({
+            "type": "activity_update",
+            "agent_id": job_id,
+            "agent_name": job_name,
+            "activity_id": activity["id"],
+            "action": job_name,
+            "status": "success",
+            "duration_ms": completed["duration_ms"] if completed else None,
+        })
+
+        return {"status": "success", **result_dict}
+
+    except asyncio.TimeoutError:
+        error_msg = f"Job timeout after {job_timeout}s"
+        complete_activity(activity["id"], status="error", error=error_msg)
+
+        emit_event({
+            "type": "activity_update",
+            "agent_id": job_id,
+            "agent_name": job_name,
+            "activity_id": activity["id"],
+            "action": job_name,
+            "status": "error",
+            "error": error_msg,
+        })
+
+        emit_event({
+            "type": "alert_created",
+            "agent_id": job_id,
+            "agent_name": job_name,
+            "context": f"Job programado '{job_name}' fallo: {error_msg[:200]}",
+        })
+
+        return {"status": "error", "error": error_msg}
+
+    except Exception as e:
+        error_msg = str(e)
+        complete_activity(activity["id"], status="error", error=error_msg)
+
+        emit_event({
+            "type": "activity_update",
+            "agent_id": job_id,
+            "agent_name": job_name,
+            "activity_id": activity["id"],
+            "action": job_name,
+            "status": "error",
+            "error": error_msg,
+        })
+
+        emit_event({
+            "type": "alert_created",
+            "agent_id": job_id,
+            "agent_name": job_name,
+            "context": f"Job programado '{job_name}' fallo: {error_msg[:200]}",
+        })
+
+        return {"status": "error", "error": error_msg}
+
+
 async def _execute_job(job: dict, orchestrator) -> dict:
-    """Ejecuta un job del scheduler via el orquestador."""
+    """Ejecuta un job del scheduler via el orquestador (o handler custom si aplica)."""
+    if job.get("handler"):
+        return await _execute_handler_job(job)
+
     agent_id = job["agent_id"]
     agent = orchestrator.get_agent(agent_id)
     if not agent:
@@ -460,12 +667,17 @@ async def scheduler_loop(orchestrator):
     """
     Background loop: revisa cada minuto si algun job debe ejecutarse.
     Usa el patron de collection_loop pero con schedule-based triggers.
+    Estado persistido en Mongo (`scheduler_state`) → catch-up tras restart.
     """
-    logger.info("Loop iniciado. Jobs configurados:")
+    logger.info("Loop iniciado. Cargando estado persistido…")
+    await _load_state_from_db()
     _init_job_state()
     for job in JOBS:
         state = _job_state[job["id"]]
-        logger.info(f"  - {job['name']} (agente: {job['agent_id']}, next: {state['next_run']})")
+        logger.info(
+            f"  - {job['name']} (agente: {job['agent_id']}, "
+            f"last: {state.get('last_run')}, next: {state.get('next_run')})"
+        )
 
     await asyncio.sleep(30)  # Espera inicial para que todo arranque
 
@@ -494,11 +706,13 @@ async def scheduler_loop(orchestrator):
                     while new_next <= now:
                         new_next += interval
 
-                    _job_state[jid] = {
+                    new_state = {
                         "last_run": now.isoformat(),
                         "next_run": new_next.isoformat(),
                         "last_status": result.get("status", "unknown"),
                     }
+                    _job_state[jid] = new_state
+                    await _save_job_state_to_db(jid, new_state)
 
         except Exception as e:
             logger.error(f"Error en loop: {e}", exc_info=True)

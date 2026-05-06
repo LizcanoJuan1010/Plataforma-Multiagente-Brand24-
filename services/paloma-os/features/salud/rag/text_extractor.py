@@ -2,6 +2,7 @@
 RAG - Extractor de texto de documentos.
 Soporta PDF, DOCX, TXT/MD/CSV y placeholder para imagenes (OCR futuro).
 """
+import asyncio
 import io
 from typing import Tuple
 
@@ -11,16 +12,20 @@ async def extract_text(
 ) -> Tuple[str, dict]:
     """
     Extrae texto de un documento.  Retorna (texto, metadata_extraccion).
+
+    Los extractores (pdfplumber, python-docx) son CPU-bound y bloquean el event
+    loop. Se ejecutan en un threadpool via asyncio.to_thread para no congelar
+    toda la API mientras se procesa un PDF grande.
     """
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
 
     try:
         if ext == "pdf" or content_type == "application/pdf":
-            return _extract_pdf(file_bytes)
+            return await asyncio.to_thread(_extract_pdf, file_bytes)
         elif ext == "docx" or content_type in (
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ):
-            return _extract_docx(file_bytes)
+            return await asyncio.to_thread(_extract_docx, file_bytes)
         elif ext in ("txt", "md", "csv", "log"):
             return _extract_text_file(file_bytes)
         elif ext in ("jpg", "jpeg", "png", "webp", "bmp", "tiff"):

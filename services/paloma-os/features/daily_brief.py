@@ -585,8 +585,8 @@ def render_brief_html(brief_data: dict) -> str:
     return template.render(**brief_data)
 
 
-def render_brief_pdf(html: str) -> bytes:
-    """Convert HTML to PDF using WeasyPrint."""
+def _render_brief_pdf_sync(html: str) -> bytes:
+    """Sync WeasyPrint render. Llamar siempre vía render_brief_pdf()."""
     try:
         from weasyprint import HTML
         return HTML(string=html).write_pdf()
@@ -599,15 +599,33 @@ def render_brief_pdf(html: str) -> bytes:
         return b""
 
 
+async def render_brief_pdf(html: str) -> bytes:
+    """Convert HTML to PDF using WeasyPrint, fuera del event loop."""
+    return await asyncio.to_thread(_render_brief_pdf_sync, html)
+
+
 # ---------------------------------------------------------------------------
 # Storage
 # ---------------------------------------------------------------------------
 
 async def _save_brief(brief_data: dict, html: str, pdf_bytes: bytes) -> dict:
-    """Save brief to database and PDF to disk."""
-    brief_id = uuid4().hex[:12]
+    """Save brief to database and PDF to disk.
+
+    El id de un brief se mantiene estable por fecha: si ya existe un brief
+    para `date_str`, reusamos su id en lugar de generar uno nuevo. Eso impide
+    que enlaces previos (frontend, telegram) queden rotos al regenerar.
+    """
     now = datetime.now(timezone.utc)
     date_str = now.strftime("%Y-%m-%d")
+
+    db = get_db()
+    brief_id: str | None = None
+    if db is not None:
+        existing = await db["daily_briefs"].find_one({"date": date_str}, {"id": 1})
+        if existing and existing.get("id"):
+            brief_id = existing["id"]
+    if not brief_id:
+        brief_id = uuid4().hex[:12]
 
     record = {
         "id": brief_id,
@@ -617,8 +635,6 @@ async def _save_brief(brief_data: dict, html: str, pdf_bytes: bytes) -> dict:
         "created_at": now.isoformat(),
     }
 
-    # Save to MongoDB
-    db = get_db()
     if db is not None:
         await db["daily_briefs"].update_one(
             {"date": date_str},
@@ -666,38 +682,122 @@ async def _get_subscribers() -> list[dict]:
         return []
 
 
-async def _send_to_subscribers(brief_data: dict, html: str, pdf_bytes: bytes) -> int:
-    """Send brief email to all active subscribers. Returns count sent."""
+async def _enqueue_outbox(brief_id: str, date_str: str, email: str) -> None:
+    """Inserta (idempotentemente) un job pending para email de un brief."""
+    db = get_db()
+    if db is None:
+        return
+    now = datetime.now(timezone.utc)
+    try:
+        await db["brief_email_outbox"].update_one(
+            {"brief_id": brief_id, "email": email},
+            {
+                "$setOnInsert": {
+                    "brief_id": brief_id,
+                    "date": date_str,
+                    "email": email,
+                    "status": "pending",
+                    "attempts": 0,
+                    "created_at": now.isoformat(),
+                    "next_attempt_at": now.isoformat(),
+                    "last_error": None,
+                }
+            },
+            upsert=True,
+        )
+    except Exception as e:
+        # Race en el unique index: ya existe → no es error real.
+        print(f"[DailyBrief] enqueue outbox warn ({email}): {e}")
+
+
+async def _mark_outbox(brief_id: str, email: str, status: str, error: str | None = None) -> None:
+    """Actualiza el job del outbox tras un intento."""
+    db = get_db()
+    if db is None:
+        return
+    now = datetime.now(timezone.utc)
+    update: dict = {
+        "status": status,
+        "last_attempt_at": now.isoformat(),
+    }
+    if error is not None:
+        update["last_error"] = error[:500]
+    if status == "sent":
+        update["sent_at"] = now.isoformat()
+    elif status in ("pending", "failed"):
+        # Backoff exponencial: 1m, 5m, 15m, 1h, 6h. Cap 24h.
+        from random import uniform
+        delays = [60, 300, 900, 3600, 21600, 86400]
+        # Leemos attempts después de incrementar para escoger backoff.
+    try:
+        if status in ("pending", "failed"):
+            doc = await db["brief_email_outbox"].find_one_and_update(
+                {"brief_id": brief_id, "email": email},
+                {"$inc": {"attempts": 1}, "$set": update},
+                return_document=True,
+            )
+            if doc:
+                attempts = doc.get("attempts", 1)
+                delays = [60, 300, 900, 3600, 21600, 86400]
+                delay = delays[min(attempts - 1, len(delays) - 1)]
+                next_at = (now + timedelta(seconds=delay)).isoformat()
+                await db["brief_email_outbox"].update_one(
+                    {"brief_id": brief_id, "email": email},
+                    {"$set": {"next_attempt_at": next_at}},
+                )
+        else:
+            await db["brief_email_outbox"].update_one(
+                {"brief_id": brief_id, "email": email},
+                {"$set": update},
+            )
+    except Exception as e:
+        print(f"[DailyBrief] mark outbox warn: {e}")
+
+
+async def _send_to_subscribers(brief_data: dict, html: str, pdf_bytes: bytes, brief_id: str | None = None) -> int:
+    """Send brief email to all active subscribers via outbox. Returns count sent en este intento."""
     subscribers = await _get_subscribers()
     if not subscribers:
         print("[DailyBrief] No hay suscriptores activos")
         return 0
 
     date_str = brief_data.get("fecha_generacion", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
+    # `fecha_generacion` puede traer formato humano; normalizamos a ISO si es posible.
+    iso_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     subject = f"Briefing Diario PalomaOS — {date_str}"
 
     attachments = []
     if pdf_bytes:
         attachments.append({
-            "filename": f"briefing_{date_str}.pdf",
+            "filename": f"briefing_{iso_date}.pdf",
             "content": pdf_bytes,
         })
+
+    bid = brief_id or iso_date  # fallback razonable si no nos pasaron id
 
     sent = 0
     for sub in subscribers:
         email = sub.get("email", "")
         if not email:
             continue
+        await _enqueue_outbox(bid, iso_date, email)
         result = await send_email(
             to=email,
             subject=subject,
             html=html,
             attachments=attachments if attachments else None,
         )
-        if result.get("status") == "sent":
+        status = result.get("status")
+        if status == "sent":
+            await _mark_outbox(bid, email, "sent")
             sent += 1
+        elif status == "skipped":
+            # No es error nuestro (provider no configurado, circuit open). Lo dejamos pending para retry del worker.
+            await _mark_outbox(bid, email, "pending", error=f"skipped: {result.get('reason')}")
+        else:
+            await _mark_outbox(bid, email, "failed", error=str(result.get("reason", "unknown")))
 
-    print(f"[DailyBrief] Emails enviados: {sent}/{len(subscribers)}")
+    print(f"[DailyBrief] Emails enviados (intento inmediato): {sent}/{len(subscribers)}")
     return sent
 
 
@@ -730,22 +830,24 @@ class DailyBriefGenerator:
             html = render_brief_html(analysis)
 
             # 5. Render PDF
-            pdf_bytes = render_brief_pdf(html)
+            pdf_bytes = await render_brief_pdf(html)
 
             # 6. Save
             saved = await _save_brief(analysis, html, pdf_bytes)
 
             # 7. Distribute via email
-            emails_sent = await _send_to_subscribers(analysis, html, pdf_bytes)
+            emails_sent = await _send_to_subscribers(analysis, html, pdf_bytes, brief_id=saved["id"])
 
             # 7b. Distribute via Telegram
             telegram_sent = 0
             telegram_eligible = 0
+            telegram_pdf_failures = 0
             try:
                 from features.notifications import dispatch_brief
-                tg_result = await dispatch_brief(analysis, html, pdf_bytes)
+                tg_result = await dispatch_brief(analysis, html, pdf_bytes, brief_id=saved["id"])
                 telegram_sent = tg_result.get("telegram_sent", 0)
                 telegram_eligible = tg_result.get("telegram_eligible", 0)
+                telegram_pdf_failures = tg_result.get("telegram_pdf_failures", 0)
             except Exception as tg_err:
                 print(f"[DailyBrief] Error Telegram: {tg_err}")
 
@@ -759,13 +861,33 @@ class DailyBriefGenerator:
                 category="briefing",
             )
 
+            # 8b. Alerta automática de delivery parcial.
+            email_subs_total = len(await _get_subscribers())
+            partial_email = email_subs_total > 0 and emails_sent < email_subs_total
+            partial_tg = telegram_eligible > 0 and telegram_sent < telegram_eligible
+            if partial_email or partial_tg or telegram_pdf_failures:
+                await create_alert(
+                    agent_id="daily_brief",
+                    agent_name="Briefing Diario",
+                    title="Brief delivery parcial",
+                    message=(
+                        f"Email: {emails_sent}/{email_subs_total} | "
+                        f"Telegram: {telegram_sent}/{telegram_eligible} "
+                        f"(PDF fail: {telegram_pdf_failures})"
+                    ),
+                    severity="warning",
+                    category="briefing",
+                )
+
             result = {
                 "id": saved["id"],
                 "date": saved["date"],
                 "semaforo": analysis.get("semaforo", "?"),
                 "emails_sent": emails_sent,
+                "email_subs_total": email_subs_total,
                 "telegram_sent": telegram_sent,
                 "telegram_eligible": telegram_eligible,
+                "telegram_pdf_failures": telegram_pdf_failures,
                 "pdf_generated": len(pdf_bytes) > 0,
             }
             print(f"[DailyBrief] Completado: {result}")
@@ -786,7 +908,7 @@ class DailyBriefGenerator:
         analysis["fecha_generacion"] = datetime.now(timezone.utc).strftime("%d de %B de %Y, %H:%M UTC")
 
         html = render_brief_html(analysis)
-        pdf_bytes = render_brief_pdf(html)
+        pdf_bytes = await render_brief_pdf(html)
         saved = await _save_brief(analysis, html, pdf_bytes)
 
         return {
@@ -828,14 +950,47 @@ async def get_briefs(limit: int = 30) -> list[dict]:
     return briefs
 
 
+async def get_brief_by_date(date_str: str) -> dict | None:
+    """Get a brief by ISO date (YYYY-MM-DD), incluyendo HTML."""
+    db = get_db()
+    if db is not None:
+        doc = await db["daily_briefs"].find_one({"date": date_str})
+        if doc:
+            doc.pop("_id", None)
+            return doc
+        return None
+
+    _BRIEFS_DIR.mkdir(exist_ok=True)
+    fpath = _BRIEFS_DIR / f"brief_{date_str}.json"
+    if not fpath.exists():
+        return None
+    try:
+        with open(fpath, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        html_file = data.get("html_file")
+        if html_file:
+            html_path = _BRIEFS_DIR / html_file
+            if html_path.exists():
+                data["html"] = html_path.read_text(encoding="utf-8")
+        return data
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
 async def get_brief_by_id(brief_id: str) -> dict | None:
-    """Get a specific brief including HTML."""
+    """Get a specific brief including HTML.
+
+    Acepta también una fecha ISO (YYYY-MM-DD) para mitigar IDs cambiantes
+    históricos: si parece fecha y no hay match por id, cae a búsqueda por date.
+    """
     db = get_db()
     if db is not None:
         doc = await db["daily_briefs"].find_one({"id": brief_id})
         if doc:
             doc.pop("_id", None)
             return doc
+        if len(brief_id) == 10 and brief_id[4] == "-" and brief_id[7] == "-":
+            return await get_brief_by_date(brief_id)
         return None
 
     # JSON fallback
@@ -869,17 +1024,19 @@ async def send_existing_brief(brief_id: str) -> dict:
         data = brief.get("data", brief)
         html = render_brief_html(data)
 
-    pdf_bytes = render_brief_pdf(html)
-    emails_sent = await _send_to_subscribers(brief.get("data", brief), html, pdf_bytes)
+    pdf_bytes = await render_brief_pdf(html)
+    emails_sent = await _send_to_subscribers(brief.get("data", brief), html, pdf_bytes, brief_id=brief.get("id"))
 
     # Also send via Telegram
     telegram_sent = 0
     telegram_eligible = 0
+    telegram_pdf_failures = 0
     try:
         from features.notifications import dispatch_brief
-        tg_result = await dispatch_brief(brief.get("data", brief), html, pdf_bytes)
+        tg_result = await dispatch_brief(brief.get("data", brief), html, pdf_bytes, brief_id=brief.get("id"))
         telegram_sent = tg_result.get("telegram_sent", 0)
         telegram_eligible = tg_result.get("telegram_eligible", 0)
+        telegram_pdf_failures = tg_result.get("telegram_pdf_failures", 0)
     except Exception as tg_err:
         print(f"[DailyBrief] Error Telegram en send_existing: {tg_err}")
 
@@ -889,6 +1046,7 @@ async def send_existing_brief(brief_id: str) -> dict:
         "emails_sent": emails_sent,
         "telegram_sent": telegram_sent,
         "telegram_eligible": telegram_eligible,
+        "telegram_pdf_failures": telegram_pdf_failures,
     }
 
 
@@ -1024,3 +1182,90 @@ async def toggle_subscriber(sub_id: str) -> dict | None:
         return None
     except (json.JSONDecodeError, OSError):
         return None
+
+
+# ---------------------------------------------------------------------------
+# Email outbox retry worker
+# ---------------------------------------------------------------------------
+
+# Cap de reintentos antes de marcar permanently failed (deja de reintentar).
+_OUTBOX_MAX_ATTEMPTS = 12  # con backoff: ~1+5+15+60+360+1440min ≈ 30+ horas
+
+
+async def _retry_one_outbox_job(job: dict) -> None:
+    """Reintenta un job del outbox: re-renderiza y reenvía."""
+    db = get_db()
+    if db is None:
+        return
+    brief_id = job.get("brief_id")
+    email = job.get("email")
+    date_str = job.get("date")
+    if not (brief_id and email and date_str):
+        return
+
+    brief = await get_brief_by_id(brief_id) if brief_id else None
+    if not brief:
+        brief = await get_brief_by_date(date_str)
+    if not brief:
+        await _mark_outbox(brief_id, email, "failed", error="brief not found at retry")
+        return
+
+    html = brief.get("html") or ""
+    if not html:
+        data = brief.get("data", brief)
+        html = render_brief_html(data)
+    pdf_bytes = await render_brief_pdf(html) if html else b""
+
+    subject = f"Briefing Diario PalomaOS — {date_str}"
+    attachments = []
+    if pdf_bytes:
+        attachments.append({
+            "filename": f"briefing_{date_str}.pdf",
+            "content": pdf_bytes,
+        })
+    result = await send_email(
+        to=email,
+        subject=subject,
+        html=html,
+        attachments=attachments if attachments else None,
+    )
+    status = result.get("status")
+    if status == "sent":
+        await _mark_outbox(brief_id, email, "sent")
+    elif status == "skipped":
+        await _mark_outbox(brief_id, email, "pending", error=f"skipped: {result.get('reason')}")
+    else:
+        await _mark_outbox(brief_id, email, "failed", error=str(result.get("reason", "unknown")))
+
+
+async def email_outbox_worker_loop():
+    """Worker que reintenta jobs pendientes del outbox cada 60s.
+
+    Bucle infinito; pensado para correr como background task. Considera
+    `pending` y `failed` cuyo `next_attempt_at` ya pasó, hasta el cap de attempts.
+    """
+    print("[OutboxWorker] Iniciado")
+    while True:
+        try:
+            db = get_db()
+            if db is None:
+                await asyncio.sleep(60)
+                continue
+            now_iso = datetime.now(timezone.utc).isoformat()
+            cursor = db["brief_email_outbox"].find({
+                "status": {"$in": ["pending", "failed"]},
+                "attempts": {"$lt": _OUTBOX_MAX_ATTEMPTS},
+                "next_attempt_at": {"$lte": now_iso},
+            }).limit(20)
+            jobs = await cursor.to_list(length=20)
+            if jobs:
+                print(f"[OutboxWorker] {len(jobs)} jobs por reintentar")
+            for job in jobs:
+                try:
+                    await _retry_one_outbox_job(job)
+                except Exception as e:
+                    print(f"[OutboxWorker] Error en job {job.get('email')}: {e}")
+                    await _mark_outbox(job.get("brief_id"), job.get("email"), "failed", error=str(e))
+        except Exception as loop_err:
+            print(f"[OutboxWorker] Error en loop: {loop_err}")
+        await asyncio.sleep(60)

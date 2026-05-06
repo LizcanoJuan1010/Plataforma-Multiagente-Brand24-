@@ -73,6 +73,20 @@ export default function EntrevistasPage() {
   const [expandedInterview, setExpandedInterview] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
 
+  // Backfill progress (populates from /backfill-raw/status)
+  type BackfillStatus = {
+    running: boolean;
+    processed: number;
+    analyzed: number;
+    skipped_existing: number;
+    skipped_no_transcript: number;
+    errors: number;
+    last_candidate: string | null;
+    scope: string | null;
+    raw?: { raw_total?: number; raw_with_transcript?: number; raw_analyzed?: number; raw_pending?: number };
+  };
+  const [backfill, setBackfill] = useState<BackfillStatus | null>(null);
+
   // Filters
   const [searchInput, setSearchInput] = useState("");
   const searchQuery = useDebounce(searchInput, 400);
@@ -133,6 +147,27 @@ export default function EntrevistasPage() {
 
   useEffect(() => {
     fetchData();
+  }, [fetchData]);
+
+  // Poll backfill status; while running, also re-fetch interview data every 30s
+  useEffect(() => {
+    let cancelled = false;
+    const pollStatus = async () => {
+      try {
+        const res = await fetch(`${PALOMA_OS_URL}/api/social/interviews/backfill-raw/status`);
+        const data: BackfillStatus = await res.json();
+        if (!cancelled) setBackfill(data);
+        return data;
+      } catch {
+        return null;
+      }
+    };
+    pollStatus();
+    const interval = setInterval(async () => {
+      const data = await pollStatus();
+      if (data?.running) fetchData();
+    }, 30000);
+    return () => { cancelled = true; clearInterval(interval); };
   }, [fetchData]);
 
   // ---- Computed stats (dynamic, react to current interviews) ----
@@ -285,6 +320,45 @@ export default function EntrevistasPage() {
           </button>
         </div>
       </div>
+
+      {/* Backfill progress banner */}
+      {(() => {
+        const total = backfill?.raw?.raw_with_transcript ?? 0;
+        const done = backfill?.raw?.raw_analyzed ?? 0;
+        const pending = backfill?.raw?.raw_pending ?? 0;
+        if (total === 0) return null;
+        if (!backfill?.running && pending === 0) return null;
+        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+        return (
+          <div className="rounded-xl border border-campaign-primary/30 bg-campaign-primary/5 dark:bg-campaign-primary/10 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-campaign-text dark:text-white font-medium">
+                {backfill?.running && <Loader2 size={14} className="animate-spin text-campaign-primary" />}
+                <span>
+                  {backfill?.running
+                    ? `Procesando entrevistas: ${done}/${total} analizadas`
+                    : `Backfill pausado: ${done}/${total} analizadas (${pending} pendientes)`}
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-campaign-text-sec dark:text-slate-400">
+                {backfill?.last_candidate && backfill?.running && (
+                  <span>en curso: <span className="font-mono">{backfill.last_candidate}</span></span>
+                )}
+                {typeof backfill?.errors === "number" && backfill.errors > 0 && (
+                  <span className="text-red-500">{backfill.errors} err</span>
+                )}
+                <span className="font-bold">{pct}%</span>
+              </div>
+            </div>
+            <div className="mt-2 h-1.5 w-full rounded-full bg-campaign-primary/10 overflow-hidden">
+              <div
+                className="h-full bg-campaign-primary transition-all duration-500"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Candidate Selector (multi-select) */}
       <div className="flex flex-wrap gap-2">

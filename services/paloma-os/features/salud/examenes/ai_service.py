@@ -9,6 +9,14 @@ from openai import AsyncOpenAI
 
 from config import OPENAI_API_KEY, OPENAI_API_BASE, MODEL_NAME
 
+# Timeout por llamada al LLM desde el módulo de exámenes. Debe ser menor que el
+# timeout del proxy (nginx: 300s) para devolver error estructurado antes del 504.
+EXAM_AI_TIMEOUT = 240.0
+# Límite de caracteres del texto extraído que se envía al LLM. Evita que un PDF
+# enorme dispare un timeout: el modelo tarda con contextos muy largos y casi
+# siempre los datos relevantes están en las primeras páginas.
+MAX_TEXT_CHARS_FOR_AI = 60_000
+
 
 class ExamAIService:
     """Service for AI-powered exam document analysis."""
@@ -90,15 +98,26 @@ Responde EXCLUSIVAMENTE en formato JSON valido con esta estructura exacta:
 Si no puedes extraer un campo, usa null. Si no hay parametros claros, devuelve lista vacia.
 NO inventes datos. Solo extrae lo que esta en el texto."""
 
-        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        client = AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+            timeout=EXAM_AI_TIMEOUT,
+        )
 
         raw_text = ""
         try:
+            texto_para_ia = texto_extraido
+            if len(texto_para_ia) > MAX_TEXT_CHARS_FOR_AI:
+                texto_para_ia = (
+                    texto_para_ia[:MAX_TEXT_CHARS_FOR_AI]
+                    + f"\n\n[... texto truncado: {len(texto_extraido) - MAX_TEXT_CHARS_FOR_AI} caracteres adicionales omitidos para la IA ...]"
+                )
+
             response = await client.chat.completions.create(
                 model=MODEL_NAME,
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": f"TEXTO DEL EXAMEN:\n\n{texto_extraido}"},
+                    {"role": "user", "content": f"TEXTO DEL EXAMEN:\n\n{texto_para_ia}"},
                 ],
                 temperature=0.1,
                 max_tokens=4000,
@@ -163,7 +182,11 @@ NO inventes datos. Solo extrae lo que esta en el texto."""
                 f"{paciente_info.get('edad', '?')} años."
             )
 
-        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        client = AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+            timeout=EXAM_AI_TIMEOUT,
+        )
 
         try:
             response = await client.chat.completions.create(
@@ -303,7 +326,11 @@ Responde EXCLUSIVAMENTE en JSON valido con esta estructura:
   ]
 }}"""
 
-        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        client = AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+            timeout=EXAM_AI_TIMEOUT,
+        )
         raw_text = ""
         try:
             response = await client.chat.completions.create(
@@ -391,7 +418,11 @@ Responde EXCLUSIVAMENTE en JSON valido con esta estructura:
 
 Solo sugiere examenes clinicamente justificados. NO inventes guias. Si no hay sugerencias, devuelve lista vacia."""
 
-        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        client = AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+            timeout=EXAM_AI_TIMEOUT,
+        )
         raw_text = ""
         try:
             response = await client.chat.completions.create(
@@ -505,7 +536,11 @@ Responde EXCLUSIVAMENTE en JSON valido con esta estructura:
   ]
 }}"""
 
-        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        client = AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+            timeout=EXAM_AI_TIMEOUT,
+        )
         raw_text = ""
         try:
             response = await client.chat.completions.create(
@@ -617,7 +652,11 @@ Responde EXCLUSIVAMENTE en JSON valido con esta estructura:
   "recomendaciones": ["Acciones sugeridas basadas en la comparacion"]
 }}"""
 
-        client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_API_BASE)
+        client = AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+            timeout=EXAM_AI_TIMEOUT,
+        )
         raw_text = ""
         try:
             response = await client.chat.completions.create(

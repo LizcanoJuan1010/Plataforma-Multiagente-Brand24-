@@ -272,6 +272,28 @@ async def ensure_indexes() -> None:
     await col.create_index([("email", ASCENDING)], unique=True, name="email_unique")
     await col.create_index([("id", ASCENDING)], unique=True, name="sub_id_unique")
 
+    # brief_email_outbox: queue persistente de envíos de email del brief.
+    # Garantiza idempotencia (un sólo envío por brief+email) y permite reintento.
+    col = _db["brief_email_outbox"]
+    await col.create_index(
+        [("brief_id", ASCENDING), ("email", ASCENDING)],
+        unique=True,
+        name="brief_email_unique",
+    )
+    await col.create_index([("status", ASCENDING), ("next_attempt_at", ASCENDING)], name="status_next")
+    await col.create_index([("created_at", DESCENDING)], name="outbox_created")
+
+    # brief_delivery_log: log append-only de cada intento de entrega del brief
+    # (Telegram). Email se trackea en brief_email_outbox.
+    col = _db["brief_delivery_log"]
+    await col.create_index([("brief_id", ASCENDING), ("attempted_at", DESCENDING)], name="brief_attempts")
+    await col.create_index([("attempted_at", DESCENDING)], name="attempts_desc")
+
+    # scheduler_state: persistencia del estado del scheduler (last_run, next_run)
+    # para catch-up tras restart sin perder días.
+    col = _db["scheduler_state"]
+    await col.create_index([("job_id", ASCENDING)], unique=True, name="job_id_unique")
+
     # compliance_audit_log
     col = _db["compliance_audit_log"]
     await col.create_index([("timestamp", DESCENDING)], name="ts_desc")

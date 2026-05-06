@@ -113,7 +113,7 @@ def _load_knowledge_base() -> str:
 
 
 CLASSIFICATION_TEMPERATURE = 0.1  # Muy baja para clasificacion precisa
-CLASSIFICATION_MAX_TOKENS = 300   # JSON array con plan de agentes
+CLASSIFICATION_MAX_TOKENS = 800   # JSON array con plan de agentes (300 truncaba JSON con plans multi-agente)
 DEFAULT_FALLBACK_AGENT = "cerebro_central"
 
 
@@ -216,15 +216,42 @@ class AgentOrchestrator:
             "- generate_video_scenes: genera storyboard con imagenes por escena — SOLO video_director la tiene\n"
             "- Si el usuario pide GENERAR/CREAR/HACER una imagen, caricatura, video, thumbnail, meme, etc. "
             "→ OBLIGATORIO usar video_director (o content_writer si es para post)\n\n"
+            "CUANDO USAR content_writer (ESCRITOR POLITICO) — OBLIGATORIO:\n"
+            "Si el usuario pide escribir/redactar/crear CUALQUIER pieza de contenido para redes o medios, "
+            "content_writer DEBE estar en el plan. Palabras-gatillo: escribe, redacta, crea, hazme, genera, "
+            "dame, propon un/una — seguido de: post, tuit/tweet, hilo, thread, publicacion, borrador, copy, "
+            "caption, story, reel, guion, articulo, columna, carrusel, mensaje, comunicado, frase, hashtag.\n"
+            "- Si la peticion es directa y no requiere investigacion adicional (ej: 'escribe un tuit sobre seguridad') "
+            "→ plan = [content_writer] SOLO.\n"
+            "- Si requiere datos frescos o trending (ej: 'hilo sobre lo que esta pasando hoy en...') "
+            "→ plan = [trend_researcher, content_writer].\n"
+            "- Si requiere verificacion legal/factual de cifras → [deep_researcher, content_writer].\n\n"
+            "CUANDO ENCADENAR INVESTIGACION + REDACCION — OBLIGATORIO:\n"
+            "Los agentes 'analytical' (trend_researcher, deep_researcher, social_media_radar, political_profiler) "
+            "recolectan datos con herramientas, PERO NO son buenos redactando reportes finales narrativos. "
+            "Si el usuario pide 'investiga/analiza/dame informacion/que esta pasando/cuales son las tendencias/ "
+            "como esta X/reporte de X' y espera una RESPUESTA REDACTADA coherente (no solo datos crudos), "
+            "DEBES encadenar con un agente redactor:\n"
+            "- Tendencias / redes / opinion publica → [trend_researcher, analyst_reporter]\n"
+            "- Investigacion profunda de un tema / candidato / hecho → [deep_researcher, analyst_reporter]\n"
+            "- Si el usuario pide explicitamente 'brief / resumen ejecutivo / para la cupula' → usa executive_summary_generator en lugar de analyst_reporter\n"
+            "- Monitoreo de redes + sintesis → [social_media_radar, analyst_reporter]\n"
+            "- Analizar perfil de un candidato + reporte → [political_profiler, analyst_reporter]\n"
+            "Si el usuario SOLO pide datos crudos (ej: 'dame los numeros de trends de hoy'), puedes usar el "
+            "analytical solo. Pero si hay ambiguedad, encadena con analyst_reporter por defecto.\n\n"
             "ESTRATEGIAS DE ALTA CALIDAD:\n"
             "- Generar imagen/caricatura: political_profiler o deep_researcher → video_director (generate_image)\n"
             "- Crear video: trend_researcher → video_director (generate_video_scenes)\n"
             "- Crear contenido con imagen: deep_researcher → content_writer (generate_image)\n"
-            "- Analizar candidato: political_profiler → analyst_reporter\n"
-            "- Investigar tema: deep_researcher (solo, o → reality_checker para verificar)\n"
+            "- Analizar candidato (reporte): political_profiler → analyst_reporter\n"
+            "- Investigar tema con reporte final: deep_researcher → analyst_reporter\n"
+            "- Tendencias con reporte: trend_researcher → analyst_reporter\n"
+            "- Brief ejecutivo matutino: trend_researcher → executive_summary_generator\n"
+            "- Verificacion factual: deep_researcher → reality_checker\n"
             "- Estrategia: social_media_radar → cerebro_central\n"
             "- Crisis: social_media_radar → crisis_predictor → incident_response_commander\n"
-            "- Crear contenido escrito: trend_researcher → content_writer\n"
+            "- Escribir post/tuit/hilo/guion corto y directo: content_writer (SOLO)\n"
+            "- Escribir contenido con datos frescos: trend_researcher → content_writer\n"
             "- Planear video completo: trend_researcher → video_director\n"
             "- Preguntas sobre la plataforma: platform_guide (SOLO para esto)\n\n"
             f"AGENTES DISPONIBLES:\n{catalog}\n\n"
@@ -930,12 +957,16 @@ class AgentOrchestrator:
         tools_schema = get_tools_schema(agent.tools) if agent.tools else None
         if tools_schema:
             for round_num in range(MAX_TOOL_ROUNDS):
+                is_last_round = (round_num + 1 >= MAX_TOOL_ROUNDS)
                 yield {"event": "thinking", "data": json.dumps({"message": f"Consultando herramientas (ronda {round_num+1}/{MAX_TOOL_ROUNDS})...", "type": "tool_calling", "round": round_num+1, "max_rounds": MAX_TOOL_ROUNDS})}
                 await asyncio.sleep(0)  # Flush thinking antes de LLM call
 
                 try:
+                    # En la ULTIMA ronda no exponer tools al LLM: forzar respuesta de texto
                     response = await self._call_llm(
-                        messages, tools=tools_schema, temperature=TOOL_TEMPERATURE,
+                        messages,
+                        tools=None if is_last_round else tools_schema,
+                        temperature=TOOL_TEMPERATURE,
                     )
                 except TimeoutError:
                     yield {"event": "error", "data": "Timeout contactando al LLM."}
@@ -972,15 +1003,23 @@ class AgentOrchestrator:
                                 "preview": result_preview, "chars": len(result), "index": 0,
                             }),
                         }
+                        if cleaned:
+                            messages.append({"role": "assistant", "content": cleaned})
                         messages.append({
-                            "role": "assistant",
-                            "content": f"{cleaned}\n\nHe consultado herramientas (ronda {round_num+1}). Resultados:\n\n### Resultado de {tool_name}:\n{result}",
+                            "role": "system",
+                            "content": (
+                                f"[DATOS INTERNOS — herramienta {tool_name} ejecutada en ronda {round_num+1}]\n"
+                                f"Estos son SOLO datos de referencia. NO los copies, NO los repitas verbatim, "
+                                f"NO comiences tu respuesta con 'He consultado...', 'Resultados:', '### Resultado de...' "
+                                f"ni con bloques '[FUENTE ...]'. Sintetiza con tus palabras la respuesta a la pregunta del usuario.\n\n"
+                                f"--- INICIO DATOS ---\n{result}\n--- FIN DATOS ---"
+                            ),
                         })
                         messages.append({
                             "role": "user",
                             "content": (
-                                "Con base en esos resultados, responde a mi pregunta original. "
-                                "IMPORTANTE: NO escribas invocaciones de herramientas como texto. "
+                                "Responde mi pregunta original con base en esos datos. Sintetiza con tus palabras. "
+                                "NO escribas invocaciones de herramientas como texto. "
                                 "Si necesitas mas informacion, usa function calling."
                             ),
                         })
@@ -1034,28 +1073,58 @@ class AgentOrchestrator:
                             "call_id": call_id,
                         }),
                     }
-                    tool_results.append(f"### Resultado de {tc.function.name}:\n{result}")
+                    tool_results.append(f"[{tc.function.name}]\n{result}")
 
                 tool_context = "\n\n---\n\n".join(tool_results)
                 messages.append({
-                    "role": "assistant",
-                    "content": f"He consultado herramientas (ronda {round_num+1}). Resultados:\n\n{tool_context}",
-                })
-                messages.append({
-                    "role": "user",
+                    "role": "system",
                     "content": (
-                        "Analiza los resultados de las herramientas consultadas.\n\n"
-                        "DECIDE:\n"
-                        "A) Si tienes SUFICIENTE informacion verificable para responder completamente, "
-                        "genera tu respuesta final ahora citando las fuentes.\n"
-                        "B) Si necesitas MAS datos, usa una herramienta DIFERENTE o un query DIFERENTE "
-                        "al anterior. NO repitas la misma busqueda.\n"
-                        "C) Si las herramientas fallaron o no dieron resultados, informa al usuario "
-                        "y sugiere alternativas.\n\n"
-                        "IMPORTANTE: Prioriza fuentes colombianas confiables (El Tiempo, El Espectador, "
-                        "Semana, La Silla Vacia, ColombiaCheck, DANE, DNP)."
+                        f"[DATOS INTERNOS — herramientas ejecutadas en ronda {round_num+1}]\n"
+                        f"Estos son SOLO datos de referencia para que razones. NO los copies, NO los repitas verbatim, "
+                        f"NO comiences tu respuesta con 'He consultado...', 'Resultados:', '### Resultado de...' "
+                        f"ni con bloques '[FUENTE ...]'. Sintetiza con tus palabras la respuesta a la pregunta del usuario.\n\n"
+                        f"--- INICIO DATOS ---\n{tool_context}\n--- FIN DATOS ---"
                     ),
                 })
+
+                is_last_round = (round_num + 1 >= MAX_TOOL_ROUNDS)
+                rounds_left = MAX_TOOL_ROUNDS - (round_num + 1)
+                if is_last_round:
+                    next_user_msg = (
+                        "ULTIMA RONDA: Ya no tendras acceso a mas herramientas. "
+                        "Genera AHORA tu respuesta final completa usando los datos que recolectaste. "
+                        "Sigue el output_format del agente. "
+                        "Responde la pregunta del usuario con el mejor contenido posible basado en las tools "
+                        "que ejecutaste (incluye lo que haya salido de web_search, rag_search_news, etc.). "
+                        "NO te escudes con 'no tengo datos': sintetiza, infiere del contexto encontrado y entrega "
+                        "una respuesta util. NO llames mas herramientas — cualquier tool_call sera ignorado."
+                    )
+                elif rounds_left == 1:
+                    next_user_msg = (
+                        "Te queda 1 ronda mas. Si falta un dato clave para responder la pregunta del usuario, "
+                        "LLAMA a web_search con una query concreta (ej: el tema + 'Colombia 2026 ultima semana') "
+                        "y en la siguiente ronda redacta la respuesta final.\n"
+                        "Si ya tienes informacion suficiente para cubrir la pregunta original, responde AHORA "
+                        "siguiendo el output_format y citando fuentes (El Tiempo, El Espectador, Semana, "
+                        "La Silla Vacia, ColombiaCheck, DANE, DNP) cuando aplique.\n"
+                        "OBJETIVO: que el usuario reciba una respuesta util con contenido real, no un 'no se'."
+                    )
+                else:
+                    next_user_msg = (
+                        "Analiza los resultados de las herramientas consultadas.\n\n"
+                        "META: el usuario debe recibir una respuesta util y con contenido real.\n\n"
+                        "OPCIONES:\n"
+                        "A) (PREFERIDA) Si ya tienes informacion suficiente, responde ahora siguiendo tu output_format, "
+                        "cita fuentes y entrega el reporte completo.\n"
+                        "B) Si te falta un dato clave para responder la pregunta original, llama UNA herramienta "
+                        "DIFERENTE (NO repitas la misma busqueda). Prioriza web_search si las tools especializadas "
+                        "fallaron o no devolvieron info util; el web_search casi siempre tiene datos recientes.\n"
+                        "C) Si las herramientas fallaron, NO digas 'no puedo responder': reformula la query y vuelve "
+                        "a intentar con web_search.\n\n"
+                        "Prioriza fuentes colombianas confiables (El Tiempo, El Espectador, Semana, La Silla Vacia, "
+                        "ColombiaCheck, DANE, DNP)."
+                    )
+                messages.append({"role": "user", "content": next_user_msg})
 
             yield {"event": "thinking", "data": json.dumps({"message": "Generando respuesta...", "type": "generating"})}
             await asyncio.sleep(0)  # Flush thinking antes de streaming final
@@ -1064,11 +1133,18 @@ class AgentOrchestrator:
         messages.append({
             "role": "system",
             "content": (
-                "GENERA TU RESPUESTA FINAL. Ya NO tienes acceso a herramientas. "
-                "PROHIBIDO escribir invocaciones como [generate_chart ...] o [web_search ...]. "
-                "Si las herramientas ya generaron graficas (bloques ```chart-json```), "
-                "INCLUYE esos bloques tal cual en tu respuesta para que se rendericen. "
-                "NO los reescribas ni crees nuevos. Solo copia los bloques chart-json existentes."
+                "GENERA TU RESPUESTA FINAL al usuario. Ya NO tienes acceso a herramientas. "
+                "REGLAS DE FORMATO (OBLIGATORIAS):\n"
+                "- Responde DIRECTAMENTE la pregunta original del usuario, en tono natural.\n"
+                "- PROHIBIDO comenzar con frases como 'He consultado herramientas', 'Resultados:', "
+                "'### Resultado de ...', 'En base a los datos de tools', '[FUENTE CONFIABLE]', '[FUENTE GENERAL]'.\n"
+                "- PROHIBIDO copiar bloques verbatim de los datos internos. Sintetiza con tus palabras.\n"
+                "- PROHIBIDO escribir invocaciones como [generate_chart ...] o [web_search ...].\n"
+                "- USA los datos internos como referencia, pero RAZONA sobre ellos. "
+                "Si los datos no responden directamente, infiere y sintetiza para dar valor al usuario.\n"
+                "- Si hay bloques ```chart-json``` ya generados por tools, inclúyelos tal cual para que se rendericen. "
+                "NO los reescribas. Solo copia los bloques chart-json existentes.\n"
+                "- Tu respuesta debe leerse como una respuesta humana directa a la pregunta, no como un informe de proceso."
             ),
         })
 

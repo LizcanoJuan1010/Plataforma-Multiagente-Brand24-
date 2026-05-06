@@ -1,14 +1,26 @@
 """
-PalomaOS - Telegram Bot Service (Production-Grade).
+PalomaOS - Telegram Bot Service (Production-Grade, multi-tenant).
 Cliente HTTP async para la API de Telegram Bot.
 
-Credenciales: platform_accounts DB > env vars > vacío.
-Thread-safe: asyncio.Lock protege credenciales y estado.
+Multi-bot: BOT_REGISTRY mantiene el contexto de cada bot conectado
+(token, user_id, alert_chat_id, username). Indexado por bot_id, que es el
+primer segmento numérico del token (el id real del bot en Telegram).
+
+Compat: _bot_token / _alert_chat_id / set_credentials / load_credentials_from_db
+se mantienen como shim legacy — refieren "al último bot activado" y existen
+para que polling/handler/notifications no se rompan mientras se completa el
+refactor multi-tenant en el resto del stack.
+
+Credenciales: platform_accounts DB. Env vars ya no se usan.
+Thread-safe: asyncio.Lock protege globals y registry.
 Lifecycle: close_client() para shutdown limpio.
 Retry: 1 retry automático en errores transitorios (network, 5xx).
 """
 import asyncio
 import os
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -17,7 +29,7 @@ from logger import get_logger
 
 logger = get_logger("telegram")
 
-# ---- Thread-safe credential store ----
+# ---- Thread-safe credential store (legacy single-bot shim) ----
 
 _lock = asyncio.Lock()
 _bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -25,6 +37,191 @@ _alert_chat_id: str = os.getenv("TELEGRAM_ALERT_CHAT_ID", "")
 _credentials_loaded: bool = False
 
 _client: httpx.AsyncClient | None = None
+
+# Per-task active bot token. Cada asyncio.Task copia el ContextVar al arrancar,
+# permitiendo que N polling loops corran en paralelo y que cualquier send_message
+# implícito en el handler use el token del bot que recibió el update — sin tocar
+# la firma de funciones downstream. Explícito token_override sigue ganando.
+_current_bot_token: ContextVar[str] = ContextVar("_current_bot_token", default="")
+
+
+def set_active_bot_token(token: str) -> object:
+    """Setea el token activo para el asyncio.Task actual. Retorna el token
+    opaco para luego restaurar con reset_active_bot_token(). Útil en polling."""
+    return _current_bot_token.set(token or "")
+
+
+def reset_active_bot_token(token_obj: object) -> None:
+    """Restaura el token activo al valor anterior."""
+    try:
+        _current_bot_token.reset(token_obj)  # type: ignore[arg-type]
+    except (ValueError, LookupError):
+        pass
+
+
+def get_active_bot_token() -> str:
+    """Token activo efectivo: ContextVar de la task > global legacy."""
+    return _current_bot_token.get() or _bot_token
+
+
+# ---- Bot Registry (multi-tenant) ---------------------------------------- #
+
+
+@dataclass
+class BotContext:
+    """Contexto de un bot Telegram activo. Indexado por bot_id en BOT_REGISTRY.
+
+    bot_id: primer segmento numérico del token (ej. "8783576238" de
+    "8783576238:AAA..."). Es el Telegram user_id real del bot, estable y
+    recuperable con getMe.
+    """
+    bot_id: str
+    token: str
+    user_id: str
+    alert_chat_id: str
+    username: str = ""
+    first_name: str = ""
+    registered_at: str = ""
+    last_ok_at: str = ""
+    last_error: str = ""
+
+
+BOT_REGISTRY: dict[str, BotContext] = {}
+_registry_lock = asyncio.Lock()
+
+
+def _bot_id_from_token(token: str) -> str:
+    """Extrae el bot_id del token. Formato Telegram: '<bot_id>:<secret>'."""
+    if not token or ":" not in token:
+        return ""
+    return token.split(":", 1)[0]
+
+
+def get_bot_by_id(bot_id: str) -> BotContext | None:
+    return BOT_REGISTRY.get(bot_id)
+
+
+def get_bot_by_token(token: str) -> BotContext | None:
+    bot_id = _bot_id_from_token(token)
+    return BOT_REGISTRY.get(bot_id) if bot_id else None
+
+
+def get_bot_by_user_id(user_id: str) -> BotContext | None:
+    """Primer bot de este user. Si tuviera varios, toma el registrado más reciente."""
+    if not user_id:
+        return None
+    matches = [b for b in BOT_REGISTRY.values() if b.user_id == user_id]
+    if not matches:
+        return None
+    matches.sort(key=lambda b: b.registered_at, reverse=True)
+    return matches[0]
+
+
+def get_bot_by_chat_id(chat_id: str | int) -> BotContext | None:
+    """Bot cuyo alert_chat_id coincide. Útil para responder al mismo bot."""
+    target = str(chat_id)
+    for b in BOT_REGISTRY.values():
+        if str(b.alert_chat_id) == target:
+            return b
+    return None
+
+
+def list_active_bots() -> list[BotContext]:
+    """Lista todos los bots registrados. Orden estable por bot_id."""
+    return sorted(BOT_REGISTRY.values(), key=lambda b: b.bot_id)
+
+
+async def register_bot(
+    user_id: str,
+    token: str,
+    alert_chat_id: str = "",
+    *,
+    fetch_username: bool = True,
+) -> BotContext | None:
+    """Registra/actualiza un bot en el registry. Idempotente por bot_id.
+
+    Si fetch_username=True hace getMe(token) para poblar username/first_name.
+    Retorna el BotContext, o None si el token es inválido.
+    """
+    bot_id = _bot_id_from_token(token)
+    if not bot_id:
+        logger.warning(f"register_bot: token inválido para user_id={user_id}")
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    async with _registry_lock:
+        existing = BOT_REGISTRY.get(bot_id)
+        if existing:
+            existing.token = token
+            if user_id:
+                existing.user_id = user_id
+            if alert_chat_id:
+                existing.alert_chat_id = alert_chat_id
+            ctx = existing
+        else:
+            ctx = BotContext(
+                bot_id=bot_id,
+                token=token,
+                user_id=user_id,
+                alert_chat_id=alert_chat_id,
+                registered_at=now,
+            )
+            BOT_REGISTRY[bot_id] = ctx
+
+    if fetch_username and not ctx.username:
+        try:
+            info = await _api_call("getMe", token_override=token)
+            if info.get("ok"):
+                bot = info.get("result", {})
+                ctx.username = bot.get("username", "") or ""
+                ctx.first_name = bot.get("first_name", "") or ""
+                ctx.last_ok_at = now
+            else:
+                ctx.last_error = f"getMe: {info.get('reason', 'unknown')}"
+        except Exception as e:  # noqa: BLE001
+            ctx.last_error = f"getMe exception: {e}"
+            logger.warning(f"register_bot getMe falló bot_id={bot_id}: {e}")
+
+    logger.info(
+        f"Bot registrado: bot_id={bot_id} user={user_id or '?'} "
+        f"username=@{ctx.username or '?'} chat_id={ctx.alert_chat_id or '?'}"
+    )
+    return ctx
+
+
+async def unregister_bot(bot_id: str) -> bool:
+    """Elimina un bot del registry. Retorna True si existía."""
+    async with _registry_lock:
+        removed = BOT_REGISTRY.pop(bot_id, None)
+    if removed:
+        logger.info(f"Bot removido: bot_id={bot_id} user={removed.user_id}")
+        return True
+    return False
+
+
+async def load_all_bots_from_db() -> int:
+    """Pobla BOT_REGISTRY con todas las cuentas telegram 'connected' en Mongo.
+    Llamar en startup. Retorna el número de bots cargados.
+
+    A diferencia del shim legacy `load_credentials_from_db`, NO cortocircuita al
+    primer match y carga los N bots presentes.
+    """
+    loaded = 0
+    try:
+        accounts = await list_connected_accounts()
+        for acc in accounts:
+            ctx = await register_bot(
+                user_id=acc.get("user_id", ""),
+                token=acc.get("token", ""),
+                alert_chat_id=acc.get("alert_chat_id", ""),
+                fetch_username=True,
+            )
+            if ctx:
+                loaded += 1
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"load_all_bots_from_db error: {e}")
+    logger.info(f"BOT_REGISTRY inicializado con {loaded} bot(s) activo(s)")
+    return loaded
 
 
 def _get_client() -> httpx.AsyncClient:
@@ -57,55 +254,87 @@ def get_alert_chat_id() -> str:
 
 
 def set_credentials(bot_token: str, alert_chat_id: str = "") -> None:
-    """Actualiza las credenciales en memoria (sync, llamado desde contextos no-async)."""
+    """[LEGACY SHIM] Actualiza las credenciales globales para el polling/handler
+    single-bot antiguo. No usar para flujos nuevos — prefiere register_bot().
+
+    Quedará activa hasta que Fase 2 reemplace el polling global por multi-task.
+    """
     global _bot_token, _alert_chat_id, _credentials_loaded
     if bot_token:
         _bot_token = bot_token
     if alert_chat_id:
         _alert_chat_id = alert_chat_id
     _credentials_loaded = True
-    logger.info(f"Credenciales actualizadas (token={'set' if _bot_token else 'empty'}, chat_id={_alert_chat_id or 'empty'})")
+    logger.info(f"Credenciales (legacy) actualizadas (token={'set' if _bot_token else 'empty'}, chat_id={_alert_chat_id or 'empty'})")
 
 
 async def load_credentials_from_db() -> None:
-    """Carga credenciales desde platform_accounts en DB. Llamado al startup."""
+    """[LEGACY + MULTI] Carga credenciales al arrancar.
+
+    1. Pobla BOT_REGISTRY con TODAS las accounts connected (multi-tenant).
+    2. Además setea los globals _bot_token/_alert_chat_id con el bot del user_id
+       juan (owner original) — usado por el polling/handler single-bot legacy
+       hasta que Fase 2 migre a multi-polling.
+
+    Idempotente: si ya se ejecutó, no re-consulta DB salvo que registry esté vacío.
+    """
     global _bot_token, _alert_chat_id, _credentials_loaded
 
     async with _lock:
+        # Siempre cargar registry multi-tenant (incluso si globals ya estaban)
+        if not BOT_REGISTRY:
+            await load_all_bots_from_db()
+
         if _credentials_loaded and _bot_token:
             return
 
         try:
+            # Seleccionar el bot "default" para el shim legacy de forma determinística:
+            # preferir user_id="juan" (dueño original), luego fallback a cualquier bot.
+            preferred = get_bot_by_user_id("juan")
+            if preferred is None:
+                active = list_active_bots()
+                preferred = active[0] if active else None
+
+            if preferred is not None:
+                _bot_token = preferred.token
+                _alert_chat_id = preferred.alert_chat_id or _alert_chat_id
+                _credentials_loaded = True
+                logger.info(
+                    f"Shim legacy apunta a bot_id={preferred.bot_id} "
+                    f"user={preferred.user_id} (@{preferred.username or '?'})"
+                )
+                return
+
+            # Fallback a lectura directa de DB si registry está vacío (p.ej. error)
             from db import get_db
             db = get_db()
             account = None
-
             if db is not None:
                 account = await db["platform_accounts"].find_one(
                     {"platform": "telegram", "status": "connected"}, {"_id": 0}
                 )
-
             if not account:
                 from storage.account_storage import get_account
                 account = await get_account("default", "telegram")
 
             if account:
-                config = account.get("config", {})
+                config = account.get("config", {}) or {}
                 token = config.get("bot_token", "")
                 chat_id = config.get("alert_chat_id", "")
                 if token:
                     _bot_token = token
-                    logger.info("Bot token cargado desde DB")
+                    logger.info("Bot token cargado desde DB (fallback legacy)")
                 if chat_id:
                     _alert_chat_id = chat_id
                     logger.info(f"Alert chat ID cargado desde DB: {chat_id}")
                 _credentials_loaded = True
             else:
-                _credentials_loaded = True  # Mark loaded even if empty, to avoid re-querying
+                _credentials_loaded = True
                 if not _bot_token:
                     logger.info("No hay cuenta Telegram configurada")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"No se pudieron cargar credenciales de DB: {e}")
 
 
@@ -121,11 +350,18 @@ async def _api_call(method: str, *, json: dict | None = None, data: dict | None 
     Llamada a la API de Telegram con 1 retry en errores transitorios.
     Retorna el JSON de respuesta o un dict de error.
 
-    token_override: usar este token en vez del global (para multi-tenant, permite
+    token_override: usar este token en vez del activo (para multi-tenant, permite
     enviar desde bots diferentes sin mutar el estado global). Si se provee pero
     está vacío, devuelve 'skipped'.
+
+    Resolución de token: token_override (si se pasó) > ContextVar de la task >
+    global legacy _bot_token. Esto permite que polling tasks por bot seteen el
+    ContextVar y todo send_message downstream use ese token automáticamente.
     """
-    token = token_override if token_override is not None else _bot_token
+    if token_override is not None:
+        token = token_override
+    else:
+        token = get_active_bot_token()
     if not token:
         return {"status": "skipped", "reason": "Telegram bot no configurado"}
 
@@ -218,8 +454,9 @@ async def send_document(
 
 async def list_connected_accounts() -> list[dict]:
     """Lista todas las cuentas de Telegram 'connected' en platform_accounts.
-    Cada cuenta es {user_id, token, alert_chat_id}. Se usa para enviar briefs/
-    alertas en modo multi-tenant (cada bot manda a su propio alert_chat_id)."""
+    Cada cuenta es {user_id, token, alert_chat_id, bot_id}. Se usa para enviar
+    briefs/alertas en modo multi-tenant (cada bot manda a su propio
+    alert_chat_id con su propio token)."""
     try:
         from db import get_db
         db = get_db()
@@ -239,6 +476,7 @@ async def list_connected_accounts() -> list[dict]:
                     "user_id": doc.get("user_id", ""),
                     "token": token,
                     "alert_chat_id": chat_id,
+                    "bot_id": _bot_id_from_token(token),
                 })
         return out
     except Exception as e:
@@ -295,14 +533,15 @@ async def get_file_info(file_id: str) -> dict:
     return result
 
 
-async def download_file(file_path: str) -> bytes | None:
+async def download_file(file_path: str, token_override: str | None = None) -> bytes | None:
     """Descarga un archivo de Telegram dado su file_path (obtenido de getFile).
     Retorna los bytes del archivo o None si falla.
     Limite de Telegram Bot API: 20 MB.
     """
-    if not _is_configured() or not file_path:
+    token = token_override if token_override is not None else get_active_bot_token()
+    if not token or not file_path:
         return None
-    url = f"https://api.telegram.org/file/bot{_bot_token}/{file_path}"
+    url = f"https://api.telegram.org/file/bot{token}/{file_path}"
     client = _get_client()
     try:
         resp = await client.get(url, timeout=60.0)
@@ -315,18 +554,20 @@ async def download_file(file_path: str) -> bytes | None:
         return None
 
 
-async def download_telegram_file(file_id: str) -> tuple[bytes | None, str]:
+async def download_telegram_file(
+    file_id: str, token_override: str | None = None
+) -> tuple[bytes | None, str]:
     """Descarga un archivo de Telegram dado su file_id.
     Retorna (bytes, file_path) o (None, '') si falla.
     Combina getFile + download en una sola llamada.
     """
-    info = await get_file_info(file_id)
+    info = await _api_call("getFile", json={"file_id": file_id}, token_override=token_override)
     if not info.get("ok"):
         return None, ""
-    fp = info.get("file_path", "")
+    fp = info.get("result", {}).get("file_path", "")
     if not fp:
         return None, ""
-    data = await download_file(fp)
+    data = await download_file(fp, token_override=token_override)
     return data, fp
 
 

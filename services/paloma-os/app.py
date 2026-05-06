@@ -159,7 +159,7 @@ from features.calendar_events import (
     delete_event as ce_delete,
 )
 from features.daily_brief import (
-    get_briefs, get_brief_by_id, send_existing_brief, DailyBriefGenerator,
+    get_briefs, get_brief_by_id, get_brief_by_date, send_existing_brief, DailyBriefGenerator,
     get_subscribers, add_subscriber, toggle_subscriber, remove_subscriber,
 )
 from features.compliance_engine import ComplianceEngine
@@ -181,6 +181,7 @@ from clients.telegram_service import (
     delete_webhook as tg_delete_webhook,
     get_webhook_info as tg_get_webhook_info,
     send_message as tg_send_message,
+    list_connected_accounts as tg_list_connected_accounts,
 )
 from storage.telegram_storage import (
     get_all_subscribers as tg_get_all_subs,
@@ -380,6 +381,10 @@ async def lifespan(app: FastAPI):
     # para sostener ingesta continua durante semanas/meses sin bloat.
     from workers.maintenance import maintenance_loop
     bg_manager.start_worker("maintenance", maintenance_loop)
+
+    # Outbox de email del brief: reintenta envíos pending/failed con backoff.
+    from features.daily_brief import email_outbox_worker_loop
+    bg_manager.start_worker("brief_email_outbox", email_outbox_worker_loop)
 
     # LIGHT workers → event loop principal (necesitan acceso a SSE/streaming)
     from features.alert_dispatcher import alert_dispatcher_loop
@@ -2605,9 +2610,80 @@ async def social_interviews_analyze(request: Request):
 
 @app.get("/api/social/interviews/scanner-status")
 async def social_interviews_scanner_status():
-    """Status of the automatic interview scanner worker."""
+    """Status of the automatic interview scanner worker + raw collection counts."""
     from workers.interview_scanner import get_interview_scanner_status
-    return JSONResponse(content=get_interview_scanner_status())
+    from features.raw_interview_backfill import get_raw_counts
+
+    status = get_interview_scanner_status()
+    try:
+        status["raw"] = await get_raw_counts()
+    except Exception as e:
+        logger.warning(f"[Interviews] raw counts unavailable: {e}")
+        status["raw"] = {}
+    return JSONResponse(content=status)
+
+
+@app.post("/api/social/interviews/backfill-raw")
+async def social_interviews_backfill_raw(request: Request):
+    """
+    Trigger backfill from `interviews_youtube_raw` into `interview_analyses`.
+
+    Body (all optional):
+        candidate_id: limit to a single candidate (default: all)
+        limit: cap number of videos processed this run (default: no limit)
+    """
+    from features.raw_interview_backfill import backfill_from_raw, get_backfill_status
+
+    state = get_backfill_status()
+    if state.get("running"):
+        return JSONResponse(
+            status_code=409,
+            content={"status": "already_running", "state": state},
+        )
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    candidate_id = body.get("candidate_id") or None
+    raw_limit = body.get("limit")
+    try:
+        limit = int(raw_limit) if raw_limit is not None else None
+    except (TypeError, ValueError):
+        limit = None
+
+    if candidate_id:
+        from handlers.social_media_handler import CANDIDATE_IDS
+
+        if candidate_id not in CANDIDATE_IDS:
+            return JSONResponse(
+                status_code=400,
+                content={"error": f"Invalid candidate_id. Valid: {CANDIDATE_IDS}"},
+            )
+
+    asyncio.create_task(backfill_from_raw(candidate_id=candidate_id, limit=limit))
+
+    return JSONResponse(
+        content={
+            "status": "queued",
+            "candidate_id": candidate_id or "all",
+            "limit": limit,
+        }
+    )
+
+
+@app.get("/api/social/interviews/backfill-raw/status")
+async def social_interviews_backfill_raw_status():
+    """Progress of the raw-interviews backfill job."""
+    from features.raw_interview_backfill import get_backfill_status, get_raw_counts
+
+    state = get_backfill_status()
+    try:
+        state["raw"] = await get_raw_counts()
+    except Exception:
+        state["raw"] = {}
+    return JSONResponse(content=state)
 
 
 # ---- Electoral Nowcasting (Daily Prediction) ----
@@ -4603,9 +4679,99 @@ async def api_get_briefs(limit: int = Query(30, ge=1, le=1000)):
     return JSONResponse(content=briefs_list)
 
 
+@app.get("/api/briefs/by-date/{date_str}")
+async def api_get_brief_by_date(date_str: str):
+    """Obtiene el brief de una fecha ISO (YYYY-MM-DD)."""
+    if len(date_str) != 10 or date_str[4] != "-" or date_str[7] != "-":
+        return JSONResponse(content={"error": "invalid_date_format"}, status_code=400)
+    brief = await get_brief_by_date(date_str)
+    if not brief:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=brief)
+
+
+@app.get("/api/briefs/{brief_id}/pdf")
+async def api_get_brief_pdf(brief_id: str):
+    """Sirve el PDF del briefing diario.
+
+    Acepta brief_id estable o fecha ISO. Busca el archivo en REPORTS_DIR
+    con el nombre `briefing_diario_{date}.pdf`.
+    """
+    from config import REPORTS_DIR as _BRIEF_REPORTS_DIR
+    brief = await get_brief_by_id(brief_id)
+    if not brief:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    date_str = brief.get("date")
+    if not date_str:
+        return JSONResponse(content={"error": "no_date"}, status_code=404)
+    pdf_path = _BRIEF_REPORTS_DIR / f"briefing_diario_{date_str}.pdf"
+    if not pdf_path.exists():
+        return JSONResponse(
+            content={"error": "pdf_not_found", "date": date_str},
+            status_code=404,
+        )
+    return FileResponse(
+        str(pdf_path),
+        media_type="application/pdf",
+        filename=f"briefing_{date_str}.pdf",
+    )
+
+
+@app.get("/api/briefs/{brief_id}/delivery")
+async def api_get_brief_delivery(brief_id: str):
+    """Estado de entrega del brief: email outbox + telegram delivery log."""
+    brief = await get_brief_by_id(brief_id)
+    if not brief:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+
+    db = _get_db()
+    if db is None:
+        return JSONResponse(content={"error": "db_unavailable"}, status_code=503)
+
+    real_id = brief.get("id")
+
+    # Email outbox
+    email_jobs = await db["brief_email_outbox"].find(
+        {"brief_id": real_id}, {"_id": 0}
+    ).to_list(length=200)
+
+    # Telegram delivery log (último estado por recipient)
+    tg_cursor = db["brief_delivery_log"].find(
+        {"brief_id": real_id, "channel": "telegram"}, {"_id": 0}
+    ).sort("attempted_at", -1)
+    tg_logs_raw = await tg_cursor.to_list(length=500)
+    seen = set()
+    tg_latest = []
+    for entry in tg_logs_raw:
+        rcpt = entry.get("recipient")
+        if rcpt in seen:
+            continue
+        seen.add(rcpt)
+        tg_latest.append(entry)
+
+    return JSONResponse(content={
+        "brief_id": real_id,
+        "date": brief.get("date"),
+        "email": {
+            "total": len(email_jobs),
+            "sent": sum(1 for j in email_jobs if j.get("status") == "sent"),
+            "pending": sum(1 for j in email_jobs if j.get("status") == "pending"),
+            "failed": sum(1 for j in email_jobs if j.get("status") == "failed"),
+            "jobs": email_jobs,
+        },
+        "telegram": {
+            "total": len(tg_latest),
+            "sent": sum(1 for e in tg_latest if e.get("status") == "sent"),
+            "message_only": sum(1 for e in tg_latest if e.get("status") == "message_only"),
+            "failed": sum(1 for e in tg_latest if e.get("status") == "failed"),
+            "recipients": tg_latest,
+        },
+    })
+
+
 @app.get("/api/briefs/{brief_id}")
 async def api_get_brief(brief_id: str):
-    """Obtiene un brief por ID."""
+    """Obtiene un brief por ID (acepta también fecha ISO YYYY-MM-DD)."""
     brief = await get_brief_by_id(brief_id)
     if not brief:
         return JSONResponse(content={"error": "not_found"}, status_code=404)
@@ -4852,14 +5018,73 @@ async def delete_telegram_subscriber(subscriber_id: str):
 
 @app.post("/api/telegram/test")
 async def test_telegram(request: Request):
-    """Envia un mensaje de prueba a un chat_id."""
+    """Envia un mensaje de prueba a un chat_id en modo multi-tenant.
+
+    Resolución de token:
+      1. body.bot_id → si matchea una account conectada, usa su token.
+      2. body.user_id → busca la account conectada de ese user.
+      3. fallback: primer account conectada cuyo alert_chat_id == chat_id
+         (el "dueño" del chat), o primera account disponible.
+    """
     body = await request.json()
     chat_id = body.get("chat_id")
     message = body.get("message", "Mensaje de prueba desde PalomaOS")
+    bot_id = body.get("bot_id", "")
+    user_id = body.get("user_id", "")
     if not chat_id:
         raise HTTPException(status_code=400, detail="chat_id requerido")
-    result = await tg_send_message(int(chat_id), message)
+
+    accounts = await tg_list_connected_accounts()
+    token = None
+    if bot_id:
+        for a in accounts:
+            if a.get("bot_id") == bot_id:
+                token = a["token"]
+                break
+    if token is None and user_id:
+        for a in accounts:
+            if a.get("user_id") == user_id:
+                token = a["token"]
+                break
+    if token is None:
+        for a in accounts:
+            if str(a.get("alert_chat_id")) == str(chat_id):
+                token = a["token"]
+                break
+    if token is None and accounts:
+        token = accounts[0]["token"]
+
+    result = await tg_send_message(int(chat_id), message, token_override=token)
     return JSONResponse(content=result)
+
+
+@app.get("/api/telegram/status")
+async def telegram_multibot_status():
+    """Salud de cada bot Telegram registrado (multi-tenant).
+    Incluye: polling_active, offset, last_ok_at, last_error por bot."""
+    from workers.telegram_polling import get_polling_status
+    return JSONResponse(content=get_polling_status())
+
+
+@app.post("/api/telegram/bots/{bot_id}/restart")
+async def telegram_restart_bot(bot_id: str):
+    """Reinicia el polling de un bot específico (cancelar + arrancar).
+    Útil si last_error != null o el bot quedó congelado."""
+    from workers.telegram_polling import stop_polling, start_polling
+    from clients.telegram_service import get_bot_by_id
+    if get_bot_by_id(bot_id) is None:
+        raise HTTPException(status_code=404, detail="bot_id no registrado")
+    await stop_polling(bot_id)
+    ok = await start_polling(bot_id)
+    return JSONResponse(content={"ok": ok, "bot_id": bot_id})
+
+
+@app.post("/api/telegram/sync")
+async def telegram_sync_from_db():
+    """Fuerza resync del registry contra Mongo (agrega/quita/actualiza bots)."""
+    from workers.telegram_polling import restart_polling, get_polling_status
+    await restart_polling()
+    return JSONResponse(content={"ok": True, "status": get_polling_status()})
 
 
 # ---- Platform Accounts (Admin) ----
@@ -4897,50 +5122,61 @@ async def api_upsert_account(request: Request):
 
 
 async def _auto_setup_telegram(user_id: str):
-    """Auto-configures Telegram bot when account is saved: update credentials, setup webhook."""
+    """Hook post-vinculación: registra el bot en el registry multi-tenant y
+    arranca/actualiza su polling task. Idempotente: si el bot ya corre, el
+    sync detecta cambios (token/chat_id) y reinicia solo lo necesario.
+    """
     try:
         from storage.account_storage import get_account
-        from clients.telegram_service import set_credentials, set_webhook, get_bot_info
+        from clients.telegram_service import (
+            _bot_id_from_token, register_bot, unregister_bot,
+        )
+        from workers.telegram_polling import (
+            stop_polling, start_polling, restart_polling,
+        )
 
-        # 1. Load raw credentials from DB
         account = await get_account(user_id, "telegram")
         if not account:
             return
-        config = account.get("config", {})
+        config = account.get("config", {}) or {}
         bot_token = config.get("bot_token", "")
         alert_chat_id = config.get("alert_chat_id", "")
 
         if not bot_token:
             return
 
-        # 2. Update in-memory credentials
-        set_credentials(bot_token, alert_chat_id)
-
-        # 3. Verify token works
-        info = await get_bot_info()
-        if not info.get("ok"):
-            print(f"[Telegram Auto-Setup] Token invalido: {info.get('reason')}")
+        new_bot_id = _bot_id_from_token(bot_token)
+        if not new_bot_id:
+            print(f"[Telegram] Token malformado para user={user_id}")
             return
 
-        print(f"[Telegram Auto-Setup] Bot verificado: @{info.get('username', '?')}")
+        # Si este user tenía un bot con otro token, parar su polling viejo antes
+        # de registrar el nuevo (evita leak de task huérfana).
+        from clients.telegram_service import BOT_REGISTRY
+        for old_id, ctx in list(BOT_REGISTRY.items()):
+            if ctx.user_id == user_id and old_id != new_bot_id:
+                await stop_polling(old_id)
+                await unregister_bot(old_id)
+                print(f"[Telegram] Bot viejo de user={user_id} removido: {old_id}")
 
-        # 4. Auto-setup webhook using the app's public URL
-        from config import BASE_URL
-        if BASE_URL:
-            webhook_url = f"{BASE_URL}/api/telegram/webhook"
-            result = await set_webhook(webhook_url)
-            if result.get("ok"):
-                print(f"[Telegram Auto-Setup] Webhook configurado: {webhook_url}")
-            else:
-                print(f"[Telegram Auto-Setup] Webhook fallido: {result.get('reason')}")
+        # Registrar (idempotente) + validar con getMe
+        ctx = await register_bot(
+            user_id=user_id, token=bot_token,
+            alert_chat_id=alert_chat_id, fetch_username=True,
+        )
+        if ctx is None:
+            print(f"[Telegram] register_bot falló para user={user_id}")
+            return
+        if ctx.last_error:
+            print(f"[Telegram] Bot registrado pero getMe tuvo error: {ctx.last_error}")
         else:
-            # No hay URL publica — activar polling como fallback
-            print("[Telegram Auto-Setup] BASE_URL no configurada — activando polling")
+            print(f"[Telegram] Bot verificado: @{ctx.username} (user={user_id})")
 
-        # 5. Relanzar polling loop (por si no estaba corriendo o cambiaron las credenciales)
-        from workers.telegram_polling import restart_polling
+        # Arrancar su polling task (idempotente)
+        await start_polling(new_bot_id)
+        # Sincronización defensiva por si hay otras divergencias
         await restart_polling()
-        print("[Telegram Auto-Setup] Polling activado correctamente")
+        print(f"[Telegram] Polling activo para bot_id={new_bot_id}")
 
     except Exception as e:
         print(f"[Telegram Auto-Setup] Error: {e}")
@@ -4948,11 +5184,43 @@ async def _auto_setup_telegram(user_id: str):
 
 @app.delete("/api/accounts/{platform}")
 async def api_delete_account(platform: str, request: Request):
-    """Delete a platform account."""
+    """Delete a platform account. Para Telegram: detiene polling del bot,
+    lo saca del registry y limpia su offset persistido."""
     user_id = request.query_params.get("user_id", "default")
+
+    # Snapshot del account ANTES de borrar (para obtener bot_token)
+    old_bot_id = ""
+    if platform == "telegram":
+        try:
+            from storage.account_storage import get_account
+            from clients.telegram_service import _bot_id_from_token
+            snap = await get_account(user_id, "telegram")
+            if snap:
+                old_bot_id = _bot_id_from_token(
+                    (snap.get("config") or {}).get("bot_token", "")
+                )
+        except Exception as e:
+            print(f"[Telegram Delete] snapshot error: {e}")
+
     deleted = await delete_account(user_id, platform)
     if not deleted:
         raise HTTPException(status_code=404, detail="Cuenta no encontrada")
+
+    # Cleanup Telegram: parar polling + unregister + borrar offset
+    if platform == "telegram" and old_bot_id:
+        try:
+            from workers.telegram_polling import stop_polling
+            from clients.telegram_service import unregister_bot
+            from db import get_db
+            await stop_polling(old_bot_id)
+            await unregister_bot(old_bot_id)
+            db = get_db()
+            if db is not None:
+                await db["telegram_polling_offsets"].delete_one({"bot_id": old_bot_id})
+            print(f"[Telegram Delete] Limpieza completa: bot_id={old_bot_id} user={user_id}")
+        except Exception as e:
+            print(f"[Telegram Delete] cleanup error: {e}")
+
     return JSONResponse(content={"ok": True})
 
 

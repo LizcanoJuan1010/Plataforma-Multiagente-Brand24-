@@ -49,8 +49,14 @@ async def add_subscriber(
     chat_type: str = "private",
     username: str = "",
     first_name: str = "",
+    bot_id: str = "",
 ) -> dict:
-    """Registra un nuevo suscriptor de Telegram. Retorna el doc creado."""
+    """Registra un nuevo suscriptor de Telegram. Retorna el doc creado.
+
+    bot_id: primer segmento numérico del token del bot por el que se suscribió.
+    Permite rutear alertas/briefs multi-tenant (cada subscriber recibe con el
+    bot donde se suscribió). Vacío = legacy, se asignará al primer bot.
+    """
     now = _now_iso()
     sub = {
         "id": uuid4().hex[:12],
@@ -58,6 +64,7 @@ async def add_subscriber(
         "chat_type": chat_type,
         "username": username,
         "first_name": first_name,
+        "bot_id": bot_id,
         "active": True,
         "severity_threshold": 3,  # Default: recibe warning y critical
         "categories": [],  # Vacio = todas las categorias
@@ -71,11 +78,20 @@ async def add_subscriber(
         # Upsert: si ya existe con ese chat_id, reactivar
         existing = await db["telegram_subscribers"].find_one({"chat_id": chat_id})
         if existing:
+            update_fields = {
+                "active": True,
+                "updated_at": now,
+                "first_name": first_name,
+                "username": username,
+            }
+            # Solo setear bot_id si se proveyó y el existing no tiene uno
+            # (no pisar el bot original si el usuario manda /start desde otro).
+            if bot_id and not existing.get("bot_id"):
+                update_fields["bot_id"] = bot_id
             await db["telegram_subscribers"].update_one(
-                {"chat_id": chat_id},
-                {"$set": {"active": True, "updated_at": now, "first_name": first_name, "username": username}},
+                {"chat_id": chat_id}, {"$set": update_fields},
             )
-            existing["active"] = True
+            existing.update(update_fields)
             existing.pop("_id", None)
             return existing
         await db["telegram_subscribers"].insert_one({**sub, "_id": sub["id"]})
@@ -88,6 +104,8 @@ async def add_subscriber(
                 s["updated_at"] = now
                 s["first_name"] = first_name
                 s["username"] = username
+                if bot_id and not s.get("bot_id"):
+                    s["bot_id"] = bot_id
                 _save_subs_json(subs)
                 return s
         subs.append(sub)

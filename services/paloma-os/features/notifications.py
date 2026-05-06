@@ -7,10 +7,40 @@ Fire-and-forget: nunca bloquea la operacion principal.
 import asyncio
 import os
 import traceback
+from datetime import datetime, timezone
 
 from clients.telegram_service import send_message, send_document, get_alert_chat_id, list_connected_accounts
 from clients.email_service import send_email
 from storage.telegram_storage import get_alert_subscribers, get_brief_subscribers
+from db import get_db
+
+
+async def _log_brief_delivery(
+    brief_id: str | None,
+    channel: str,
+    recipient: str,
+    status: str,
+    bot_id: str | None = None,
+    error: str | None = None,
+    sub_kind: str | None = None,
+) -> None:
+    """Append a row to brief_delivery_log. status ∈ {sent, message_only, failed}."""
+    db = get_db()
+    if db is None:
+        return
+    try:
+        await db["brief_delivery_log"].insert_one({
+            "brief_id": brief_id,
+            "channel": channel,
+            "recipient": str(recipient),
+            "status": status,
+            "bot_id": bot_id,
+            "error": (error or "")[:500] if error else None,
+            "sub_kind": sub_kind,  # "message" | "document" para distinguir paso fallido
+            "attempted_at": datetime.now(timezone.utc).isoformat(),
+        })
+    except Exception as e:
+        print(f"[Notifications] log_brief_delivery warn: {e}")
 
 
 # ---- Telegram Relevance Gate ----
@@ -97,7 +127,16 @@ async def dispatch_alert(alert: dict) -> dict:
 
 
 async def _dispatch_alert_telegram(alert: dict, severity: str, category: str) -> int:
-    """Envia alerta a suscriptores de Telegram."""
+    """Envia alerta a suscriptores de Telegram en modo multi-tenant.
+
+    Cada `platform_account` conectada tiene su propio `bot_token` y
+    `alert_chat_id`. Para cada cuenta conectada enviamos con SU token a:
+      - su `alert_chat_id` (notificación al "dueño" del bot)
+      - los subscribers cuyo `bot_id` coincide con esta cuenta
+      - subscribers legacy (sin `bot_id`): se asignan al primer bot como fallback
+    Un bot no puede escribir a chats que pertenecen a otro bot; por eso
+    enrutamos cada chat con el token correcto.
+    """
     # Relevance gate: filtrar ruido (alertas de bajo impacto / sentimiento neutro).
     send, relevance, reason = _should_send_to_telegram(alert)
     if not send:
@@ -109,33 +148,91 @@ async def _dispatch_alert_telegram(alert: dict, severity: str, category: str) ->
         )
         return 0
 
-    # Get matching subscribers
+    accounts = await list_connected_accounts()
     subscribers = await get_alert_subscribers(severity, category)
-
-    # Also send to the configured alert chat if set
-    alert_chat_targets = set()
-    _alert_chat_id = get_alert_chat_id()
-    if _alert_chat_id:
-        alert_chat_targets.add(int(_alert_chat_id))
-
-    for sub in subscribers:
-        alert_chat_targets.add(sub["chat_id"])
-
-    if not alert_chat_targets:
-        return 0
 
     text = _format_alert_telegram(alert)
 
+    # Legacy compat: si no hay accounts conectadas, caer al bot global único.
+    if not accounts:
+        alert_chat_targets = set()
+        _alert_chat_id = get_alert_chat_id()
+        if _alert_chat_id:
+            alert_chat_targets.add(int(_alert_chat_id))
+        for sub in subscribers:
+            alert_chat_targets.add(sub["chat_id"])
+        if not alert_chat_targets:
+            return 0
+        results = await asyncio.gather(
+            *(send_message(cid, text) for cid in alert_chat_targets),
+            return_exceptions=True,
+        )
+        sent = sum(1 for r in results if isinstance(r, dict) and r.get("ok"))
+        if sent:
+            print(f"[Notifications] Alerta Telegram (legacy) enviada a {sent}/{len(alert_chat_targets)}")
+        return sent
+
+    # Multi-tenant: una pasada por cada cuenta con su token propio.
+    # Subscribers legacy (sin bot_id) van al primer account como fallback,
+    # excepto los que ya son dueños de otro bot (evita enviar con token
+    # equivocado a un chat que pertenece a otro bot).
     sent = 0
-    tasks = [send_message(chat_id, text) for chat_id in alert_chat_targets]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+    eligible = 0
+    failed: list[tuple[int | str, str, str]] = []  # (chat_id, bot_id, reason)
+    fallback_bot_id = accounts[0]["bot_id"] if accounts else ""
+    owner_chat_ids = {str(a["alert_chat_id"]) for a in accounts}
 
-    for r in results:
-        if isinstance(r, dict) and r.get("ok"):
-            sent += 1
+    for account in accounts:
+        token = account["token"]
+        bot_id = account["bot_id"]
+        account_chat_id = account["alert_chat_id"]
 
-    if sent > 0:
-        print(f"[Notifications] Alerta Telegram enviada a {sent}/{len(alert_chat_targets)}")
+        # Destinatarios para este bot: su alert_chat_id + subs suyos + legacy si es fallback
+        targets: set[int | str] = set()
+        try:
+            targets.add(int(account_chat_id))
+        except (TypeError, ValueError):
+            targets.add(account_chat_id)
+
+        for sub in subscribers:
+            sub_bot_id = sub.get("bot_id", "")
+            sub_chat_id = sub.get("chat_id")
+            if sub_chat_id is None:
+                continue
+            # Match directo por bot_id
+            if sub_bot_id == bot_id:
+                targets.add(sub_chat_id)
+                continue
+            # Legacy sin bot_id: solo al fallback y solo si no es dueño de otro bot
+            if (
+                not sub_bot_id
+                and bot_id == fallback_bot_id
+                and str(sub_chat_id) not in owner_chat_ids
+            ):
+                targets.add(sub_chat_id)
+
+        eligible += len(targets)
+        if not targets:
+            continue
+
+        results = await asyncio.gather(
+            *(send_message(cid, text, token_override=token) for cid in targets),
+            return_exceptions=True,
+        )
+        for cid, r in zip(targets, results):
+            if isinstance(r, dict) and r.get("ok"):
+                sent += 1
+            else:
+                reason = r.get("reason", "unknown") if isinstance(r, dict) else str(r)
+                failed.append((cid, bot_id, reason))
+
+    if sent > 0 or failed:
+        print(
+            f"[Notifications] Alerta Telegram enviada a {sent}/{eligible} "
+            f"({len(accounts)} bots conectados)"
+        )
+    for cid, bid, reason in failed:
+        print(f"[Notifications] Alerta falló a chat_id={cid} bot_id={bid}: {reason}")
 
     return sent
 
@@ -193,90 +290,133 @@ async def _dispatch_alert_email(alert: dict) -> int:
 # ---- Brief Dispatch ----
 
 
-async def dispatch_brief(brief_data: dict, html: str, pdf_bytes: bytes) -> dict:
+async def dispatch_brief(
+    brief_data: dict,
+    html: str,
+    pdf_bytes: bytes,
+    brief_id: str | None = None,
+) -> dict:
     """
     Distribuye un brief via Telegram en modo multi-tenant.
 
     Cada `platform_account` con `status=connected` tiene su propio `bot_token`
-    y `alert_chat_id`. Enviamos con el token de cada cuenta a su propio chat
-    (un bot no puede escribir a un chat que pertenece a otro bot distinto — por
-    eso antes solo 1 de 3 llegaba).
+    y `alert_chat_id`. Enviamos con el token de cada cuenta a:
+      - su propio `alert_chat_id` (chat del dueño del bot)
+      - suscriptores (`receive_briefs=true`) cuyo `bot_id` coincide con esta
+        cuenta (se suscribieron por este bot)
+      - suscriptores legacy (sin `bot_id`) ruteados al primer bot como fallback
 
-    Adicionalmente procesa `telegram_subscribers` legacy (receive_briefs=true)
-    que no estén cubiertos por una platform_account: estos reciben con el token
-    del primer account conectado (mejor esfuerzo, puede fallar si el bot no
-    conoce ese chat).
+    Un bot no puede escribir a chats que pertenecen a otro bot distinto — por
+    eso antes solo 1 de N llegaba.
 
     Email se maneja por daily_brief._send_to_subscribers().
+
+    Returns: {telegram_sent, telegram_eligible, telegram_pdf_failures}
+    Un destinatario cuenta como "sent" sólo si el mensaje principal Y el PDF
+    (cuando hay) llegaron correctamente.
     """
-    result = {"telegram_sent": 0, "telegram_eligible": 0}
+    result = {"telegram_sent": 0, "telegram_eligible": 0, "telegram_pdf_failures": 0}
+
+    async def _try_chat(chat_id, token, bot_id):
+        """Intenta enviar mensaje + PDF a un chat. Devuelve True si todo OK."""
+        kwargs = {"token_override": token} if token else {}
+        r = await send_message(chat_id, text, **kwargs)
+        if not (isinstance(r, dict) and r.get("ok")):
+            reason = r.get("reason", "unknown") if isinstance(r, dict) else str(r)
+            await _log_brief_delivery(
+                brief_id, "telegram", chat_id, "failed",
+                bot_id=bot_id, error=reason, sub_kind="message",
+            )
+            return False, reason, "message"
+        if pdf_bytes:
+            rd = await send_document(chat_id, pdf_bytes, pdf_filename, caption=pdf_caption, **kwargs)
+            if not (isinstance(rd, dict) and rd.get("ok")):
+                rd_reason = rd.get("reason", "unknown") if isinstance(rd, dict) else str(rd)
+                await _log_brief_delivery(
+                    brief_id, "telegram", chat_id, "message_only",
+                    bot_id=bot_id, error=rd_reason, sub_kind="document",
+                )
+                return False, rd_reason, "document"
+        await _log_brief_delivery(brief_id, "telegram", chat_id, "sent", bot_id=bot_id)
+        return True, None, None
 
     try:
         accounts = await list_connected_accounts()
-        legacy_subscribers = await get_brief_subscribers()
-
-        # chat_ids ya cubiertos por las cuentas conectadas (evitar duplicados)
-        covered_chat_ids = {str(a["alert_chat_id"]) for a in accounts}
-
-        # Legacy subscribers = los que NO tienen account con su propio token
-        legacy_pending = [
-            s for s in legacy_subscribers
-            if str(s.get("chat_id")) not in covered_chat_ids
-        ]
-
-        eligible = len(accounts) + len(legacy_pending)
-        result["telegram_eligible"] = eligible
-
-        if eligible == 0:
-            return result
+        subscribers = await get_brief_subscribers()
 
         text = _format_brief_telegram(brief_data)
         date_str = brief_data.get("fecha_generacion", "hoy")[:10]
         pdf_filename = f"briefing_{date_str}.pdf"
         pdf_caption = f"Briefing completo — {date_str}"
 
+        # Legacy compat: sin accounts conectadas, usar bot global único.
+        if not accounts:
+            if not subscribers:
+                return result
+            sent = 0
+            pdf_fail = 0
+            for sub in subscribers:
+                chat_id = sub.get("chat_id")
+                if not chat_id:
+                    continue
+                ok, _err, kind = await _try_chat(chat_id, None, None)
+                if ok:
+                    sent += 1
+                elif kind == "document":
+                    pdf_fail += 1
+            result["telegram_sent"] = sent
+            result["telegram_eligible"] = len([s for s in subscribers if s.get("chat_id")])
+            result["telegram_pdf_failures"] = pdf_fail
+            return result
+
         sent = 0
-        failed = []  # (chat_id, reason)
+        eligible = 0
+        pdf_fail = 0
+        failed: list[tuple[int | str, str, str]] = []  # (chat_id, bot_id, reason)
+        fallback_bot_id = accounts[0]["bot_id"]
+        owner_chat_ids = {str(a["alert_chat_id"]) for a in accounts}
 
-        # 1) Enviar a cada cuenta conectada con SU propio token → SU propio chat
         for account in accounts:
-            chat_id = account["alert_chat_id"]
             token = account["token"]
-            r = await send_message(chat_id, text, token_override=token)
-            if not (isinstance(r, dict) and r.get("ok")):
-                failed.append((chat_id, r.get("reason", "unknown")))
-                continue
-            if pdf_bytes:
-                await send_document(
-                    chat_id, pdf_bytes, pdf_filename, caption=pdf_caption,
-                    token_override=token,
-                )
-            sent += 1
+            bot_id = account["bot_id"]
+            account_chat_id = account["alert_chat_id"]
 
-        # 2) Legacy subscribers: usar el token del primer account disponible
-        #    (no ideal, puede fallar si el bot no conoce ese chat, pero mantiene
-        #    compatibilidad con suscripciones manuales que no usaron el flujo OAuth).
-        fallback_token = accounts[0]["token"] if accounts else None
-        for sub in legacy_pending:
-            chat_id = sub.get("chat_id")
-            if not chat_id:
-                continue
-            r = await send_message(chat_id, text, token_override=fallback_token)
-            if not (isinstance(r, dict) and r.get("ok")):
-                failed.append((chat_id, r.get("reason", "unknown")))
-                continue
-            if pdf_bytes:
-                await send_document(
-                    chat_id, pdf_bytes, pdf_filename, caption=pdf_caption,
-                    token_override=fallback_token,
-                )
-            sent += 1
+            targets: set[str] = set()
+            targets.add(str(account_chat_id))
+            for sub in subscribers:
+                sub_chat_id = sub.get("chat_id")
+                if not sub_chat_id:
+                    continue
+                sub_bot_id = sub.get("bot_id", "")
+                if sub_bot_id == bot_id:
+                    targets.add(str(sub_chat_id))
+                elif (
+                    not sub_bot_id
+                    and bot_id == fallback_bot_id
+                    and str(sub_chat_id) not in owner_chat_ids
+                ):
+                    targets.add(str(sub_chat_id))
+
+            eligible += len(targets)
+
+            for chat_id in targets:
+                ok, reason, kind = await _try_chat(chat_id, token, bot_id)
+                if ok:
+                    sent += 1
+                else:
+                    if kind == "document":
+                        pdf_fail += 1
+                    failed.append((chat_id, bot_id, reason or "unknown"))
 
         result["telegram_sent"] = sent
-        print(f"[Notifications] Brief Telegram enviado a {sent}/{eligible} elegibles"
-              f" ({len(accounts)} cuentas + {len(legacy_pending)} legacy)")
-        for chat_id, reason in failed:
-            print(f"[Notifications] Brief falló a chat_id={chat_id}: {reason}")
+        result["telegram_eligible"] = eligible
+        result["telegram_pdf_failures"] = pdf_fail
+        print(
+            f"[Notifications] Brief Telegram: {sent}/{eligible} ok, pdf_fail={pdf_fail} "
+            f"({len(accounts)} bots, {len(subscribers)} subs)"
+        )
+        for chat_id, bid, reason in failed:
+            print(f"[Notifications] Brief falló a chat_id={chat_id} bot_id={bid}: {reason}")
 
     except Exception as e:
         print(f"[Notifications] Error en dispatch_brief: {e}")

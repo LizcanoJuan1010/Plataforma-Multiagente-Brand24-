@@ -16,6 +16,8 @@ from clients.telegram_service import (
     send_chat_action,
     send_long_message,
     download_telegram_file,
+    get_active_bot_token,
+    _bot_id_from_token,
 )
 from storage.telegram_storage import (
     add_subscriber,
@@ -756,6 +758,7 @@ async def _cmd_start(chat_id: int, args: str, from_user: dict, chat: dict) -> No
         chat_type=chat_type,
         username=username,
         first_name=first_name,
+        bot_id=_bot_id_from_token(get_active_bot_token()),
     )
 
     await send_message(
