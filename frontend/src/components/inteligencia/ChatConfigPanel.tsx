@@ -500,7 +500,7 @@ export default function ChatConfigPanel() {
       <Section title="Modelo y Parametros" subtitle="Configuracion del LLM y orquestador" icon={Zap} color="#06B6D4" defaultOpen={false}>
         <div className="space-y-3 pt-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <ConfigCard label="Modelo LLM" value="deepseek-chat" sub="DeepSeek API" />
+            <ConfigCard label="Modelo LLM" value="deepseek-chat" sub="DeepSeek V4 Flash (alias)" />
             <ConfigCard label="Proveedor" value="DeepSeek" sub="Compatible OpenAI SDK" />
             <ConfigCard label="Temp. Clasificacion" value="0.1" sub="Precision maxima" />
             <ConfigCard label="Temp. Tool Calling" value="0.3" sub="Precision alta" />

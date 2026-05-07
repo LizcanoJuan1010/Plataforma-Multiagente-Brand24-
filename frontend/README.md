@@ -145,7 +145,7 @@ En el dashboard de Render, ir al servicio **paloma-os** > **Environment**:
 | `MONGODB_DB_NAME` | `paloma_os` | Nombre de la base de datos |
 | `OPENAI_API_KEY` | `sk-...` | API key de DeepSeek (Paso 3) |
 | `OPENAI_API_BASE` | `https://api.deepseek.com/v1` | Endpoint de DeepSeek |
-| `MODEL_NAME` | `deepseek-chat` | Modelo a usar |
+| `MODEL_NAME` | `deepseek-chat` | Modelo a usar (alias a V4 Flash non-thinking; retiro 2026-07-24) |
 | `PALOMA_KEY` | `-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n` | Private key del service account (Paso 4) |
 | `PALOMA_MAIL` | `tu-sa@proyecto.iam.gserviceaccount.com` | Email del service account |
 | `GOOGLE_SHEET_ID_MAIN` | El ID de tu Google Sheet principal | Esta en la URL del sheet |

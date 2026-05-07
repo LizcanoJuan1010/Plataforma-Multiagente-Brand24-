@@ -25,9 +25,13 @@ MAX_UPLOAD_FILES = int(os.getenv("MAX_UPLOAD_FILES", "5"))
 load_dotenv(BASE_DIR / ".env")
 
 # DeepSeek via OpenAI SDK
+# MIGRACION pendiente: el alias "deepseek-chat" se retira el 2026-07-24.
+# Antes de esa fecha, cambiar MODEL_NAME a "deepseek-v4-flash" en .env.production
+# y pasar extra_body={"thinking":{"type":"disabled"}} en cada chat.completions.create
+# para preservar costo/latencia (V4 Flash directo trae thinking enabled por default).
 OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
 OPENAI_API_BASE: str = os.getenv("OPENAI_API_BASE", "https://api.deepseek.com/v1")
-MODEL_NAME: str = os.getenv("MODEL_NAME", "deepseek-chat")
+MODEL_NAME: str = os.getenv("MODEL_NAME", "deepseek-v4-flash")
 
 # Evolution API (WhatsApp)
 EVOLUTION_API_URL: str = os.getenv("EVOLUTION_API_URL", "http://localhost:8080")
