@@ -256,26 +256,26 @@ async def collect_rss_sources() -> list[dict]:
 # ---- Web Search Collection ----
 
 async def collect_web_search() -> list[dict]:
-    """Search for legal news via DuckDuckGo."""
-    if DDGS is None:
-        return []
+    """Search for legal news via cadena multi-provider OSS."""
+    from clients.web_search_client import safe_ddg_news
     items = []
     for query in LEGAL_SEARCH_QUERIES:
         try:
-            with DDGS() as ddgs:
-                results = list(ddgs.news(query, max_results=3))
+            results = await safe_ddg_news(query, max_results=3, region="co-es")
             for r in results:
                 title = r.get("title", "")
+                body = r.get("snippet") or r.get("body", "")
+                url = r.get("url") or r.get("href", "")
                 key = _dedup_key(title, "web_search")
                 if key in _seen_items:
                     continue
-                if not _is_relevant(f"{title} {r.get('body', '')}"):
+                if not _is_relevant(f"{title} {body}"):
                     continue
                 _seen_items.add(key)
                 items.append({
                     "titulo": title,
-                    "descripcion": r.get("body", "")[:500],
-                    "enlace": r.get("url", ""),
+                    "descripcion": body[:500],
+                    "enlace": url,
                     "fecha": r.get("date", datetime.now(timezone.utc).isoformat()),
                     "fuente": r.get("source", "Web"),
                     "source_feed": "DuckDuckGo News",
@@ -429,15 +429,18 @@ async def search_legal_sources(query: str) -> str:
     """Search legal sources for a specific query. Used as a tool."""
     results = []
 
-    # Web search with legal context
-    if DDGS:
-        try:
-            with DDGS() as ddgs:
-                web_results = list(ddgs.news(f"{query} Colombia derecho electoral", max_results=5))
-            for r in web_results:
-                results.append(f"- {r.get('title', '')} ({r.get('source', '')})\n  {r.get('body', '')[:200]}\n  {r.get('url', '')}")
-        except Exception:
-            pass
+    # Web search with legal context (cadena multi-provider OSS)
+    try:
+        from clients.web_search_client import safe_ddg_news
+        web_results = await safe_ddg_news(
+            f"{query} Colombia derecho electoral", max_results=5, region="co-es"
+        )
+        for r in web_results:
+            body = r.get("snippet") or r.get("body", "")
+            url = r.get("url") or r.get("href", "")
+            results.append(f"- {r.get('title', '')} ({r.get('source', '')})\n  {body[:200]}\n  {url}")
+    except Exception:
+        pass
 
     # Also check stored alerts
     alerts = get_alerts(limit=10)

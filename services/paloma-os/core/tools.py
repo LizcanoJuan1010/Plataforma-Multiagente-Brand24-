@@ -275,8 +275,11 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "function": {
             "name": "web_search",
             "description": (
-                "Busca en internet usando DuckDuckGo. Util para tendencias, "
-                "noticias, verificacion de hechos y analisis de opinion publica."
+                "Busca en internet via cadena multi-provider OSS "
+                "(Google News RSS + Bing + Brave). Util para tendencias, "
+                "noticias, verificacion de hechos y opinion publica. "
+                "Las queries con palabras 'noticia/hoy/recientemente' "
+                "priorizan Google News RSS para titulares frescos."
             ),
             "parameters": {
                 "type": "object",
@@ -2324,15 +2327,20 @@ def get_tools_schema(tool_server_names: list[str]) -> list[dict]:
 # ---- Implementaciones ----
 
 async def _web_search(arguments: dict) -> str:
-    """Busqueda web via DuckDuckGo con source scoring y enriquecimiento de queries."""
+    """Búsqueda web multi-provider OSS con source scoring + enriquecimiento.
+
+    Cadena de fallback: Google News RSS → Bing → Brave → DDG (cuando vuelva).
+    Implementación en clients/web_search_client.py — esta función sólo
+    formatea para los agentes con scoring por fuente y nota de actualidad.
+    """
+    from clients.web_search_client import safe_search
+
     query = arguments.get("query", "")
-    max_results = arguments.get("max_results", 8)  # Aumentado de 5 a 8 para mas cobertura
+    max_results = int(arguments.get("max_results", 8))
     if not query:
         return "Error: se requiere una consulta de busqueda."
-    if DDGS is None:
-        return "Error: paquete 'ddgs' no instalado. Ejecuta: pip install ddgs"
 
-    # Enriquecer query con contexto geografico si no lo tiene
+    # Enriquecer con contexto geográfico si la query no lo tiene.
     query_lower = query.lower()
     _GEO_TERMS = {"colombia", "colombian", "bogota", "medellin", "cali", "barranquilla",
                    "paloma valencia", "petro", "uribe", "centro democratico"}
@@ -2340,49 +2348,42 @@ async def _web_search(arguments: dict) -> str:
         query = f"{query} Colombia"
 
     try:
-        results = []
-        with DDGS() as ddgs:
-            results = list(ddgs.text(query, max_results=max_results))
-
-        # Si no hay resultados, reintentar sin acentos/caracteres especiales
+        results = await safe_search(query, max_results=max_results)
         if not results:
-            clean_query = _NON_WORD_RE.sub('', query)
+            # Reintentar sin acentos por si la cadena rebotó por encoding
+            clean_query = _NON_WORD_RE.sub("", query)
             if clean_query != query:
-                with DDGS() as ddgs:
-                    results = list(ddgs.text(clean_query, max_results=max_results))
-
+                results = await safe_search(clean_query, max_results=max_results)
         if not results:
-            return f"No se encontraron resultados para: '{query}'"
+            return f"No se encontraron resultados para: '{query}' (todos los providers degradados)."
 
-        # Filtrar resultados irrelevantes (spam, login pages, etc.)
+        # Filtrar spam / páginas de login.
         filtered = []
         for r in results:
-            title_lower = (r.get("title", "") + r.get("body", "")).lower()
-            if not _SPAM_PATTERN.search(title_lower):
+            blob = ((r.get("title") or "") + " " + (r.get("snippet") or "")).lower()
+            if not _SPAM_PATTERN.search(blob):
                 filtered.append(r)
         results = filtered if filtered else results[:max_results]
 
-        # Formatear con source scoring y ordenar por confiabilidad
+        # Source scoring + formato.
         scored = []
         for r in results:
             title = r.get("title", "Sin titulo")
-            body = r.get("body", "")
-            href = r.get("href", "")
+            body = r.get("snippet", "")
+            href = r.get("url", "")
+            provider = r.get("provider", "")
             label, score = _score_source(href)
-            scored.append((score, f"[{label}] **{title}**\n{body}\nURL: {href}\n"))
-
-        # Ordenar: fuentes mas confiables primero
+            scored.append(
+                (score, f"[{label}] **{title}**\n{body}\nURL: {href}\n_(via {provider})_\n")
+            )
         scored.sort(key=lambda x: x[0], reverse=True)
         formatted = [text for _, text in scored]
-
         if not formatted:
             return f"No se encontraron resultados relevantes para: '{query}'"
-
         result_text = "\n---\n".join(formatted)
         result_text += (
             "\n\n---\n"
-            "NOTA: Las fechas de publicacion no estan disponibles via busqueda web. "
-            "Verifica la actualidad de cada resultado antes de citarlo como reciente."
+            "NOTA: Verifica la actualidad de cada resultado antes de citarlo como reciente."
         )
         return result_text
     except Exception as e:
@@ -2441,12 +2442,20 @@ def _build_pytrends():
 
 
 def _sync_web_search(query: str, max_results: int = 8) -> list[dict]:
-    """Busqueda web sincrona via DuckDuckGo (para fallbacks internos)."""
-    if DDGS is None:
-        return []
+    """Búsqueda web sincrona — wrapper sobre safe_search OSS para callers sync."""
+    import asyncio as _asyncio
+    from clients.web_search_client import safe_search
     try:
-        with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results))
+        try:
+            _asyncio.get_running_loop()
+            return []  # caller debe usar await safe_search() directo
+        except RuntimeError:
+            pass
+        results = _asyncio.run(safe_search(query, max_results=max_results))
+        return [
+            {"title": r.get("title", ""), "body": r.get("snippet", ""), "href": r.get("url", "")}
+            for r in results
+        ]
     except Exception:
         return []
 
@@ -3905,18 +3914,17 @@ async def _facebook_page_comments(arguments: dict) -> str:
     # --- Modo busqueda publica (DuckDuckGo) ---
     if not query:
         query = "Paloma Valencia"
-    if not DDGS:
-        return "Error: DuckDuckGo search no disponible (instalar duckduckgo-search)."
     try:
+        from clients.web_search_client import safe_search
         search_query = f'site:facebook.com "{query}"'
-        results = DDGS().text(search_query, max_results=limit)
+        results = await safe_search(search_query, max_results=limit, region="co-es")
         if not results:
             return f"No se encontraron publicaciones de Facebook sobre '{query}'."
         lines = []
         for r in results:
             title = r.get("title", "")
-            body = r.get("body", "")
-            url = r.get("href", "")
+            body = r.get("snippet", "")
+            url = r.get("url", "")
             lines.append(f"**{title}**\n{body}\nURL: {url}")
         header = f"## Facebook - Busqueda publica: \"{query}\" ({len(lines)} resultados)\n"
         return header + "\n\n---\n\n".join(lines)
@@ -3982,18 +3990,17 @@ async def _instagram_media_comments(arguments: dict) -> str:
     # --- Modo busqueda publica (DuckDuckGo) ---
     if not query:
         query = "Paloma Valencia"
-    if not DDGS:
-        return "Error: DuckDuckGo search no disponible (instalar duckduckgo-search)."
     try:
+        from clients.web_search_client import safe_search
         search_query = f'site:instagram.com "{query}"'
-        results = DDGS().text(search_query, max_results=limit)
+        results = await safe_search(search_query, max_results=limit, region="co-es")
         if not results:
             return f"No se encontraron publicaciones de Instagram sobre '{query}'."
         lines = []
         for r in results:
             title = r.get("title", "")
-            body = r.get("body", "")
-            url = r.get("href", "")
+            body = r.get("snippet", "")
+            url = r.get("url", "")
             lines.append(f"**{title}**\n{body}\nURL: {url}")
         header = f"## Instagram - Busqueda publica: \"{query}\" ({len(lines)} resultados)\n"
         return header + "\n\n---\n\n".join(lines)

@@ -1448,6 +1448,13 @@ async def api_astro_today(
     return JSONResponse(content=horoscope)
 
 
+@app.get("/api/health/search")
+async def api_health_search():
+    """Estado de los providers de búsqueda web (circuit breakers + cache)."""
+    from clients.web_search_client import get_circuit_state
+    return JSONResponse(content=get_circuit_state())
+
+
 @app.get("/api/astrology/geocode")
 async def api_astro_geocode(q: str = Query(..., min_length=2, max_length=100)):
     """Proxy a Open-Meteo Geocoding API (gratuita, sin key).

@@ -532,15 +532,15 @@ async def _collect_rss() -> list[dict]:
 
 
 async def _collect_web_search() -> list[dict]:
-    """Busqueda web de noticias recientes sobre la campana."""
+    """Busqueda web de noticias recientes sobre la campana.
+
+    Usa el cliente multi-provider OSS (Google News RSS + Bing + Brave + DDG)
+    en clients/web_search_client.py. DDG sigue funcionando vía esa cadena
+    cuando vuelve, pero el camino primario es Google News RSS — más fresco
+    y estable desde el VPS.
+    """
     items = []
-    try:
-        from ddgs import DDGS
-    except ImportError:
-        try:
-            from duckduckgo_search import DDGS
-        except ImportError:
-            return items
+    from clients.web_search_client import safe_ddg_news
 
     # Filtro de relevancia: solo noticias que mencionan temas de campaña colombiana
     RELEVANCE_TERMS = [
@@ -570,15 +570,12 @@ async def _collect_web_search() -> list[dict]:
         try:
             query = f'"{keyword}" Colombia 2026'
 
-            def _search(q=query):
-                with DDGS() as ddgs:
-                    return list(ddgs.news(q, max_results=10, region="co-es"))
-
-            results = await loop.run_in_executor(None, _search)
+            results = await safe_ddg_news(query, max_results=10, region="co-es", timelimit="d")
             for r in results:
                 title = r.get("title", "")
-                body = r.get("body", "")
-                url = r.get("url", "")
+                # safe_search devuelve "snippet" no "body"; mantenemos compat con ambos
+                body = r.get("snippet") or r.get("body", "")
+                url = r.get("url") or r.get("href", "")
                 combined = f"{title} {body}".lower()
 
                 # Filtro: solo si menciona temas colombianos relevantes

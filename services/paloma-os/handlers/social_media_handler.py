@@ -625,18 +625,39 @@ def _generate_comment_id(url: str, text: str) -> str:
 # ---- Collection ----
 
 def _sync_search(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda sincrona via DuckDuckGo (fallback)."""
-    if DDGS is None:
-        return []
+    """Búsqueda sincrona via cadena multi-provider OSS.
+
+    Wrapper de `safe_ddg_text` que normaliza el shape al formato que el resto
+    del social_media_handler espera (claves "title", "body", "href").
+    """
+    import asyncio as _asyncio
+    from clients.web_search_client import safe_ddg_text
     try:
-        with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results, timelimit="d"))
+        # Si ya estamos en un loop async, no podemos asyncio.run; hacemos
+        # to_thread con un loop nuevo. Si no hay loop, asyncio.run directo.
+        try:
+            _asyncio.get_running_loop()
+            in_loop = True
+        except RuntimeError:
+            in_loop = False
+        if in_loop:
+            # Estamos dentro de un loop — esto NO debería pasar porque
+            # _sync_search es llamado desde un thread del executor. Si pasa,
+            # significa que algún caller cambió. Devolver [] sin bloquear.
+            logger.debug("[Social] _sync_search llamado desde loop async; saltado")
+            return []
+        results = _asyncio.run(safe_ddg_text(query, max_results=max_results, timelimit="d"))
+        # Normalizar: el resto del handler espera title/body/href.
+        return [
+            {
+                "title": r.get("title", ""),
+                "body": r.get("snippet", "") or r.get("body", ""),
+                "href": r.get("url", "") or r.get("href", ""),
+            }
+            for r in results
+        ]
     except Exception as e:
-        msg = str(e)
-        if "No results" in msg or "Ratelimit" in msg:
-            logger.debug(f"[Social] DDG sin resultados: {query[:60]}")
-        else:
-            logger.warning(f"[Social] Error en busqueda: {msg}")
+        logger.warning(f"[Social] Error en busqueda OSS: {e}")
         return []
 
 
@@ -1349,19 +1370,15 @@ async def _collect_blogs_forums(keywords: list[str], max_results: int) -> list[d
 
     # --- 3. DDG News para blogs/opinion (captura columnas de opinion recientes) ---
     if DDGS is not None:
+        from clients.web_search_client import safe_ddg_news
         for keyword in keywords:
             try:
                 query = f'"{keyword}" Colombia opinion columna blog'
-
-                def _news_search(q=query):
-                    with DDGS() as ddgs:
-                        return list(ddgs.news(q, max_results=8, timelimit="d", region="co-es"))
-
-                results = await loop.run_in_executor(None, _news_search)
+                results = await safe_ddg_news(query, max_results=8, timelimit="d", region="co-es")
                 for r in results:
-                    url = r.get("url", "") or r.get("link", "")
+                    url = r.get("url") or r.get("link", "") or r.get("href", "")
                     title = r.get("title", "")
-                    body = r.get("body", "")
+                    body = r.get("snippet") or r.get("body", "")
                     text = f"{title} {body}".strip()
                     source_name = r.get("source", "")
                     published = r.get("date", "")
