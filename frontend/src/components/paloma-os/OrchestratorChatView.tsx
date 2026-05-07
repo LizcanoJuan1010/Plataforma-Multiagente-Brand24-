@@ -363,10 +363,14 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
             response: s.response,
           })) || null,
         }));
+        const body: { messages: typeof payload; conv_id?: string } = { messages: payload };
+        // Si hay conversación activa (chat continuo o cargado de historial), enviar
+        // el id para que el backend haga upsert en vez de crear duplicado.
+        if (activeConversationId) body.conv_id = activeConversationId;
         const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: payload }),
+          body: JSON.stringify(body),
         });
         if (res.ok) {
           const data = await res.json();

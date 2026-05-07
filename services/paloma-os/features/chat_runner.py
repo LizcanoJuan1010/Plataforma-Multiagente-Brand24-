@@ -67,6 +67,7 @@ async def _run_with_stream(
     history: list[dict[str, Any]],
     file_context: list[dict[str, Any]],
     filters: dict[str, Any],
+    thinking: bool = False,
 ):
     """Consume el generator del orquestador y emite cada evento a Redis.
     Devuelve el final_text concatenado (tokens emitidos)."""
@@ -87,6 +88,7 @@ async def _run_with_stream(
             roles_context=filters.get("roles_context"),
             rag_categories=filters.get("rag_categories"),
             generation_caps=filters.get("generation_caps"),
+            thinking=thinking,
         ):
             if evt.get("event") == "token":
                 tokens.append(evt["data"])
@@ -117,6 +119,7 @@ async def run_job(
     history: list[dict[str, Any]] | None = None,
     file_context: list[dict[str, Any]] | None = None,
     filters: dict[str, Any] | None = None,
+    thinking: bool = False,
 ) -> None:
     """Entry point del task async. Envuelve _run_with_stream con timeout hard.
     Nunca lanza — errores se capturan y persisten en Mongo/Redis."""
@@ -129,6 +132,7 @@ async def run_job(
                 history=history or [],
                 file_context=file_context or [],
                 filters=filters or {},
+                thinking=thinking,
             ),
             timeout=RESUMABLE_JOB_TIMEOUT,
         )

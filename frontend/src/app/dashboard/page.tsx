@@ -725,7 +725,7 @@ export default function CentroDeComando() {
         open={modalOpen === "mentions"}
         onClose={() => setModalOpen(null)}
         title="Menciones Totales — Desglose"
-        subtitle={`Universo completo · últimos ${days} días · ${fmt(universeStats?.total || 0)} menciones`}
+        subtitle={`${candidateFilter.length > 0 ? `${candidateFilter.length} candidato(s) seleccionado(s)` : "Todos los candidatos"} · últimos ${days} días · ${fmt(universeStats?.total || 0)} menciones`}
         icon={<MessageCircle size={18} />}
         maxWidth="max-w-5xl"
       >
@@ -774,7 +774,7 @@ export default function CentroDeComando() {
         open={modalOpen === "sentiment"}
         onClose={() => setModalOpen(null)}
         title="Sentimiento Redes — Desglose"
-        subtitle={`${fmt(sentiment.total)} menciones clasificadas · últimos ${days} días`}
+        subtitle={`${candidateFilter.length > 0 ? `${candidateFilter.length} candidato(s)` : "Todos los candidatos"} · ${fmt(sentiment.total)} menciones clasificadas · últimos ${days} días`}
         icon={<TrendingUp size={18} />}
         maxWidth="max-w-5xl"
       >
@@ -812,12 +812,21 @@ export default function CentroDeComando() {
         <div className="space-y-2 max-h-[60vh] overflow-y-auto">
           {allAlerts.slice(0, 20).map((a, i) => {
             const sev = a.severity || 2;
-            const sevColor = sev >= 4 ? "border-red-500/40 bg-red-500/5" : sev === 3 ? "border-orange-500/40 bg-orange-500/5" : "border-slate-500/30 bg-slate-500/5";
+            const sevColor = sev >= 4 ? "border-red-500/40 bg-red-500/5 hover:bg-red-500/10" : sev === 3 ? "border-orange-500/40 bg-orange-500/5 hover:bg-orange-500/10" : "border-slate-500/30 bg-slate-500/5 hover:bg-slate-500/10";
+            const sevLabel = sev >= 4 ? "CRÍTICA" : sev === 3 ? "ALTA" : sev === 2 ? "MEDIA" : "INFO";
             return (
-              <div key={a.id || i} className={`rounded-lg border ${sevColor} p-3`}>
+              <Link
+                key={a.id || i}
+                href={`/alertas${a.id ? `?id=${encodeURIComponent(String(a.id))}` : ""}`}
+                onClick={() => setModalOpen(null)}
+                className={`block rounded-lg border ${sevColor} p-3 transition-colors cursor-pointer`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-xs font-bold text-white flex-1">{a.title || "(sin título)"}</p>
-                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/30 text-slate-400">{a._source || a.category}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full ${sev >= 4 ? "bg-red-500/30 text-red-300" : sev === 3 ? "bg-orange-500/30 text-orange-300" : "bg-slate-500/30 text-slate-300"}`}>{sevLabel}</span>
+                    <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-black/30 text-slate-400">{a._source || a.category}</span>
+                  </div>
                 </div>
                 {a.message && <p className="text-[11px] text-slate-400 mt-1 line-clamp-2">{a.message}</p>}
                 <div className="flex items-center gap-2 mt-1.5 text-[9px] text-slate-500">
@@ -827,8 +836,9 @@ export default function CentroDeComando() {
                       {a.entities.slice(0, 3).join(", ")}
                     </span>
                   )}
+                  <span className="ml-auto text-[9px] text-campaign-primary font-bold">Ver detalle →</span>
                 </div>
-              </div>
+              </Link>
             );
           })}
           {allAlerts.length === 0 && (

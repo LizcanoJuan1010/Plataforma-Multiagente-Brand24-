@@ -180,7 +180,7 @@ export async function GET() {
     results.push({
       id: "deepseek",
       name: "DeepSeek API",
-      description: `Modelo ${process.env.MODEL_NAME || "deepseek-chat"} — motor principal de IA`,
+      description: `Modelo ${process.env.MODEL_NAME || "deepseek-v4-flash"} — motor principal de IA`,
       category: "ai",
       status: ds.ok ? "connected" : "error",
       latency: ds.latency,

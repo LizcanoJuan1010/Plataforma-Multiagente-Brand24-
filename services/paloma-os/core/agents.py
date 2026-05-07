@@ -125,7 +125,10 @@ class AgentOrchestrator:
 
     def __init__(self, fallback_agent: str | None = None) -> None:
         self._agents: dict[str, AgentDefinition] = {}
-        self._client: AsyncOpenAI = get_llm_client()
+        # NOTA: el AsyncOpenAI ya NO se cachea aquí. get_llm_client() resuelve
+        # el cliente por id(event_loop) en cada call (ver config.py). Esto
+        # evita 'TCPTransport closed' cuando workers heavy invocan run_agent
+        # desde sus propios loops.
         self._kb: str = ""
         self._classification_prompt: str = ""
         self._fallback_agent: str = fallback_agent or DEFAULT_FALLBACK_AGENT
@@ -321,6 +324,7 @@ class AgentOrchestrator:
         roles_context: list[str] | None = None,
         rag_categories: list[str] | None = None,
         generation_caps: list[str] | None = None,
+        thinking: bool = False,
     ) -> AsyncGenerator[dict, None]:
         """
         Chat unificado con pipeline multi-agente.
@@ -434,6 +438,7 @@ class AgentOrchestrator:
                 agent.id, task_message, history,
                 kb_filter=kb_filter,
                 roles_context=roles_context,
+                thinking=thinking,
             ):
                 if evt["event"] == "token":
                     agent_response += evt["data"]
@@ -652,9 +657,14 @@ class AgentOrchestrator:
                         temperature: float = RESPONSE_TEMPERATURE,
                         max_tokens: int = 4096,
                         stream: bool = False, timeout: float = LLM_CALL_TIMEOUT,
-                        retries: int = 1):
+                        retries: int = 1,
+                        thinking: bool = False):
         """Llamada al LLM con timeout + retry automático en errores transientes.
-        Retries: 1 (original) + 1 reintento = 2 intentos totales por defecto."""
+        Retries: 1 (original) + 1 reintento = 2 intentos totales por defecto.
+
+        thinking: Solo aplica a modelos deepseek-v4-*. Activa razonamiento
+        interno (más latencia, más reasoning_tokens). Default False preserva
+        costo/latencia anterior (V3.2/non-thinking)."""
         kwargs = {
             "model": MODEL_NAME,
             "messages": messages,
@@ -665,11 +675,18 @@ class AgentOrchestrator:
         if tools:
             kwargs["tools"] = tools
 
+        # V4 thinking control: solo cuando hablamos directo con deepseek-v4-*.
+        # El alias legacy "deepseek-chat" no acepta este parámetro.
+        if MODEL_NAME.startswith("deepseek-v4-"):
+            kwargs["extra_body"] = {
+                "thinking": {"type": "enabled" if thinking else "disabled"}
+            }
+
         last_exc = None
         for attempt in range(retries + 1):
             try:
                 return await asyncio.wait_for(
-                    self._client.chat.completions.create(**kwargs),
+                    get_llm_client().chat.completions.create(**kwargs),
                     timeout=timeout,
                 )
             except asyncio.TimeoutError as e:
@@ -938,6 +955,7 @@ class AgentOrchestrator:
         history: list[dict] | None = None,
         kb_filter: list[str] | None = None,
         roles_context: list[str] | None = None,
+        thinking: bool = False,
     ) -> AsyncGenerator[dict, None]:
         """
         Ejecucion streaming con multi-round tool calling.
@@ -967,6 +985,7 @@ class AgentOrchestrator:
                         messages,
                         tools=None if is_last_round else tools_schema,
                         temperature=TOOL_TEMPERATURE,
+                        thinking=thinking,
                     )
                 except TimeoutError:
                     yield {"event": "error", "data": "Timeout contactando al LLM."}
@@ -1152,6 +1171,7 @@ class AgentOrchestrator:
         try:
             stream = await self._call_llm(
                 messages, temperature=agent.temperature, stream=True, timeout=LLM_CALL_TIMEOUT,
+                thinking=thinking,
             )
             buffer = ""
             async for chunk in stream:

@@ -818,12 +818,33 @@ export function IntelChatView() {
   const [showHistory, setShowHistory] = useState(false);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [filters, setFilters] = useState<ChatFilters>(defaultFilters);
+  const [thinking, setThinking] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolled = useRef(false);
   const savedRef = useRef(false);
   const { user } = useAuth();
   const userId = user?.id || "default";
+
+  // Hidratar toggle thinking desde localStorage (persistente por usuario).
+  // Default OFF; solo se prende explícitamente. Se guarda al cambiar.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = window.localStorage.getItem(`paloma_thinking_${userId}`);
+      if (saved === "true") setThinking(true);
+    } catch { /* localStorage disabled */ }
+  }, [userId]);
+
+  const toggleThinking = useCallback(() => {
+    setThinking((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(`paloma_thinking_${userId}`, next ? "true" : "false");
+      } catch { /* ignore */ }
+      return next;
+    });
+  }, [userId]);
 
   const {
     messages, isStreaming, thinkingText, thinkingState,
@@ -848,7 +869,9 @@ export function IntelChatView() {
           role: m.role, content: m.content,
           agent_steps: m.agentSteps?.map((s) => ({ agent_id: s.agent_id, agent_name: s.agent_name, agent_emoji: s.agent_emoji, task: s.task, response: s.response })) || null,
         }));
-        const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: payload }) });
+        const body: { messages: typeof payload; conv_id?: string } = { messages: payload };
+        if (activeConvId) body.conv_id = activeConvId;  // Continuación → upsert sobre el mismo doc.
+        const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         if (res.ok) { const d = await res.json(); setActiveConvId(d.id); }
       } catch {}
     })();
@@ -906,10 +929,10 @@ export function IntelChatView() {
         ragCategories: hasRagFilter ? filters.ragCategories : undefined,
         generation: filters.generation,
       };
-      sendMessage(text, fileIds, fileAttachments, derivedFilters);
+      sendMessage(text, fileIds, fileAttachments, derivedFilters, { thinking });
     } else {
       // All selected — pass generation capabilities anyway
-      sendMessage(text, fileIds, fileAttachments, { generation: filters.generation });
+      sendMessage(text, fileIds, fileAttachments, { generation: filters.generation }, { thinking });
     }
     clearFiles();
   };
@@ -1017,7 +1040,7 @@ export function IntelChatView() {
           {/* Thinking */}
           {isStreaming && (
             thinkingText ? (
-              <ThinkingIndicator text={thinkingText} state={thinkingState} />
+              <ThinkingIndicator text={thinkingText} state={thinkingState} reasoning={thinking} />
             ) : (
               <div className="flex items-center gap-3 px-4 py-3 text-sm">
                 <div className="flex gap-1 shrink-0">
@@ -1051,14 +1074,35 @@ export function IntelChatView() {
               className="flex-1 min-w-0 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500/50 resize-none max-h-32"
               style={{ minHeight: "44px" }}
             />
+            <button
+              onClick={toggleThinking}
+              disabled={isStreaming}
+              title={thinking
+                ? "Modo razonamiento ACTIVO — el agente piensa antes de responder (más lento, más inteligente). Click para desactivar."
+                : "Activar modo razonamiento — respuestas más profundas, mayor latencia y costo."}
+              aria-pressed={thinking}
+              className={`shrink-0 w-10 h-10 rounded-xl flex items-center justify-center transition-all border ${
+                thinking
+                  ? "bg-violet-500/20 border-violet-400/60 text-violet-300 shadow-[0_0_12px_rgba(139,92,246,0.35)]"
+                  : "bg-[#080E1A] border-[#1e3054] text-slate-500 hover:text-violet-300 hover:border-violet-500/40"
+              } disabled:opacity-50 disabled:cursor-not-allowed`}
+            >
+              <Brain size={16} className={thinking ? "animate-pulse" : ""} />
+            </button>
             <button onClick={handleSend} disabled={!input.trim() || isStreaming || isUploading} className="shrink-0 w-10 h-10 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 disabled:text-slate-500 text-white flex items-center justify-center transition-colors">
               <Send size={16} />
             </button>
           </div>
 
           {/* Active filter chips */}
-          {isFiltered(filters) && (
+          {(thinking || isFiltered(filters)) && (
             <div className="flex items-center gap-1.5 flex-wrap pt-1">
+              {thinking && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30 flex items-center gap-1">
+                  <Brain size={9} className="animate-pulse" />
+                  Modo profundo
+                </span>
+              )}
               {filters.profiles.length < ALL_PROFILE_IDS.length && (
                 <>
                   <span className="text-[10px] text-violet-400 font-medium">Perfiles:</span>

@@ -8,6 +8,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from openai import AsyncOpenAI
 
+from clients._loop_cache import LoopClientCache
+
 # Paths
 BASE_DIR = Path(__file__).resolve().parent
 AGENTS_DIR = BASE_DIR / "agents"
@@ -414,20 +416,42 @@ def validate_config():
     log.info(f"Configuracion validada. APIs basicas: {active_basic}/{len(optional)} | Warnings criticos: {len(critical_warnings)}")
 
 
+def _llm_factory(provider: str):
+    """Closure: captura el provider y crea AsyncOpenAI cuando se invoca."""
+    def _make() -> AsyncOpenAI:
+        if provider == "anthropic" and ANTHROPIC_API_KEY:
+            return AsyncOpenAI(
+                api_key=ANTHROPIC_API_KEY,
+                base_url="https://api.anthropic.com/v1",
+            )
+        if provider == "google" and GOOGLE_AI_KEY:
+            return AsyncOpenAI(
+                api_key=GOOGLE_AI_KEY,
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            )
+        return AsyncOpenAI(
+            api_key=OPENAI_API_KEY,
+            base_url=OPENAI_API_BASE,
+        )
+    return _make
+
+
+# Cache (provider, id(loop)) -> AsyncOpenAI. Workers heavy corren en threads
+# con loops propios; un AsyncOpenAI compartido entre loops dispara
+# 'TCPTransport closed' cuando su httpx interno se cierra desde otro loop.
+# Ver clients/_loop_cache.py.
+_llm_caches: dict[str, LoopClientCache] = {}
+
+
 def get_llm_client(provider: str = "deepseek") -> AsyncOpenAI:
-    """Crea un cliente AsyncOpenAI para el provider especificado."""
-    if provider == "anthropic" and ANTHROPIC_API_KEY:
-        return AsyncOpenAI(
-            api_key=ANTHROPIC_API_KEY,
-            base_url="https://api.anthropic.com/v1",
-        )
-    if provider == "google" and GOOGLE_AI_KEY:
-        return AsyncOpenAI(
-            api_key=GOOGLE_AI_KEY,
-            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-        )
-    # Default: DeepSeek
-    return AsyncOpenAI(
-        api_key=OPENAI_API_KEY,
-        base_url=OPENAI_API_BASE,
-    )
+    """Cliente AsyncOpenAI cached por (provider, event_loop) — multi-loop safe.
+
+    Debe llamarse DENTRO de un event loop activo (o sea, desde código async).
+    El cliente devuelto es seguro de reutilizar para todas las requests del
+    loop actual; otros loops obtienen su propia instancia.
+    """
+    cache = _llm_caches.get(provider)
+    if cache is None:
+        cache = LoopClientCache(factory=_llm_factory(provider))
+        _llm_caches[provider] = cache
+    return cache.get()

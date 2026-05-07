@@ -15,6 +15,7 @@ const SOURCE_ICONS: Record<string, typeof Newspaper> = {
 export default function AlertBadge() {
   const [alerts, setAlerts] = useState<MonitorAlert[]>([]);
   const [open, setOpen] = useState(false);
+  const [selectedAlert, setSelectedAlert] = useState<MonitorAlert | null>(null);
   const esRef = useRef<EventSource | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -116,9 +117,10 @@ export default function AlertBadge() {
                 const SourceIcon =
                   SOURCE_ICONS[alert.source_type || "rss"] || Newspaper;
                 return (
-                  <div
+                  <button
                     key={alert.id || alert.timestamp}
-                    className={`px-4 py-3 hover:bg-gray-50 dark:hover:bg-[#1c2a47] transition-colors ${
+                    onClick={() => { setSelectedAlert(alert); setOpen(false); }}
+                    className={`w-full text-left px-4 py-3 hover:bg-gray-50 dark:hover:bg-[#1c2a47] transition-colors cursor-pointer ${
                       !alert.read ? "bg-blue-50/50 dark:bg-blue-900/10" : ""
                     }`}
                   >
@@ -133,7 +135,7 @@ export default function AlertBadge() {
                         }`}
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-bold text-campaign-text dark:text-white line-clamp-1">
+                        <p className="text-xs font-bold text-campaign-text dark:text-white line-clamp-2">
                           {alert.title}
                         </p>
                         <div className="flex items-center gap-2 mt-1 text-[10px] text-gray-400 dark:text-slate-500">
@@ -151,7 +153,7 @@ export default function AlertBadge() {
                         </div>
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })
             )}
@@ -170,6 +172,153 @@ export default function AlertBadge() {
               </a>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Modal de detalle de alerta */}
+      {selectedAlert && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in"
+          onClick={() => setSelectedAlert(null)}
+        >
+          <div
+            className="bg-white dark:bg-[#162036] rounded-3xl max-w-lg w-full max-h-[85vh] overflow-y-auto border border-gray-200 dark:border-[#1e3054] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header con severidad */}
+            <div
+              className={`px-6 py-4 border-b border-gray-100 dark:border-[#1e3054] flex items-start gap-3 ${
+                selectedAlert.severity === "critical"
+                  ? "bg-red-50/60 dark:bg-red-900/20"
+                  : selectedAlert.severity === "warning"
+                  ? "bg-yellow-50/60 dark:bg-yellow-900/20"
+                  : "bg-blue-50/60 dark:bg-blue-900/20"
+              }`}
+            >
+              <div
+                className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                  selectedAlert.severity === "critical"
+                    ? "bg-red-500"
+                    : selectedAlert.severity === "warning"
+                    ? "bg-yellow-500"
+                    : "bg-blue-500"
+                }`}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec/70 dark:text-slate-500 mb-1">
+                  <span>{selectedAlert.severity}</span>
+                  <span>·</span>
+                  <span>{selectedAlert.category}</span>
+                  {selectedAlert.agent_name && (
+                    <>
+                      <span>·</span>
+                      <span>{selectedAlert.agent_name}</span>
+                    </>
+                  )}
+                </div>
+                <h3 className="text-base font-bold text-campaign-text dark:text-white leading-snug">
+                  {selectedAlert.title}
+                </h3>
+              </div>
+              <button
+                onClick={() => setSelectedAlert(null)}
+                className="p-1.5 rounded-lg hover:bg-gray-200 dark:hover:bg-[#1c2a47] shrink-0"
+              >
+                <X size={16} className="text-gray-500" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="px-6 py-5 space-y-4">
+              {selectedAlert.message && (
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-1.5">Descripción</p>
+                  <p className="text-sm text-campaign-text dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
+                    {selectedAlert.message}
+                  </p>
+                </div>
+              )}
+
+              {selectedAlert.entities && selectedAlert.entities.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-1.5">Entidades mencionadas</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedAlert.entities.map((e) => (
+                      <span key={e} className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-campaign-primary/10 text-campaign-primary border border-campaign-primary/20">
+                        {e}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {selectedAlert.monitor_keywords && selectedAlert.monitor_keywords.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-1.5">Palabras clave detectadas</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedAlert.monitor_keywords.map((k) => (
+                      <span key={k} className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-[#1c2a47] text-slate-600 dark:text-slate-300">
+                        {k}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-gray-100 dark:border-[#1e3054]">
+                {selectedAlert.source_name && (
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Fuente</p>
+                    <p className="text-xs text-campaign-text dark:text-slate-200 mt-0.5">{selectedAlert.source_name}</p>
+                  </div>
+                )}
+                {selectedAlert.sentiment && (
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Sentimiento</p>
+                    <p className={`text-xs font-bold mt-0.5 ${
+                      selectedAlert.sentiment === "negative" ? "text-red-500" :
+                      selectedAlert.sentiment === "positive" ? "text-emerald-500" : "text-slate-500"
+                    }`}>
+                      {selectedAlert.sentiment}
+                      {typeof selectedAlert.sentiment_score === "number" && ` (${selectedAlert.sentiment_score.toFixed(2)})`}
+                    </p>
+                  </div>
+                )}
+                {selectedAlert.timestamp && (
+                  <div className="col-span-2">
+                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Detectado</p>
+                    <p className="text-xs text-campaign-text dark:text-slate-200 mt-0.5">
+                      {new Date(selectedAlert.timestamp).toLocaleString("es-CO", {
+                        weekday: "short", year: "numeric", month: "short", day: "numeric",
+                        hour: "2-digit", minute: "2-digit",
+                      })}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="px-6 py-4 border-t border-gray-100 dark:border-[#1e3054] flex items-center justify-between gap-3">
+              {selectedAlert.source_url ? (
+                <a
+                  href={selectedAlert.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 text-xs font-bold text-campaign-primary hover:underline"
+                >
+                  Abrir fuente original <ExternalLink size={12} />
+                </a>
+              ) : <span />}
+              <a
+                href={`/alertas${selectedAlert.id ? `?id=${selectedAlert.id}` : ""}`}
+                onClick={() => setSelectedAlert(null)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-campaign-primary text-white hover:bg-campaign-primary/90"
+              >
+                Ver en Centro de Alertas
+              </a>
+            </div>
+          </div>
         </div>
       )}
     </div>

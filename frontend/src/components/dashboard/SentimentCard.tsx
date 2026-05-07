@@ -53,13 +53,17 @@ export function SentimentCard() {
     <Link href="/redes-sociales" className="block">
       <div className="relative bg-[#162036] border border-[#1e3054] rounded-[32px] p-6 overflow-hidden group hover:shadow-lg hover:shadow-emerald-500/10 transition-all duration-500 cursor-pointer hover:scale-[1.02]">
         <div className="absolute top-0 right-0 w-32 h-32 bg-emerald-500/5 rounded-full blur-2xl group-hover:bg-emerald-500/10 transition-all" />
-        <div className="flex justify-between items-start mb-4 relative z-10">
-          <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Sentimiento Redes</p>
+        <div className="flex justify-between items-start mb-2 relative z-10">
+          <div>
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">Sentimiento Total</p>
+            <p className="text-[9px] font-semibold text-slate-600 mt-0.5">Todos los candidatos · {total > 0 ? total.toLocaleString("es-CO") : 0} menciones · 7 días</p>
+          </div>
           <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
             <TrendingUp size={18} />
           </div>
         </div>
-        <h3 className="text-4xl font-black tracking-tighter text-white relative z-10">{posPct}%</h3>
+        <h3 className="text-4xl font-black tracking-tighter text-white relative z-10 mt-3">{posPct}%</h3>
+        <p className="text-[10px] font-bold text-emerald-400/80 relative z-10 mt-0.5">positivo agregado</p>
         <div className="flex items-center gap-1.5 mt-3 relative z-10">
           <div className="flex-1 h-2 rounded-full bg-[#0f1729] overflow-hidden flex">
             <div className="h-full bg-emerald-500 rounded-l-full transition-all duration-700" style={{ width: `${posPct}%` }} />
@@ -72,7 +76,7 @@ export function SentimentCard() {
           <span className="text-[10px] font-bold text-slate-500">{neuPct}% neu</span>
           <span className="text-[10px] font-bold text-red-400">{negPct}% neg</span>
         </div>
-        <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-400 relative z-10">Ver Sentimiento <ArrowRight size={12} /></span>
+        <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-400 relative z-10">Ver desglose por candidato <ArrowRight size={12} /></span>
       </div>
     </Link>
   );

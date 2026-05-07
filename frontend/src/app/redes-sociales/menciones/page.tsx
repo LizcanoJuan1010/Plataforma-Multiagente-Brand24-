@@ -89,11 +89,13 @@ function MencionesPageInner() {
     if (effectiveSourceType === "news" && selectedNewspaper !== "all") {
       params.set("news_source", selectedNewspaper);
     }
+    // Drilldown desde chart por día → backend filtra para reducir payload.
+    if (textFilters.date) params.set("date", textFilters.date);
     fetch(`${PALOMA_OS_URL}/api/social/comments?${params}`)
       .then((r) => r.json())
       .then((data) => setStoredComments(Array.isArray(data) ? data : []))
       .catch(() => {});
-  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper, sortBy, hasClientFilter]);
+  }, [selectedPlatform, sentiment, days, effectiveSourceType, selectedNewspaper, sortBy, hasClientFilter, textFilters.date]);
 
   // Fetch candidates list (once)
   useEffect(() => {

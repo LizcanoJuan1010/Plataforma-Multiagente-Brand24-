@@ -29,7 +29,7 @@ services:
       - key: OPENAI_API_BASE
         value: "https://api.deepseek.com/v1"
       - key: MODEL_NAME
-        value: "deepseek-chat"
+        value: "deepseek-v4-flash"
       # MongoDB Atlas
       - key: MONGODB_URI
         sync: false

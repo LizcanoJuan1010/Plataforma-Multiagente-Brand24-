@@ -17,6 +17,8 @@ except ImportError:
 
 import httpx
 
+from clients.web_search_client import safe_ddg_text, safe_ddg_news
+
 logger = logging.getLogger("linkedin_client")
 
 # Google News RSS - fuente libre para menciones publicas de LinkedIn
@@ -24,27 +26,13 @@ _GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 
 
 def _sync_ddg_search(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda sincrona via DuckDuckGo (ultimas 24h)."""
-    if DDGS is None:
-        return []
-    try:
-        with DDGS() as ddgs:
-            return list(ddgs.text(query, max_results=max_results, timelimit="d"))
-    except Exception as e:
-        logger.error(f"[LinkedIn] DDG search error: {e}")
-        return []
+    """Busqueda sincrona via DuckDuckGo (ultimas 24h). Circuit-breaker protegido."""
+    return safe_ddg_text(query, max_results=max_results, timelimit="d", region="")
 
 
 def _sync_ddg_news(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda de noticias via DuckDuckGo (ultimas 24h)."""
-    if DDGS is None:
-        return []
-    try:
-        with DDGS() as ddgs:
-            return list(ddgs.news(query, max_results=max_results, timelimit="d"))
-    except Exception as e:
-        logger.error(f"[LinkedIn] DDG news error: {e}")
-        return []
+    """Busqueda de noticias via DuckDuckGo (ultimas 24h). Circuit-breaker protegido."""
+    return safe_ddg_news(query, max_results=max_results, timelimit="d", region="")
 
 
 def _extract_author_from_title(title: str) -> str:

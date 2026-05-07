@@ -383,59 +383,44 @@ function PlanHeader({ steps }: { steps: AgentStep[] }) {
   );
 }
 
-// ─── Orchestration Flow Diagram ───
-
-function OrchestrationDiagram() {
-  const agents = [
-    { emoji: "⭐", name: "URANIA", desc: "Carta Natal", color: "#818CF8" },
-    { emoji: "\u23F3", name: "KRONOS", desc: "Transitos", color: "#38BDF8" },
-    { emoji: "\uD83D\uDC95", name: "EROS", desc: "Sinastria", color: "#F472B6" },
-    { emoji: "\u2600\uFE0F", name: "HELIOS", desc: "Asesor Diario", color: "#FBBF24" },
-    { emoji: "\uD83C\uDF0D", name: "GAIA", desc: "Astrologia Mundial", color: "#34D399" },
-    { emoji: "\uD83C\uDCCF", name: "PYTHIA", desc: "Horaria & Electiva", color: "#A78BFA" },
-  ];
-
-  return (
-    <div className="space-y-4">
-      {/* HERMES */}
-      <div className="flex justify-center">
-        <div className="px-4 py-2 rounded-xl border border-purple-500/30 bg-purple-500/10 text-center">
-          <span className="text-lg">{"\uD83D\uDD2E"}</span>
-          <p className="text-xs font-bold text-purple-300 mt-1">HERMES</p>
-          <p className="text-[10px] text-slate-500">Orquestador</p>
-        </div>
-      </div>
-
-      {/* Arrow */}
-      <div className="flex justify-center">
-        <div className="w-px h-4 bg-slate-600" />
-      </div>
-
-      {/* Agents Grid */}
-      <div className="grid grid-cols-3 gap-2">
-        {agents.map((a) => (
-          <div
-            key={a.name}
-            className="px-2 py-2 rounded-lg border text-center"
-            style={{ borderColor: `${a.color}30`, backgroundColor: `${a.color}08` }}
-          >
-            <span className="text-sm">{a.emoji}</span>
-            <p className="text-[10px] font-bold mt-0.5" style={{ color: a.color }}>{a.name}</p>
-            <p className="text-[9px] text-slate-500">{a.desc}</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 // ─── Main Component ───
 
-export function AstrologiaChatView() {
+interface AstrologiaChatViewProps {
+  userId?: string;
+  // Multi-sujeto: el oráculo cargará el perfil natal del subject_id activo.
+  subjectId?: string;
+  // pinAgent fuerza al orquestador a usar un agente específico (ej: "urania" en
+  // la pestaña Carta natal). El backend lo recibe como query y lo prefija al
+  // mensaje para que Hermes lo respete.
+  pinAgent?: string;
+  inputPlaceholder?: string;
+  // Oculta el diagrama de orquestación + suggested chips del estado vacío
+  // (útil cuando el chat va embebido junto al SVG en la tab "Carta natal").
+  compactEmptyState?: boolean;
+}
+
+export function AstrologiaChatView({
+  userId,
+  subjectId,
+  pinAgent,
+  inputPlaceholder,
+  compactEmptyState,
+}: AstrologiaChatViewProps = {}) {
   const [inputText, setInputText] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
+
+  // Construimos el endpoint con los query params persistentes (subject_id, pin_agent).
+  // Cambiar de sujeto fuerza el remount del hook por cambio de endpoint.
+  const endpointAstro = (() => {
+    const qs = new URLSearchParams();
+    if (subjectId) qs.set("subject_id", subjectId);
+    if (pinAgent) qs.set("pin_agent", pinAgent);
+    const tail = qs.toString() ? `?${qs}` : "";
+    return `/api/chat/astrology/stream${tail}`;
+  })();
 
   const {
     messages,
@@ -444,7 +429,7 @@ export function AstrologiaChatView() {
     agentSteps,
     sendMessage,
     clearMessages,
-  } = useOrchestratorChat({ endpoint: "/api/chat/astrology/stream" });
+  } = useOrchestratorChat({ endpoint: endpointAstro, userId });
 
   const isThinkingGlobal = isStreaming && agentSteps.length === 0;
   const { message: globalCosmicMsg, fade: globalCosmicFade } = useCyclicMessage(COSMIC_MESSAGES, isThinkingGlobal, 2500);
@@ -534,23 +519,30 @@ export function AstrologiaChatView() {
                 <Sparkles size={22} className="text-purple-400 sm:hidden" />
                 <Sparkles size={28} className="text-purple-400 hidden sm:block" />
               </div>
-              <p className="text-sm sm:text-base text-white font-bold mb-1 sm:mb-2">Consulta Astrologica</p>
+              <p className="text-sm sm:text-base text-white font-bold mb-1 sm:mb-2">
+                {compactEmptyState ? "Pregúntale a la carta" : "Consulta Astrológica"}
+              </p>
               <p className="text-xs sm:text-sm text-slate-500 mb-3 sm:mb-6">
-                Pregunta lo que necesites y HERMES activara los agentes astrologicos especializados
+                {compactEmptyState
+                  ? "Urania conoce tu carta. Pregunta sobre planetas, casas, aspectos o patrones."
+                  : "Pregunta lo que quieras; el oráculo conoce tu perfil natal."}
               </p>
 
-              {/* Orchestration diagram — hidden on small mobile */}
-              <div className="mb-3 sm:mb-6 hidden sm:block">
-                <OrchestrationDiagram />
-              </div>
-
               <div className="flex flex-wrap justify-center gap-1.5 sm:gap-2">
-                {[
-                  { emoji: "\u2B50", text: "Calcula mi carta natal" },
-                  { emoji: "\u23F3", text: "Transitos de hoy" },
-                  { emoji: "\uD83D\uDC95", text: "Compatibilidad de pareja" },
-                  { emoji: "\uD83C\uDCCF", text: "Mejor momento para iniciar un proyecto" },
-                ].map((s) => (
+                {(compactEmptyState
+                  ? [
+                      { emoji: "\u2600", text: "\u00BFQu\u00E9 dice mi Sol?" },
+                      { emoji: "\u263D", text: "Mi Luna y mis emociones" },
+                      { emoji: "\u2191", text: "Cu\u00E1l es mi Ascendente" },
+                      { emoji: "\u26A1", text: "Patrones y stelliums" },
+                    ]
+                  : [
+                      { emoji: "\u2B50", text: "Explica mi carta natal" },
+                      { emoji: "\u23F3", text: "Tr\u00E1nsitos de hoy" },
+                      { emoji: "\uD83D\uDC95", text: "Compatibilidad de pareja" },
+                      { emoji: "\uD83C\uDCCF", text: "Mejor momento para iniciar un proyecto" },
+                    ]
+                ).map((s) => (
                   <button
                     key={s.text}
                     onClick={() => setInputText(s.text)}
@@ -643,7 +635,7 @@ export function AstrologiaChatView() {
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
-              placeholder="Pregunta sobre tu carta natal, transitos, compatibilidad..."
+              placeholder={inputPlaceholder || "Pregunta sobre tu carta natal, tránsitos, compatibilidad…"}
               rows={1}
               className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-purple-500/50 resize-none max-h-32"
               style={{ minHeight: "44px" }}

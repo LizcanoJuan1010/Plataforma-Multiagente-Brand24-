@@ -93,9 +93,18 @@ async def save_conversation(
     messages: list[dict],
     title: str = "",
     user_id: str = "default",
+    conv_id: str | None = None,
 ) -> str:
-    """Saves a conversation scoped to a user and returns its ID."""
-    conv_id = str(uuid.uuid4())[:8]
+    """Persiste una conversación. Upsert por (user, agent, conv_id).
+
+    Si `conv_id` viene, hace upsert sobre el doc existente (continuación de chat).
+    Si no, genera un UUID nuevo (chat nuevo). Antes este método siempre creaba
+    un doc nuevo, generando duplicados en cada turno; ahora una conversación
+    "activa" se mantiene en un solo documento que crece con cada turno.
+    """
+    is_new = conv_id is None
+    if conv_id is None:
+        conv_id = str(uuid.uuid4())[:8]
 
     if not title:
         for msg in messages:
@@ -105,52 +114,77 @@ async def save_conversation(
         title = title or "Conversacion sin titulo"
 
     now = datetime.now(timezone.utc).isoformat()
-    conversation = {
-        "id": conv_id,
-        "agent_id": agent_id,
-        "user_id": user_id,
-        "title": title,
-        "messages": messages,
-        "created_at": now,
-        "updated_at": now,
-        "message_count": len(messages),
-    }
 
     db = get_db()
     if db is not None:
-        await db["conversations"].insert_one({
-            **conversation,
-            "_id": f"{user_id}__{agent_id}_{conv_id}",
-        })
-        # Trim oldest if over limit (per user+agent)
-        filt = {"agent_id": agent_id, "user_id": user_id}
-        count = await db["conversations"].count_documents(filt)
-        if count > MAX_CONVERSATIONS_PER_AGENT:
-            oldest = await db["conversations"].find(
-                filt, {"_id": 1}
-            ).sort("updated_at", 1).limit(count - MAX_CONVERSATIONS_PER_AGENT).to_list(None)
-            if oldest:
-                await db["conversations"].delete_many({"_id": {"$in": [d["_id"] for d in oldest]}})
+        composite_id = f"{user_id}__{agent_id}_{conv_id}"
+        await db["conversations"].update_one(
+            {"_id": composite_id},
+            {
+                "$set": {
+                    "id": conv_id,
+                    "agent_id": agent_id,
+                    "user_id": user_id,
+                    "title": title,
+                    "messages": messages,
+                    "updated_at": now,
+                    "message_count": len(messages),
+                },
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+        )
+        # Trim solo cuando se inserta nueva conversación (los upserts no aumentan count).
+        if is_new:
+            filt = {"agent_id": agent_id, "user_id": user_id}
+            count = await db["conversations"].count_documents(filt)
+            if count > MAX_CONVERSATIONS_PER_AGENT:
+                oldest = await db["conversations"].find(
+                    filt, {"_id": 1}
+                ).sort("updated_at", 1).limit(count - MAX_CONVERSATIONS_PER_AGENT).to_list(None)
+                if oldest:
+                    await db["conversations"].delete_many({"_id": {"$in": [d["_id"] for d in oldest]}})
     else:
         _ensure_dir()
         ukey = _user_key(user_id, agent_id)
         filepath = CONVERSATIONS_DIR / f"{ukey}_{conv_id}.json"
+        # Preservar created_at si el archivo ya existe (upsert).
+        created_at = now
+        if filepath.exists():
+            try:
+                existing = json.loads(filepath.read_text(encoding="utf-8"))
+                created_at = existing.get("created_at", now)
+            except (json.JSONDecodeError, OSError):
+                pass
+        conversation = {
+            "id": conv_id,
+            "agent_id": agent_id,
+            "user_id": user_id,
+            "title": title,
+            "messages": messages,
+            "created_at": created_at,
+            "updated_at": now,
+            "message_count": len(messages),
+        }
         filepath.write_text(
             json.dumps(conversation, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         index = _load_index(user_id, agent_id)
+        # Quitar entry vieja del índice si existe, luego prepend con datos frescos.
+        index = [e for e in index if e.get("id") != conv_id]
         index.insert(0, {
             "id": conv_id,
             "agent_id": agent_id,
             "user_id": user_id,
             "title": title,
-            "created_at": now,
+            "created_at": created_at,
             "updated_at": now,
             "message_count": len(messages),
         })
         _save_index(user_id, agent_id, index)
-        _cleanup_old_json(user_id, agent_id, index)
+        if is_new:
+            _cleanup_old_json(user_id, agent_id, index)
 
     return conv_id
 

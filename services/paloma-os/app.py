@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -838,6 +838,7 @@ async def orchestrator_stream(
     roles_context: str = Query("[]"),
     rag_categories: str = Query("[]"),
     generation_caps: str = Query("[]"),
+    thinking: bool = Query(False),
 ):
     """Chat unificado: clasifica el intent y rutea al agente correcto."""
     parsed_history = _parse_json_query("history", history, [])
@@ -866,6 +867,7 @@ async def orchestrator_stream(
             roles_context=parsed_roles,
             rag_categories=parsed_rag_cats,
             generation_caps=parsed_gen_caps,
+            thinking=thinking,
         ):
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}
@@ -893,6 +895,7 @@ class ChatJobRequest(BaseModel):
     roles_context: list[str] | None = None
     rag_categories: list[str] | None = None
     generation_caps: list[str] | None = None
+    thinking: bool = False
 
 
 # Set global para mantener referencias fuertes a los tasks en vuelo. Sin esto,
@@ -942,6 +945,7 @@ async def create_orchestrator_job(req: ChatJobRequest):
             history=req.history,
             file_context=file_context,
             filters=filters,
+            thinking=req.thinking,
         ),
         name=f"chat_job:{job_id}",
     )
@@ -1095,19 +1099,76 @@ async def astrology_stream(
     lat: float | None = Query(None),
     lng: float | None = Query(None),
     tz: str = Query("America/Bogota"),
+    user_id: str = Query("default"),
+    subject_id: str | None = Query(None),
+    pin_agent: str | None = Query(None),
 ):
-    """Chat astrologico: clasifica el intent y rutea al agente astrologico correcto."""
+    """Chat astrologico: clasifica el intent y rutea al agente astrologico correcto.
+
+    Multi-tenant + multi-sujeto: si el usuario tiene perfiles natales guardados,
+    se inyecta el del sujeto activo (`subject_id`) como contexto al inicio del
+    mensaje. Eso permite que el oráculo conozca a quien analiza (yo, mi pareja,
+    mi hija…) sin que el usuario lo repita.
+
+    `pin_agent` (opcional) fuerza un agente específico (ej. "urania" en la
+    pestaña Carta natal).
+    """
     parsed_history = _parse_json_query("history", history, [])
     parsed_file_ids = _parse_json_query("file_ids", file_ids, [])
 
-    # Enrich message with device geolocation for astrology calculations
-    enriched_message = message
-    if lat is not None and lng is not None:
-        enriched_message = (
+    # Cargar perfil natal del SUJETO seleccionado (no necesariamente el del user).
+    natal_context = ""
+    try:
+        from core.astrology_storage import get_birth_profile
+        profile = await get_birth_profile(user_id, subject_id)
+        if profile:
+            interests = profile.get("interests") or []
+            relationship = profile.get("relationship") or ("self" if (subject_id in (None, "self")) else "other")
+            relation_label = {
+                "self": "el propio consultante",
+                "partner": "la pareja del consultante",
+                "child": "hijo/a del consultante",
+                "parent": "padre/madre del consultante",
+                "friend": "una amistad del consultante",
+                "other": "alguien cercano al consultante",
+            }.get(relationship, "alguien cercano al consultante")
+            natal_context = (
+                f"[PERFIL_NATAL_DEL_SUJETO_EN_ANALISIS ({relation_label}): "
+                f"nombre={profile.get('name','?')}, "
+                f"fecha={profile.get('birth_date','?')}, "
+                f"hora={profile.get('birth_time','?')}{' (aprox)' if profile.get('time_unknown') else ''}, "
+                f"lugar={profile.get('birth_place','?')}, "
+                f"lat={profile.get('lat')}, lng={profile.get('lng')}, "
+                f"timezone={profile.get('tz_str')}"
+            )
+            if profile.get("gender"):
+                natal_context += f", género={profile['gender']}"
+            if interests:
+                natal_context += f", áreas_interés={','.join(interests)}"
+            natal_context += (
+                ". Usa estos datos en cualquier herramienta de efemérides en lugar "
+                "de pedirlos al usuario.]\n\n"
+            )
+    except Exception as e:
+        logger.warning(f"[Astro] No se pudo cargar birth_profile: {e}")
+
+    # Enrich message with device geolocation as fallback (si el user no tiene perfil).
+    geo_context = ""
+    if not natal_context and lat is not None and lng is not None:
+        geo_context = (
             f"[UBICACION_DISPOSITIVO: lat={lat}, lng={lng}, timezone={tz}. "
             f"Usa estas coordenadas directamente en las herramientas de efemerides "
-            f"en lugar de depender del geocoding por ciudad.]\n\n{message}"
+            f"en lugar de depender del geocoding por ciudad.]\n\n"
         )
+
+    pin_prefix = ""
+    if pin_agent:
+        pin_prefix = (
+            f"[INSTRUCCION_RUTEO: dirige esta consulta al agente '{pin_agent}'. "
+            f"Otros agentes solo deben intervenir si {pin_agent} los necesita.]\n\n"
+        )
+
+    enriched_message = f"{pin_prefix}{natal_context}{geo_context}{message}"
 
     file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
 
@@ -1131,6 +1192,297 @@ async def astrology_stream(
         yield {"event": "done", "data": "[DONE]"}
 
     return EventSourceResponse(event_generator())
+
+
+# ---- Astrology: birth profile, natal chart SVG, day at a glance ----
+
+
+class AstroBirthProfileRequest(BaseModel):
+    user_id: str
+    name: str
+    birth_date: str           # YYYY-MM-DD
+    birth_time: str           # HH:MM (o "12:00" si no la sabe)
+    time_unknown: bool = False
+    birth_place: str          # texto legible: "Bogotá, Colombia"
+    lat: float
+    lng: float
+    tz_str: str               # IANA, ej "America/Bogota"
+    # Datos opcionales que enriquecen las interpretaciones del oráculo.
+    gender: str | None = None              # "femenino" | "masculino" | "no_binario"
+    interests: list[str] | None = None     # ["amor","carrera","espiritualidad",...]
+    # Multi-sujeto: cuando el usuario agrega varias personas (yo, pareja, hija…).
+    subject_id: str | None = None          # None → "self" (perfil principal)
+    relationship: str | None = None        # "self" | "partner" | "child" | "parent" | "friend" | "other"
+
+
+# Compat: endpoints "birth-profile" (singular) — primer sujeto del usuario ("self").
+
+@app.post("/api/astrology/birth-profile")
+async def api_save_birth_profile_default(req: AstroBirthProfileRequest):
+    """Upsert del perfil PRINCIPAL ("self"). Compat hacia atrás con clientes
+    que aún no manejan multi-sujeto. Nuevos clientes deben usar
+    `/api/astrology/birth-profiles` (plural)."""
+    from core.astrology_storage import save_birth_profile
+    profile = req.model_dump(exclude_none=True)
+    sid = profile.pop("subject_id", None) or "self"
+    profile.setdefault("relationship", "self")
+    saved = await save_birth_profile(req.user_id, profile, subject_id=sid)
+    return JSONResponse(content={
+        "user_id": req.user_id,
+        "subject_id": saved.get("subject_id"),
+        "created_at": saved.get("created_at"),
+        "updated_at": saved.get("updated_at"),
+    })
+
+
+@app.get("/api/astrology/birth-profile")
+async def api_get_birth_profile_default(
+    user_id: str = Query(...),
+    subject_id: str | None = Query(None),
+):
+    """Retorna un perfil específico (o el principal si subject_id se omite)."""
+    from core.astrology_storage import get_birth_profile
+    profile = await get_birth_profile(user_id, subject_id)
+    if not profile:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    return JSONResponse(content=profile)
+
+
+@app.delete("/api/astrology/birth-profile")
+async def api_delete_birth_profile_default(
+    user_id: str = Query(...),
+    subject_id: str | None = Query(None),
+):
+    from core.astrology_storage import delete_birth_profile
+    ok = await delete_birth_profile(user_id, subject_id or "self")
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+# ─────── Multi-subject endpoints ───────
+
+
+@app.get("/api/astrology/birth-profiles")
+async def api_list_birth_profiles(user_id: str = Query(...)):
+    """Lista todos los sujetos (personas) del usuario."""
+    from core.astrology_storage import list_birth_profiles
+    profiles = await list_birth_profiles(user_id)
+    return JSONResponse(content={"profiles": profiles, "count": len(profiles)})
+
+
+@app.post("/api/astrology/birth-profiles")
+async def api_create_birth_profile(req: AstroBirthProfileRequest):
+    """Crea un sujeto NUEVO (genera subject_id si no viene). Para upsert sobre
+    uno existente, pasar `subject_id` en el body."""
+    from core.astrology_storage import save_birth_profile, new_subject_id, get_birth_profile
+    profile = req.model_dump(exclude_none=True)
+    sid = profile.pop("subject_id", None)
+    if not sid:
+        # primer sujeto del usuario es "self" por convención
+        existing_self = await get_birth_profile(req.user_id, "self")
+        sid = "self" if not existing_self else new_subject_id()
+    profile.setdefault("relationship", "self" if sid == "self" else "other")
+    saved = await save_birth_profile(req.user_id, profile, subject_id=sid)
+    return JSONResponse(content={
+        "user_id": req.user_id,
+        "subject_id": saved.get("subject_id"),
+        "created_at": saved.get("created_at"),
+        "updated_at": saved.get("updated_at"),
+    })
+
+
+@app.put("/api/astrology/birth-profiles/{subject_id}")
+async def api_update_birth_profile(subject_id: str, req: AstroBirthProfileRequest):
+    """Upsert sobre un sujeto específico (mismo subject_id)."""
+    from core.astrology_storage import save_birth_profile
+    profile = req.model_dump(exclude_none=True)
+    profile.pop("subject_id", None)
+    saved = await save_birth_profile(req.user_id, profile, subject_id=subject_id)
+    return JSONResponse(content={
+        "user_id": req.user_id,
+        "subject_id": saved.get("subject_id"),
+        "updated_at": saved.get("updated_at"),
+    })
+
+
+@app.delete("/api/astrology/birth-profiles/{subject_id}")
+async def api_delete_birth_profile_by_id(
+    subject_id: str,
+    user_id: str = Query(...),
+):
+    from core.astrology_storage import delete_birth_profile
+    ok = await delete_birth_profile(user_id, subject_id)
+    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+@app.get("/api/astrology/charts/natal/svg")
+async def api_natal_chart_svg(
+    user_id: str = Query(...),
+    subject_id: str | None = Query(None),
+):
+    """Genera el SVG de la carta natal del sujeto seleccionado usando Kerykeion.
+
+    El SVG es determinista: mismo perfil → mismo SVG. Lo regeneramos en cada
+    request porque pesa pocos KB y evita inconsistencias si el usuario edita.
+    Si subject_id se omite, se usa el perfil principal ("self").
+    """
+    from core.astrology_storage import get_birth_profile
+    profile = await get_birth_profile(user_id, subject_id)
+    if not profile:
+        return JSONResponse(content={"error": "birth_profile_required"}, status_code=404)
+    try:
+        from kerykeion import AstrologicalSubject, KerykeionChartSVG
+        parts = profile["birth_date"].split("-")
+        year, month, day = int(parts[0]), int(parts[1]), int(parts[2])
+        time_parts = profile["birth_time"].split(":")
+        hour, minute = int(time_parts[0]), int(time_parts[1])
+        subject = AstrologicalSubject(
+            profile.get("name") or "Consultante",
+            year, month, day, hour, minute,
+            lat=profile["lat"], lng=profile["lng"],
+            tz_str=profile["tz_str"],
+            city=profile.get("birth_place") or "Location",
+            online=False,
+        )
+        chart = KerykeionChartSVG(subject, chart_type="Natal")
+        svg = chart.makeTemplate()
+        return Response(content=svg, media_type="image/svg+xml")
+    except Exception as e:
+        logger.error(f"[Astro] Error generando SVG natal: {e}", exc_info=True)
+        return JSONResponse(
+            content={"error": f"chart_generation_failed: {str(e)}"},
+            status_code=500,
+        )
+
+
+@app.get("/api/astrology/today")
+async def api_astro_today(
+    user_id: str = Query(...),
+    subject_id: str | None = Query(None),
+):
+    """Day at a Glance del sujeto seleccionado: tránsitos vigentes + frase
+    corta + Do/Don't. Cacheado por (user_id, subject_id, fecha)."""
+    from datetime import date
+    from core.astrology_storage import get_birth_profile, get_daily_horoscope, save_daily_horoscope
+    from core.astrology_tools import calculate_transits
+
+    today_str = date.today().isoformat()
+    profile = await get_birth_profile(user_id, subject_id)
+    if not profile:
+        return JSONResponse(content={"error": "birth_profile_required"}, status_code=404)
+
+    sid_effective = profile.get("subject_id") or subject_id or "self"
+    cached = await get_daily_horoscope(user_id, today_str, subject_id=sid_effective)
+    if cached:
+        return JSONResponse(content=cached)
+
+    # Calcular tránsitos del día (motor astronómico determinista).
+    transit_summary = ""
+    transit_aspects_top: list[dict] = []
+    try:
+        transits_json_str = await calculate_transits(
+            natal_date=profile["birth_date"],
+            natal_time=profile["birth_time"],
+            natal_city=profile.get("birth_place", ""),
+            transit_date=today_str,
+            lat=profile["lat"],
+            lng=profile["lng"],
+            tz_str=profile["tz_str"],
+        )
+        transits_data = json.loads(transits_json_str)
+        # Top 5 aspectos por orbe ajustada (más exactos primero).
+        aspects = transits_data.get("transit_aspects", []) or []
+        aspects_sorted = sorted(aspects, key=lambda a: a.get("orbit", 99))[:5]
+        transit_aspects_top = aspects_sorted
+        if aspects_sorted:
+            transit_summary = "; ".join(
+                f"{a['transit_planet']} {a['aspect']} {a['natal_planet']}" for a in aspects_sorted
+            )
+    except Exception as e:
+        logger.warning(f"[Astro] Cálculo tránsitos falló: {e}")
+
+    # Construir frase IA con Helios (agente diario). Si el LLM falla,
+    # devolvemos el horóscopo con tránsitos calculados pero frase neutra.
+    text_short = ""
+    do_list: list[str] = []
+    dont_list: list[str] = []
+    try:
+        if astrology_orchestrator and astrology_orchestrator.get_agent("helios"):
+            prompt = (
+                f"Eres Helios. Genera el 'Día de un vistazo' del {today_str} "
+                f"para una persona con este perfil natal:\n"
+                f"- Fecha nacimiento: {profile['birth_date']} {profile['birth_time']}\n"
+                f"- Lugar: {profile.get('birth_place', '')}\n"
+                f"- Tránsitos vigentes hoy: {transit_summary or 'sin aspectos exactos'}\n\n"
+                f"Devuelve SOLO un JSON estricto con esta forma exacta:\n"
+                '{"text_short": "frase punzante de máx 90 chars",'
+                ' "do": ["3 acciones concretas"],'
+                ' "dont": ["3 acciones a evitar"]}\n'
+                "Sin emojis. Tono directo, calmo, basado en los tránsitos."
+            )
+            response = await astrology_orchestrator.run_agent(
+                agent_id="helios",
+                user_message=prompt,
+                history=[],
+            )
+            # Parse defensivo: extraer el JSON del texto.
+            import re
+            match = re.search(r"\{.*\}", response, re.DOTALL)
+            if match:
+                parsed = json.loads(match.group(0))
+                text_short = parsed.get("text_short", "")[:200]
+                do_list = (parsed.get("do") or [])[:5]
+                dont_list = (parsed.get("dont") or [])[:5]
+    except Exception as e:
+        logger.warning(f"[Astro] No se pudo generar text_short: {e}")
+
+    horoscope = {
+        "user_id": user_id,
+        "subject_id": sid_effective,
+        "day": today_str,
+        "text_short": text_short or "Hoy es un buen día para escuchar lo que la luna te susurra.",
+        "do": do_list or ["Pausa antes de responder", "Cuida tu energía", "Una conversación honesta"],
+        "dont": dont_list or ["Decisiones impulsivas", "Comparaciones inútiles", "Hablar por hablar"],
+        "transits": transit_aspects_top,
+    }
+    await save_daily_horoscope(user_id, today_str, horoscope, subject_id=sid_effective)
+    return JSONResponse(content=horoscope)
+
+
+@app.get("/api/astrology/geocode")
+async def api_astro_geocode(q: str = Query(..., min_length=2, max_length=100)):
+    """Proxy a Open-Meteo Geocoding API (gratuita, sin key).
+
+    Devuelve lugares candidatos con lat/lng/timezone IANA. Open-Meteo es
+    100% open-source y no requiere autenticación. Si falla, devolvemos
+    una lista vacía sin romper la UI.
+    """
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"name": q, "count": 8, "language": "es", "format": "json"},
+            )
+            data = r.json() if r.status_code == 200 else {}
+    except Exception as e:
+        logger.warning(f"[Astro] Geocoding falló: {e}")
+        data = {}
+    results = []
+    for item in (data.get("results") or [])[:8]:
+        results.append({
+            "name": item.get("name"),
+            "country": item.get("country"),
+            "admin1": item.get("admin1"),  # depto/estado
+            "lat": item.get("latitude"),
+            "lng": item.get("longitude"),
+            "timezone": item.get("timezone"),
+            "display": ", ".join(filter(None, [
+                item.get("name"),
+                item.get("admin1"),
+                item.get("country"),
+            ])),
+        })
+    return JSONResponse(content={"results": results})
 
 
 # ---- Memory API ----
@@ -1484,26 +1836,38 @@ async def social_comments(
     limit: int = Query(500, ge=1, le=5000),
     offset: int = Query(0, ge=0, le=100000),
     sort_by: str = Query("relevance"),
+    date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ):
     """Obtiene comentarios de redes sociales filtrados.
     sort_by: 'relevance' (engagement + recencia) o 'recent' (solo por tiempo).
     limit=0 devuelve todos los documentos que matchean (cap seguridad 100k).
-    Header X-Total-Count incluye el total del universo para paginación."""
+    Header X-Total-Count incluye el total del universo para paginación.
+    `date` (YYYY-MM-DD) restringe a un día específico (drilldown desde charts);
+    se aplica como filtro post-fetch sobre el campo `timestamp` o `created_at`.
+    """
     comments = await sm_get_comments_async(
         days=days, platform=platform, sentiment=sentiment,
         source_type=source_type, news_source=news_source,
         candidate=candidate, limit=limit, offset=offset, sort_by=sort_by,
     )
-    # Total universo para paginación
-    total = 0
-    try:
-        stats = await sm_get_comments_stats_async(
-            days=days, platform=platform, source_type=source_type,
-            news_source=news_source, candidate=candidate,
-        )
-        total = stats.get("total", 0)
-    except Exception:
+    # Drilldown a un día específico (click en barra de chart por día).
+    if date:
+        comments = [
+            c for c in comments
+            if (c.get("timestamp") or c.get("created_at") or "")[:10] == date
+        ]
         total = len(comments)
+    else:
+        # Total universo para paginación
+        total = 0
+        try:
+            stats = await sm_get_comments_stats_async(
+                days=days, platform=platform, source_type=source_type,
+                news_source=news_source, candidate=candidate,
+            )
+            total = stats.get("total", 0)
+        except Exception:
+            total = len(comments)
     return JSONResponse(
         content=comments,
         headers={
@@ -4913,13 +5277,20 @@ async def api_get_conversation(agent_id: str, conv_id: str, user_id: str = Query
 
 @app.post("/api/conversations/{agent_id}")
 async def api_save_conversation(agent_id: str, request: Request):
-    """Guarda una conversacion asociada al usuario."""
+    """Upsert de conversación. Si el body trae conv_id existente, actualiza
+    ese doc; si no, crea uno nuevo. Eso evita duplicados en cada turno del chat.
+    """
     data = await request.json()
+    # Defensivo: el frontend a veces serializa undefined/null como string en query strings.
+    raw_user = data.get("user_id") or "default"
+    if raw_user in ("undefined", "null", ""):
+        raw_user = "default"
     conv_id = await save_conversation(
         agent_id,
         data.get("messages", []),
         data.get("title", ""),
-        user_id=data.get("user_id", "default"),
+        user_id=raw_user,
+        conv_id=data.get("conv_id"),
     )
     return JSONResponse(content={"id": conv_id})
 

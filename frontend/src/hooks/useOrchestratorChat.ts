@@ -20,6 +20,10 @@ interface GenericFilters {
   ragCategories?: string[];
   generation?: string[];
 }
+
+interface SendOptions {
+  thinking?: boolean;
+}
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import { apiUrl, getAuthHeaders } from "@/lib/apiBase";
 
@@ -447,7 +451,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
   );
 
   const sendMessage = useCallback(
-    async (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = [], filters?: GenericFilters) => {
+    async (text: string, fileIds: string[] = [], fileAttachments: FileAttachment[] = [], filters?: GenericFilters, options?: SendOptions) => {
       if (!text.trim() || isStreaming) return;
 
       if (eventSourceRef.current) {
@@ -519,6 +523,7 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
             roles_context: filters?.roles || null,
             rag_categories: filters?.ragCategories || null,
             generation_caps: filters?.generation || null,
+            thinking: options?.thinking === true,
           };
           const res = await fetch(apiUrl("/api/chat/orchestrator/jobs"), {
             method: "POST",
@@ -564,8 +569,14 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
         if (filters.ragCategories?.length) params.set("rag_categories", JSON.stringify(filters.ragCategories));
         if (filters.generation?.length) params.set("generation_caps", JSON.stringify(filters.generation));
       }
+      if (options?.thinking) {
+        params.set("thinking", "true");
+      }
 
-      const es = new EventSource(`${getSSEBaseUrl()}${endpoint}?${params}`);
+      // Si el endpoint ya trae query params (ej: "?pin_agent=urania"), los unimos
+      // con "&". Sin esto, dos "?" en la URL hacen que FastAPI rechace con 422.
+      const sep = endpoint.includes("?") ? "&" : "?";
+      const es = new EventSource(`${getSSEBaseUrl()}${endpoint}${sep}${params}`);
       eventSourceRef.current = es;
 
       // Geolocation en background (no bloquea el streaming)

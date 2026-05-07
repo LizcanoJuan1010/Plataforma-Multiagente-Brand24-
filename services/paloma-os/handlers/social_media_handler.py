@@ -450,7 +450,18 @@ _SENTIMENT_PROMPT = (
     "Los scores deben sumar 1.0. Sin explicaciones.\n\nTexto: "
 )
 
-_NEUTRAL_FALLBACK = {"label": "NEU", "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34}}
+def _neutral_fallback(reason: str) -> dict:
+    """Sentiment neutral degradado, etiquetado con la razón del fallback.
+
+    El campo `status` permite distinguir en MongoDB un análisis legítimamente
+    neutro (status=llm_ok) de uno degradado por error (status=fallback_*).
+    Sin esta distinción, los dashboards inflan 'NEU' cuando el LLM falla.
+    """
+    return {
+        "label": "NEU",
+        "scores": {"POS": 0.33, "NEG": 0.33, "NEU": 0.34},
+        "status": f"fallback_{reason}",
+    }
 
 # Pool compartido para analyze_sentiment cuando se invoca desde async context.
 # Antes se creaba un ThreadPoolExecutor NUEVO por llamada + asyncio.run dentro,
@@ -494,10 +505,10 @@ def analyze_sentiment(text: str) -> dict:
         return asyncio.run(_analyze_sentiment_async(text))
     except _futures.TimeoutError:
         logger.warning("[Social] analyze_sentiment timeout >15s; neutral fallback")
-        return _NEUTRAL_FALLBACK.copy()
+        return _neutral_fallback("timeout")
     except Exception as e:
         logger.warning(f"[Social] analyze_sentiment fallo: {e}; neutral fallback")
-        return _NEUTRAL_FALLBACK.copy()
+        return _neutral_fallback("sync_error")
 
 
 async def _analyze_sentiment_async(text: str) -> dict:
@@ -525,10 +536,12 @@ async def _analyze_sentiment_async(text: str) -> dict:
                         "NEG": round(float(result["scores"].get("NEG", 0)), 3),
                         "NEU": round(float(result["scores"].get("NEU", 0)), 3),
                     },
+                    "status": "llm_ok",
                 }
     except Exception as e:
         logger.warning(f"[Social] Error en analisis de sentimiento LLM: {e}")
-    return _NEUTRAL_FALLBACK.copy()
+        return _neutral_fallback("llm_error")
+    return _neutral_fallback("parse_error")
 
 
 def analyze_batch_sentiment(texts: list[str]) -> list[dict]:
@@ -681,6 +694,7 @@ async def _process_and_store(comment: dict) -> dict | None:
     comment["sentiment"] = _sentiment_label_to_str(sentiment_result["label"])
     comment["sentiment_score"] = sentiment_result["scores"].get(sentiment_result["label"], 0.5)
     comment["sentiment_scores"] = sentiment_result["scores"]
+    comment["sentiment_status"] = sentiment_result.get("status", "unknown")
 
     # Analisis avanzado de emociones, hate speech, ironia, VAD (pysentimiento)
     try:
