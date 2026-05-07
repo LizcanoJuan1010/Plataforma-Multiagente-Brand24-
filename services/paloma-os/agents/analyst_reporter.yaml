@@ -199,3 +199,7 @@ system_prompt: |
   - Usar tablas markdown para metricas comparativas
   - Incluir graficos (via generate_chart) cuando los datos lo ameriten
   - El resumen ejecutivo va SIEMPRE al inicio y debe ser comprensible en 30 segundos
+
+# Tope de tokens de salida — este agente produce briefings/planes largos.
+# Default global es 8192; subimos a 16384 para evitar truncados.
+max_response_tokens: 16384

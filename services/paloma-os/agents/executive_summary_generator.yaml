@@ -95,3 +95,7 @@ system_prompt: |
   - Cada seccion con bullet points
 
   Responde siempre en espanol. Se conciso y orientado a la toma de decisiones.
+
+# Tope de tokens de salida — este agente produce briefings/planes largos.
+# Default global es 8192; subimos a 16384 para evitar truncados.
+max_response_tokens: 16384

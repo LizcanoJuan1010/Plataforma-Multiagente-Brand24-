@@ -28,6 +28,13 @@ LLM_CALL_TIMEOUT = 180     # Timeout por llamada al LLM (segundos, subido de 120
 TOOL_TEMPERATURE = 0.3     # Baja temperatura para tool calling (precision)
 RESPONSE_TEMPERATURE = 0.7 # Temperatura default para respuestas (override por agente)
 
+# Tope de tokens de salida del LLM. DeepSeek V4 Flash soporta hasta 8192
+# tokens de output. Valor anterior (4096) cortaba respuestas largas — un
+# plan de campaña por día, un brief ejecutivo o un análisis profundo
+# rápidamente excede 4K tokens. Subido a 8192 para evitar cortes.
+# Override por agente desde el YAML: campo `max_response_tokens`.
+DEFAULT_MAX_RESPONSE_TOKENS = 8192
+
 
 @dataclass
 class AgentDefinition:
@@ -52,6 +59,9 @@ class AgentDefinition:
     uncertainty_handling: str = ""              # Que hacer cuando no sabe
     search_instructions: str = ""              # Como usar herramientas de busqueda
     requires_quality_gate: bool = True          # Pasar por verificacion de calidad
+    # Tope de tokens de salida. Default global = 8192 (DEFAULT_MAX_RESPONSE_TOKENS).
+    # Para agentes que generan briefings/planes largos puede subirse vía YAML.
+    max_response_tokens: int = 0   # 0 = usar default global; >0 = override
 
 
 DIVISIONS: dict[str, dict] = {
@@ -165,6 +175,7 @@ class AgentOrchestrator:
                 uncertainty_handling=data.get("uncertainty_handling", ""),
                 search_instructions=data.get("search_instructions", ""),
                 requires_quality_gate=data.get("requires_quality_gate", True),
+                max_response_tokens=int(data.get("max_response_tokens", 0)),
             )
             self._agents[agent.id] = agent
             logger.info(f"[Agente] {agent.name} cargado ({len(agent.tools)} tools)")
@@ -655,7 +666,7 @@ class AgentOrchestrator:
 
     async def _call_llm(self, messages: list, tools: list | None = None,
                         temperature: float = RESPONSE_TEMPERATURE,
-                        max_tokens: int = 4096,
+                        max_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
                         stream: bool = False, timeout: float = LLM_CALL_TIMEOUT,
                         retries: int = 1,
                         thinking: bool = False):
@@ -940,7 +951,22 @@ class AgentOrchestrator:
         try:
             messages = await self._resolve_tools(agent, messages)
 
-            response = await self._call_llm(messages, temperature=agent.temperature)
+            response = await self._call_llm(
+                messages, temperature=agent.temperature,
+                max_tokens=agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS,
+            )
+            # Si el LLM cortó por longitud, lo registramos para visibilidad —
+            # el cliente verá una respuesta truncada y conviene saberlo.
+            try:
+                fr = response.choices[0].finish_reason
+                if fr == "length":
+                    logger.warning(
+                        f"[Orchestrator] {agent_id} respuesta TRUNCADA por max_tokens "
+                        f"(={agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS}). "
+                        f"Considere subir max_response_tokens en el YAML."
+                    )
+            except Exception:
+                pass
             return response.choices[0].message.content or ""
         except TimeoutError as e:
             return f"Lo siento, el sistema esta tardando mas de lo esperado. Por favor intenta de nuevo. ({e})"
@@ -1167,14 +1193,21 @@ class AgentOrchestrator:
             ),
         })
 
-        # Streaming de respuesta final (usa temperatura del agente)
+        # Streaming de respuesta final (usa temperatura del agente).
+        # max_tokens viene del YAML del agente (override) o el global 8192.
+        # Sin esto, el LLM corta respuestas largas (planes multi-día,
+        # briefings ejecutivos) en mitad y el usuario ve "DIA 4..." cortado.
         try:
+            effective_max = agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS
             stream = await self._call_llm(
                 messages, temperature=agent.temperature, stream=True, timeout=LLM_CALL_TIMEOUT,
-                thinking=thinking,
+                thinking=thinking, max_tokens=effective_max,
             )
             buffer = ""
+            saw_length_finish = False
             async for chunk in stream:
+                if chunk.choices and chunk.choices[0].finish_reason == "length":
+                    saw_length_finish = True
                 if chunk.choices and chunk.choices[0].delta.content:
                     token = chunk.choices[0].delta.content
                     buffer += token
@@ -1191,6 +1224,22 @@ class AgentOrchestrator:
                     yield {"event": "token", "data": "\n\n" + result}
             else:
                 yield {"event": "token", "data": "[El agente no genero respuesta. Intenta reformular tu pregunta.]"}
+
+            # Aviso visible en la respuesta cuando el LLM se quedó sin espacio.
+            # El usuario antes veía "...DIA 4" cortado sin saber por qué; ahora
+            # se le indica explícitamente que puede pedir continuación.
+            if saw_length_finish:
+                logger.warning(
+                    f"[Orchestrator] {agent.id} stream TRUNCADO por max_tokens "
+                    f"(={effective_max}). Considere subir max_response_tokens en el YAML."
+                )
+                yield {
+                    "event": "token",
+                    "data": (
+                        f"\n\n_(Respuesta truncada al alcanzar el tope de {effective_max} "
+                        f"tokens. Pídeme que continúe desde donde se cortó.)_"
+                    ),
+                }
         except Exception as e:
             logger.error(f"[Orchestrator] Error en respuesta final streaming: {e}", exc_info=True)
             yield {"event": "token", "data": f"[Error al generar respuesta: {str(e)[:100]}]"}

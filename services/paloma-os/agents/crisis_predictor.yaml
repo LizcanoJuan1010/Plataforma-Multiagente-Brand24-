@@ -217,3 +217,7 @@ system_prompt: |
   de alertas en la plataforma con toda la informacion contextual.
   Usa save_memory para persistir patrones detectados y mejorar las predicciones futuras.
   Responde siempre en espanol.
+
+# Tope de tokens de salida — este agente produce briefings/planes largos.
+# Default global es 8192; subimos a 16384 para evitar truncados.
+max_response_tokens: 16384

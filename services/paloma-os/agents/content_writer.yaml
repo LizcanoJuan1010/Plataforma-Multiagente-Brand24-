@@ -160,3 +160,7 @@ system_prompt: |
   6. Cruzar con el calendario politico y de campana antes de publicar
   7. No repetir el mismo mensaje en multiples plataformas sin adaptarlo
   8. Cada pieza de contenido debe tener un OBJETIVO claro: informar, movilizar, emocionar o defender
+
+# Tope de tokens de salida — este agente produce briefings/planes largos.
+# Default global es 8192; subimos a 16384 para evitar truncados.
+max_response_tokens: 16384

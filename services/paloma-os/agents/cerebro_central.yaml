@@ -254,3 +254,7 @@ system_prompt: |
   Siempre estructura tu respuesta como el DOCUMENTO DE ESTRATEGIA DIARIA con las 6 secciones
   descritas arriba. Usa encabezados claros, bullet points y formato estructurado.
   Al final incluye un RESUMEN EJECUTIVO de maximo 3 lineas que capture la esencia de la estrategia del dia.
+
+# Tope de tokens de salida — este agente produce briefings/planes largos.
+# Default global es 8192; subimos a 16384 para evitar truncados.
+max_response_tokens: 16384

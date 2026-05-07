@@ -124,3 +124,7 @@ quick_actions:
     prompt: "Investiga como se esta desarrollando la narrativa sobre {tema} en medios y redes sociales. Origen, actores que la impulsan, alcance, y recomendaciones de respuesta."
   - label: "Intelligence briefing"
     prompt: "Genera un briefing de inteligencia completo sobre la situacion politica actual. Incluye amenazas, oportunidades, movimientos de rivales, y recomendaciones para las proximas 72 horas."
+
+# Tope de tokens de salida — este agente produce briefings/planes largos.
+# Default global es 8192; subimos a 16384 para evitar truncados.
+max_response_tokens: 16384
