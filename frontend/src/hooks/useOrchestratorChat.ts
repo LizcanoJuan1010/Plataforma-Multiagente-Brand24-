@@ -535,6 +535,17 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
           }
           const { job_id } = (await res.json()) as { job_id: string };
           activeJobRef.current = job_id;
+          // §4.1 — Anotar jobId en el último assistant placeholder para que
+          // los botones de feedback aparezcan referenciando el job correcto.
+          {
+            const ms = [...messagesRef.current];
+            const lastIdx = ms.length - 1;
+            if (lastIdx >= 0 && ms[lastIdx].role === "assistant") {
+              ms[lastIdx] = { ...ms[lastIdx], jobId: job_id };
+              messagesRef.current = ms;
+              setMessages(ms);
+            }
+          }
           savePersistedJob(userId, {
             job_id,
             last_event_id: "0",

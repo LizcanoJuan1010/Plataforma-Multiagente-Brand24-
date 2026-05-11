@@ -286,7 +286,15 @@ class AgentOrchestrator:
         messages = [
             {"role": "system", "content": prompt},
         ]
-        for msg in (history or [])[-3:]:
+        # §2.2 — Si hay un mensaje de [RESUMEN DE SESIÓN PREVIA] inyectado por
+        # compact_history (siempre va al inicio con role=system), preservarlo
+        # aunque el slicing de últimos 3 lo deje fuera. Sin esto, el classifier
+        # de un chat largo perdería el hilo de turnos viejos en cada mensaje.
+        h = history or []
+        if h and h[0].get("role") == "system" and "[RESUMEN DE SESIÓN PREVIA]" in (h[0].get("content") or ""):
+            messages.append(h[0])
+            h = h[1:]
+        for msg in h[-3:]:
             messages.append({"role": msg["role"], "content": msg["content"]})
         messages.append({"role": "user", "content": user_message})
 
@@ -347,6 +355,23 @@ class AgentOrchestrator:
         yield {"event": "thinking", "data": json.dumps({"message": "Analizando tu mensaje...", "type": "classifying"})}
         await asyncio.sleep(0)  # Flush SSE inmediato
 
+        # §2.1+§2.2 — Compactación rolling de sesión. Cuando history supera
+        # 10 turnos, resumimos los más viejos en bullets para que el classifier
+        # (que solo veía los últimos 3 raw) y los agentes mantengan el hilo
+        # completo de la sesión sin gastar tokens linealmente.
+        from core.session_summary import compact_history, inject_summary_message
+        session_summary_text, history = await compact_history(history or [])
+        if session_summary_text:
+            history = inject_summary_message(session_summary_text, history)
+            yield {
+                "event": "thinking",
+                "data": json.dumps({
+                    "message": "Compactando contexto de sesión larga…",
+                    "type": "compacting",
+                }),
+            }
+            await asyncio.sleep(0)
+
         # Construir mensaje enriquecido con archivos adjuntos
         file_preamble = ""
         if file_context:
@@ -404,7 +429,13 @@ class AgentOrchestrator:
         await asyncio.sleep(0)  # Flush plan al frontend
 
         accumulated_context = ""
-        _MAX_CONTEXT_CHARS = 48000  # Limite aumentado para mas contexto entre agentes
+        # §2.3 — Cap subido a 64k chars (DeepSeek V4 soporta 128k context). Cuando
+        # se cruza, compactamos en vez de truncar bruto: una llamada LLM corta
+        # resume las secciones viejas en bullets para no perder la pregunta original
+        # ni hallazgos clave de agentes anteriores.
+        _MAX_CONTEXT_CHARS = 64000
+        # Target post-compactación: ~50% del cap para que vuelva a haber espacio.
+        _COMPACT_TARGET_CHARS = 32000
 
         for i, step in enumerate(plan):
             agent = self.get_agent(step["agent_id"])
@@ -428,20 +459,31 @@ class AgentOrchestrator:
             if file_preamble:
                 parts.append(file_preamble)
             if accumulated_context:
-                # Truncar contexto si excede el limite, preservando secciones de cada agente
+                # §2.3 — Si el contexto excede el cap, compactar las secciones
+                # viejas con un LLM call corto (en vez de truncar bruto que
+                # podría tirar la pregunta original o hallazgos clave).
                 if len(accumulated_context) > _MAX_CONTEXT_CHARS:
-                    ctx = accumulated_context[-_MAX_CONTEXT_CHARS:]
-                    section_start = ctx.find("\n\n## [")
-                    if section_start > 0 and section_start < 500:
-                        ctx = ctx[section_start:]
-                    ctx = "[NOTA: Contexto parcial — respuestas de agentes anteriores fueron resumidas.]\n" + ctx
-                else:
-                    ctx = accumulated_context
-                parts.append(f"CONTEXTO DE AGENTES ANTERIORES:\n{ctx}")
+                    try:
+                        accumulated_context = await self._compact_accumulated_context(
+                            accumulated_context, target_chars=_COMPACT_TARGET_CHARS,
+                        )
+                    except Exception as e:
+                        logger.warning(f"[Orchestrator] Compactación de contexto falló, truncando: {e}")
+                        accumulated_context = (
+                            "[NOTA: Contexto parcial — agentes anteriores resumidos por overflow.]\n"
+                            + accumulated_context[-_COMPACT_TARGET_CHARS:]
+                        )
+                parts.append(f"CONTEXTO DE AGENTES ANTERIORES:\n{accumulated_context}")
             parts.append(f"MENSAJE ORIGINAL DEL USUARIO: {user_message}")
             if total_steps > 1 or accumulated_context:
                 parts.append(f"TU TAREA ESPECIFICA: {step['task']}")
             task_message = "\n\n".join(parts)
+
+            # §3.3 — Más rondas para chats que prometen más profundidad:
+            # thinking activo o plan multi-agente. Cap a 7 (vs default 5).
+            adaptive_rounds: int | None = None
+            if thinking or total_steps >= 2:
+                adaptive_rounds = 7
 
             # Ejecutar agente y colectar respuesta
             agent_response = ""
@@ -450,6 +492,7 @@ class AgentOrchestrator:
                 kb_filter=kb_filter,
                 roles_context=roles_context,
                 thinking=thinking,
+                max_tool_rounds=adaptive_rounds,
             ):
                 if evt["event"] == "token":
                     agent_response += evt["data"]
@@ -485,10 +528,15 @@ class AgentOrchestrator:
         agent: AgentDefinition,
         kb_filter: list[str] | None = None,
         roles_context: list[str] | None = None,
+        user_query: str | None = None,
     ) -> str:
         """
         Construye el system prompt completo:
         KB selectiva + prompt del agente + bloques de calidad + memorias.
+
+        Si `user_query` viene, además inyecta memorias HISTÓRICAS cross-agent
+        relevantes a la query (§3.4) — diferentes a las memorias del propio
+        agente que se cargan después en el bloque #9.
         """
         parts = []
 
@@ -569,7 +617,19 @@ class AgentOrchestrator:
         if agent.search_instructions and agent.tools:
             parts.append(f"INSTRUCCIONES PARA USO DE HERRAMIENTAS:\n{agent.search_instructions}")
 
-        # 9. Memorias persistentes del agente
+        # 9a. §3.4 — Memoria histórica cross-agent relevante a la pregunta del
+        # usuario. Búsqueda por keywords sobre la colección `memories` (137 docs);
+        # si no hay matches, no se inyecta nada (no metemos ruido).
+        if user_query:
+            try:
+                from core.memory import get_relevant_memory_context
+                rel_mem = await get_relevant_memory_context(user_query, limit=3)
+                if rel_mem:
+                    parts.append(rel_mem)
+            except Exception as e:
+                logger.warning(f"[BuildPrompt] retrieval de memoria relevante falló: {e}")
+
+        # 9b. Memorias persistentes del propio agente (top-30 sin filtrar)
         mem_ctx = await get_memory_context(agent.id)
         if mem_ctx:
             parts.append(mem_ctx)
@@ -652,9 +712,14 @@ class AgentOrchestrator:
         kb_filter: list[str] | None = None,
         roles_context: list[str] | None = None,
     ) -> list[ChatCompletionMessageParam]:
-        """Construye el array de mensajes: [system, ...history, user]."""
+        """Construye el array de mensajes: [system, ...history, user].
+
+        Pasa `user_query=user_message` a `_build_system_prompt` para que active
+        el retrieval de memorias relevantes (§3.4).
+        """
         system_prompt = await self._build_system_prompt(
             agent, kb_filter=kb_filter, roles_context=roles_context,
+            user_query=user_message,
         )
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system_prompt}
@@ -982,9 +1047,14 @@ class AgentOrchestrator:
         kb_filter: list[str] | None = None,
         roles_context: list[str] | None = None,
         thinking: bool = False,
+        max_tool_rounds: int | None = None,
     ) -> AsyncGenerator[dict, None]:
         """
         Ejecucion streaming con multi-round tool calling.
+
+        `max_tool_rounds` permite override por llamada (§3.3): el orquestador
+        sube a 7 cuando thinking=true o cuando el plan tiene ≥2 agentes (más
+        margen para profundizar). Default usa MAX_TOOL_ROUNDS global (5).
         Eventos: thinking, tool_start, tool_result, token, error.
         """
         agent = self.get_agent(agent_id)
@@ -999,19 +1069,46 @@ class AgentOrchestrator:
 
         # Multi-round tool calling (non-streaming)
         tools_schema = get_tools_schema(agent.tools) if agent.tools else None
+        # Anti-loop: rastrear (tool, args) ya ejecutados para evitar repeticiones
+        # exactas que agotan rondas sin aportar información nueva. Mismo patrón que
+        # _resolve_tools (líneas ~828-890), ahora también en el path streaming —
+        # antes faltaba y latencia mediana subía 30-60s en queries que repetían tools.
+        _seen_calls: set[str] = set()
+        # Telemetría server-side (§4.2): contador de loop_prevention triggered.
+        loop_prevention_count = 0
+        # Keys time-relative que NO deben formar parte del hash (evitan falsos
+        # positivos cuando el LLM legítimamente cambia ventana temporal).
+        _TIME_RELATIVE_KEYS = {"days", "since", "until", "from", "to", "now", "today", "as_of"}
+
+        def _tool_signature(name: str, args: dict) -> str:
+            stable_args = {k: v for k, v in args.items() if k not in _TIME_RELATIVE_KEYS}
+            return f"{name}::{json.dumps(stable_args, sort_keys=True, ensure_ascii=False, default=str)}"
+
+        # §3.3 — Override de rondas: el orquestador sube a 7 cuando thinking=true
+        # o cuando el plan tiene ≥2 agentes (más profundidad). Cap defensivo a 8
+        # para evitar abuso accidental.
+        effective_max_rounds = MAX_TOOL_ROUNDS
+        if max_tool_rounds is not None and max_tool_rounds > 0:
+            effective_max_rounds = min(max_tool_rounds, 8)
+
         if tools_schema:
-            for round_num in range(MAX_TOOL_ROUNDS):
-                is_last_round = (round_num + 1 >= MAX_TOOL_ROUNDS)
-                yield {"event": "thinking", "data": json.dumps({"message": f"Consultando herramientas (ronda {round_num+1}/{MAX_TOOL_ROUNDS})...", "type": "tool_calling", "round": round_num+1, "max_rounds": MAX_TOOL_ROUNDS})}
+            for round_num in range(effective_max_rounds):
+                is_last_round = (round_num + 1 >= effective_max_rounds)
+                yield {"event": "thinking", "data": json.dumps({"message": f"Consultando herramientas (ronda {round_num+1}/{effective_max_rounds})...", "type": "tool_calling", "round": round_num+1, "max_rounds": effective_max_rounds})}
                 await asyncio.sleep(0)  # Flush thinking antes de LLM call
 
+                # Streaming desde la ronda 1 (antes era non-stream → la respuesta
+                # llegaba al SSE chunkeada sintéticamente, sensación "de golpe").
+                # Ahora consumimos el stream del LLM y emitimos tokens en vivo,
+                # acumulando en paralelo los deltas de tool_calls (function calling
+                # llega fragmentado: id en un delta, name en otro, args en pedazos).
                 try:
-                    # En la ULTIMA ronda no exponer tools al LLM: forzar respuesta de texto
-                    response = await self._call_llm(
+                    stream = await self._call_llm(
                         messages,
                         tools=None if is_last_round else tools_schema,
                         temperature=TOOL_TEMPERATURE,
                         thinking=thinking,
+                        stream=True,
                     )
                 except TimeoutError:
                     yield {"event": "error", "data": "Timeout contactando al LLM."}
@@ -1020,13 +1117,106 @@ class AgentOrchestrator:
                     yield {"event": "error", "data": f"Error LLM: {e}"}
                     return
 
-                choice = response.choices[0]
-                if not (choice.message.tool_calls and len(choice.message.tool_calls) > 0):
-                    content = choice.message.content or ""
+                content_buf = ""
+                tool_calls_acc: list[dict] = []
+                emitted_tokens = False
+                saw_length_finish_round = False
+                # Buffer mínimo antes de empezar a emitir — necesario para detectar
+                # tool calls escritas como texto (`[generate_chart ...]`) que algunos
+                # modelos emiten en lugar de function calling. Si los primeros chars
+                # NO parecen tool en texto, entramos en modo streaming directo.
+                _TEXT_TOOL_PROBE_LEN = 50
+                import re as _re
+
+                try:
+                    async for chunk in stream:
+                        if not chunk.choices:
+                            continue
+                        ch = chunk.choices[0]
+                        if getattr(ch, 'finish_reason', None) == "length":
+                            saw_length_finish_round = True
+                        delta = getattr(ch, 'delta', None)
+                        if delta is None:
+                            continue
+                        tc_deltas = getattr(delta, 'tool_calls', None)
+                        if tc_deltas:
+                            for tc_delta in tc_deltas:
+                                idx = getattr(tc_delta, 'index', None)
+                                if idx is None:
+                                    idx = 0
+                                while len(tool_calls_acc) <= idx:
+                                    tool_calls_acc.append({"id": "", "name": "", "args": ""})
+                                if getattr(tc_delta, 'id', None):
+                                    tool_calls_acc[idx]["id"] = tc_delta.id
+                                fn = getattr(tc_delta, 'function', None)
+                                if fn is not None:
+                                    if getattr(fn, 'name', None):
+                                        tool_calls_acc[idx]["name"] += fn.name
+                                    if getattr(fn, 'arguments', None):
+                                        tool_calls_acc[idx]["args"] += fn.arguments
+                            continue
+                        token_text = getattr(delta, 'content', None)
+                        if not token_text:
+                            continue
+                        content_buf += token_text
+                        if emitted_tokens:
+                            yield {"event": "token", "data": token_text}
+                        elif not tool_calls_acc and len(content_buf) >= _TEXT_TOOL_PROBE_LEN:
+                            stripped = content_buf.lstrip()
+                            looks_like_text_tool = (
+                                stripped.startswith('[') and bool(_re.match(r'\[\w+\s+', stripped))
+                            )
+                            if not looks_like_text_tool:
+                                yield {"event": "token", "data": content_buf}
+                                emitted_tokens = True
+                except Exception as e:
+                    yield {"event": "error", "data": f"Error LLM (stream): {e}"}
+                    return
+
+                # ─── Resultado del stream ───
+                # A) tool_calls reales → ejecutar tools, continuar al siguiente round
+                # B) emitted_tokens → ya streameamos respuesta, return (con warning truncado)
+                # C) content_buf con pinta de tool-en-texto → parsear y ejecutar tool
+                # D) content_buf corto sin tool-en-texto → emitir entero, return
+
+                if not tool_calls_acc and emitted_tokens:
+                    if saw_length_finish_round:
+                        effective_max_round = agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS
+                        logger.warning(
+                            f"[Stream R{round_num+1}] {agent.id} TRUNCADO por max_tokens (={effective_max_round})."
+                        )
+                        yield {
+                            "event": "token",
+                            "data": (
+                                f"\n\n_(Respuesta truncada al alcanzar el tope de "
+                                f"{effective_max_round} tokens. Pídeme que continúe "
+                                f"desde donde se cortó.)_"
+                            ),
+                        }
+                    return
+
+                if not tool_calls_acc:
+                    content = content_buf
                     # Fallback: detectar tool calls escritas como texto
                     parsed_tool, cleaned = self._parse_text_tool_call(content)
                     if parsed_tool:
                         tool_name, tool_args = parsed_tool
+                        # Anti-loop también para fallback de texto
+                        sig_fb = _tool_signature(tool_name, tool_args)
+                        if sig_fb in _seen_calls:
+                            loop_prevention_count += 1
+                            logger.warning(
+                                f"[Tool Fallback Stream R{round_num+1}] {tool_name}({tool_args}) DUPLICATE — skipping"
+                            )
+                            messages.append({
+                                "role": "system",
+                                "content": (
+                                    f"[LOOP_PREVENTION] Detectada tool '{tool_name}' repetida con los mismos argumentos. "
+                                    f"NO repitas. Responde con la información que ya tienes."
+                                ),
+                            })
+                            continue
+                        _seen_calls.add(sig_fb)
                         logger.info(f"[Tool Fallback Stream R{round_num+1}] {tool_name}({tool_args})")
                         tool_label = tool_name.replace("_", " ").title()
                         yield {
@@ -1069,31 +1259,75 @@ class AgentOrchestrator:
                             ),
                         })
                         continue
-                    # LLM decided not to use tools — emit content directly
+                    # LLM decided not to use tools — caso D: respuesta corta legítima
+                    # (<50 chars) o un bloque que parecía tool-en-texto pero no
+                    # matcheó un tool conocido. Emitir entera ahora y terminar.
                     if content:
-                        chunk_size = 12
-                        for i in range(0, len(content), chunk_size):
-                            yield {"event": "token", "data": content[i:i + chunk_size]}
-                            await asyncio.sleep(0)  # Flush SSE para que el frontend reciba tokens progresivamente
-                        return  # Skip the separate final streaming call
+                        yield {"event": "token", "data": content}
+                        if saw_length_finish_round:
+                            effective_max_round = agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS
+                            yield {
+                                "event": "token",
+                                "data": (
+                                    f"\n\n_(Respuesta truncada al alcanzar el tope de "
+                                    f"{effective_max_round} tokens. Pídeme que continúe "
+                                    f"desde donde se cortó.)_"
+                                ),
+                            }
+                        return
                     break
 
+                # ─── Caso A: tool_calls reales — adaptamos los dicts acumulados al
+                # mismo flujo que tenía el código previo (yield tool_start/result,
+                # acumular en messages, continuar al siguiente round).
                 tool_results = []
-                for i, tc in enumerate(choice.message.tool_calls):
+                for i, tc in enumerate(tool_calls_acc):
+                    if not tc.get("name"):
+                        continue
                     try:
-                        args = json.loads(tc.function.arguments)
+                        args = json.loads(tc["args"]) if tc["args"] else {}
                     except (json.JSONDecodeError, TypeError):
-                        yield {"event": "error", "data": f"JSON invalido en tool call: {tc.function.name}"}
+                        yield {"event": "error", "data": f"JSON invalido en tool call: {tc['name']}"}
                         continue
 
-                    tool_label = tc.function.name.replace("_", " ").title()
+                    tool_name = tc["name"]
+                    # Anti-loop: si ya se ejecutó (tool, args) idénticos, NO volver
+                    # a ejecutar — inyectar señal accionable al LLM para que cambie
+                    # de estrategia. No emitimos tool_start/tool_result al frontend
+                    # para evitar ruido visual (no hay tool real que mostrar).
+                    sig = _tool_signature(tool_name, args)
+                    if sig in _seen_calls:
+                        loop_prevention_count += 1
+                        logger.warning(
+                            f"[Stream R{round_num+1}] {tool_name}({args}) DUPLICATE — loop prevention"
+                        )
+                        # Evento ligero para que chat_runner cuente loop_prevention en
+                        # stats (telemetría §4.2). No reemplaza tool_start/tool_result.
+                        yield {
+                            "event": "loop_prevention",
+                            "data": json.dumps({
+                                "tool": tool_name,
+                                "round": round_num + 1,
+                            }),
+                        }
+                        tool_results.append(
+                            f"[{tool_name}]\n"
+                            f"[LOOP_PREVENTION] Ya ejecutaste esta tool con los mismos argumentos en una ronda "
+                            f"anterior. NO la repitas. Si necesitas más datos: cambia los parámetros (otro query, "
+                            f"otra ventana de tiempo, otro candidato/tema, otra fuente) o usa una tool diferente. "
+                            f"Si ya tienes información suficiente, responde ahora con lo que tienes."
+                        )
+                        continue
+                    _seen_calls.add(sig)
+
+                    tool_label = tool_name.replace("_", " ").title()
                     args_preview = json.dumps(args, ensure_ascii=False)[:120]
-                    call_id = getattr(tc, 'id', None) or f"{tc.function.name}_{round_num}_{i}"
+                    call_id = tc.get("id") or f"{tool_name}_{round_num}_{i}"
 
                     yield {
                         "event": "tool_start",
                         "data": json.dumps({
-                            "name": tc.function.name,
+                            "name": tool_name,
                             "label": tool_label,
                             "args": args_preview,
                             "index": i,
@@ -1102,23 +1336,46 @@ class AgentOrchestrator:
                     }
                     await asyncio.sleep(0)  # Flush tool_start antes de ejecutar
 
-                    result = await self._execute_tool(tc.function.name, args, agent.id)
+                    result = await self._execute_tool(tool_name, args, agent.id)
                     result_preview = result[:400].replace("\n", " ")
                     if len(result) > 400:
                         result_preview += "..."
 
+                    # §1.4 — emitir señal de tool_error cuando el resultado indica
+                    # fallo (heurística: empieza con "Error", "[ERROR" o contiene
+                    # "no se pudo"). El frontend muestra un chip discreto sin romper
+                    # el flujo. La respuesta sigue construyéndose con lo que haya.
+                    is_error = (
+                        result.startswith("Error")
+                        or result.startswith("[ERROR")
+                        or result.startswith("⚠")
+                        or "no se pudo" in result[:120].lower()
+                    )
+                    if is_error:
+                        yield {
+                            "event": "tool_error",
+                            "data": json.dumps({
+                                "name": tool_name,
+                                "label": tool_label,
+                                "message": result[:200],
+                                "index": i,
+                                "call_id": call_id,
+                            }),
+                        }
+
                     yield {
                         "event": "tool_result",
                         "data": json.dumps({
-                            "name": tc.function.name,
+                            "name": tool_name,
                             "label": tool_label,
                             "preview": result_preview,
                             "chars": len(result),
                             "index": i,
                             "call_id": call_id,
+                            "is_error": is_error,
                         }),
                     }
-                    tool_results.append(f"[{tc.function.name}]\n{result}")
+                    tool_results.append(f"[{tool_name}]\n{result}")
 
                 tool_context = "\n\n---\n\n".join(tool_results)
                 messages.append({
@@ -1132,8 +1389,8 @@ class AgentOrchestrator:
                     ),
                 })
 
-                is_last_round = (round_num + 1 >= MAX_TOOL_ROUNDS)
-                rounds_left = MAX_TOOL_ROUNDS - (round_num + 1)
+                is_last_round = (round_num + 1 >= effective_max_rounds)
+                rounds_left = effective_max_rounds - (round_num + 1)
                 if is_last_round:
                     next_user_msg = (
                         "ULTIMA RONDA: Ya no tendras acceso a mas herramientas. "
@@ -1307,6 +1564,69 @@ class AgentOrchestrator:
         except Exception as e:
             logger.warning(f"[QualityGate] Error evaluando {agent.name}: {e}")
             return True, response  # Si falla, pasar la respuesta original
+
+    # ---- Compactación del contexto multi-agente ----
+
+    async def _compact_accumulated_context(
+        self, ctx: str, *, target_chars: int = 32000,
+    ) -> str:
+        """Cuando `accumulated_context` cruza el cap (§2.3), resume las secciones
+        más viejas en bullets y conserva las últimas intactas. Diferente a
+        `_generate_handoff`: aquí compactamos lo ya compactado (resúmenes de
+        múltiples agentes) sin perder la pregunta original ni hallazgos clave.
+
+        Estrategia: dividir por marcador `\n\n## [` (cada agente arranca así),
+        conservar las últimas N secciones que quepan en `target_chars/2`, y
+        resumir el resto en una sola sección sintética al inicio.
+        """
+        sections = []
+        marker = "\n\n## ["
+        if marker in ctx:
+            parts = ctx.split(marker)
+            sections = [parts[0]] + [marker + p for p in parts[1:] if p]
+        else:
+            sections = [ctx]
+
+        # Dejar pasar las últimas secciones que quepan en target/2.
+        kept: list[str] = []
+        budget = target_chars // 2
+        for sec in reversed(sections):
+            if sum(len(s) for s in kept) + len(sec) > budget:
+                break
+            kept.insert(0, sec)
+        old_sections = sections[: len(sections) - len(kept)]
+        if not old_sections:
+            return ctx[:target_chars]  # nada para compactar; truncar duro
+
+        old_text = "".join(old_sections)
+        try:
+            response = await self._call_llm(
+                [
+                    {"role": "system", "content": (
+                        "Eres un compactador de hallazgos multi-agente. Resume el siguiente bloque "
+                        "(salidas previas de agentes en el mismo turno) en máximo 1500 palabras. "
+                        "FORMATO:\n"
+                        "## [Resumen agentes previos]\n"
+                        "DATOS CLAVE: bullets con fuente cuando exista.\n"
+                        "HALLAZGOS: bullets concisos.\n"
+                        "GAPS: lo que NO se pudo determinar.\n\n"
+                        "REGLAS: NO inventes. Conserva nombres, fechas, números. Sin saludos."
+                    )},
+                    {"role": "user", "content": old_text[:24000]},
+                ],
+                temperature=0.2,
+                max_tokens=2200,
+                stream=False,
+                timeout=30,
+            )
+            summary = (response.choices[0].message.content or "").strip()
+            if not summary:
+                return ctx[:target_chars]
+            kept_text = "".join(kept)
+            return f"{summary}\n{kept_text}"
+        except Exception as e:
+            logger.warning(f"[CompactCtx] LLM falló, truncando duro: {e}")
+            return ctx[:target_chars]
 
     # ---- Handoff Estructurado ----
 

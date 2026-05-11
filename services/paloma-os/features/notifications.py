@@ -5,9 +5,17 @@ Canales: Telegram, Email. Extensible a WhatsApp, push, etc.
 Fire-and-forget: nunca bloquea la operacion principal.
 """
 import asyncio
+import html
 import os
+import re
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+try:
+    from zoneinfo import ZoneInfo  # py3.9+
+    _BOGOTA_TZ = ZoneInfo("America/Bogota")
+except Exception:  # pragma: no cover — fallback si no hay tzdata
+    _BOGOTA_TZ = timezone(timedelta(hours=-5))
 
 from clients.telegram_service import send_message, send_document, get_alert_chat_id, list_connected_accounts
 from clients.email_service import send_email
@@ -460,30 +468,308 @@ async def dispatch_brief(
 # ---- Formatters ----
 
 
+# ---- Alert text cleaners ----
+# El LLM monitor a veces antepone meta-comentarios como "Tengo información
+# suficiente...", "Procedo con la respuesta final", etc., y emite el análisis
+# en Markdown (###, ---, **). En Telegram eso se ve como ruido, así que
+# limpiamos antes de formatear.
+
+_PREAMBLE_PATTERNS = [
+    re.compile(r"^\s*tengo informaci[oó]n suficiente[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*procedo con (la )?respuesta[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*voy a (proceder|generar|responder)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*he consultado[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*tras consultar[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*bas[aá]ndome en (las herramientas|la informaci[oó]n)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*de acuerdo (a|con) (las herramientas|los resultados)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*con la informaci[oó]n (obtenida|disponible)[^\n]*\n?", re.IGNORECASE),
+]
+
+_TITLE_TAG_RX = re.compile(r"^\s*\[(crisis|oportunidad|tendencia|menci[oó]n)\]\s*", re.IGNORECASE)
+
+
+def _strip_preamble(text: str) -> str:
+    if not text:
+        return ""
+    out = text
+    # Aplicar patrones de forma iterativa: a veces el LLM repite la frase 2x.
+    for _ in range(4):
+        before = out
+        for pat in _PREAMBLE_PATTERNS:
+            out = pat.sub("", out, count=1)
+        out = out.lstrip()
+        if out == before:
+            break
+    return out
+
+
+def _strip_markdown(text: str) -> str:
+    """Convierte un fragmento Markdown a texto plano amigable para Telegram.
+    Conserva listas numeradas/viñetas y saltos de línea significativos.
+    """
+    if not text:
+        return ""
+    lines = []
+    for raw in text.split("\n"):
+        line = raw.rstrip()
+        # Separadores --- / *** / === : descartar.
+        if re.fullmatch(r"\s*[-*=_]{3,}\s*", line):
+            continue
+        # Headers Markdown ### → texto plano (la línea queda como heading visual).
+        line = re.sub(r"^\s*#{1,6}\s*", "", line)
+        # Bold/italic Markdown → quitar marcadores (sin convertir a HTML para
+        # evitar choques con la sanitización HTML posterior).
+        line = re.sub(r"\*\*(.+?)\*\*", r"\1", line)
+        line = re.sub(r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", r"\1", line)
+        line = re.sub(r"__([^_]+)__", r"\1", line)
+        lines.append(line)
+    # Colapsar bloques de >2 líneas vacías.
+    out = "\n".join(lines)
+    out = re.sub(r"\n{3,}", "\n\n", out).strip()
+    return out
+
+
+# Encabezados Markdown del análisis del monitor: "## 2. Implicaciones para Paloma".
+# Detectamos sólo headings que empiecen con "#" (cualquier nivel) para distinguir
+# secciones reales de listas numeradas "1. Texto" dentro de un Resumen Ejecutivo.
+_MD_HEADING_RX = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.MULTILINE)
+
+
+def _md_sections(message: str) -> list[tuple[str, str]]:
+    """Devuelve [(heading_clean, body), ...] particionando por headings Markdown.
+    Si no hay headings Markdown, devuelve [("", message_completo)].
+    """
+    if not message:
+        return []
+    body = _strip_preamble(message)
+    matches = list(_MD_HEADING_RX.finditer(body))
+    if not matches:
+        return [("", body.strip())]
+
+    sections: list[tuple[str, str]] = []
+    # Texto antes del primer heading (puede ser banner "RADAR POLÍTICO" o vacío).
+    pre = body[: matches[0].start()].strip()
+    if pre:
+        sections.append(("", pre))
+    for i, m in enumerate(matches):
+        heading = m.group(2).strip().strip("*")
+        # Quitar prefijo "N." si lo hay para comparación semántica.
+        heading_norm = re.sub(r"^\s*\d+\s*[\.\)]\s*", "", heading)
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+        sections.append((heading_norm, body[start:end].strip()))
+    return sections
+
+
+def _find_section(sections: list[tuple[str, str]], keywords: tuple[str, ...]) -> str:
+    """Encuentra el body de la primera sección cuyo heading contenga alguno
+    de los keywords (case-insensitive, sin tildes simplificado)."""
+    for heading, content in sections:
+        low = heading.lower()
+        if any(k in low for k in keywords):
+            return content
+    return ""
+
+
+def _clean_alert_title(title: str, message: str) -> str:
+    """Devuelve un título corto e informativo. Prefiere el primer titular real
+    dentro del Resumen Ejecutivo (p. ej. "Petro blinda a Cepeda") sobre el
+    banner del análisis ("RADAR POLÍTICO — 11 de mayo …") o preámbulos.
+    """
+    raw_title = (title or "").strip()
+    raw_title = _TITLE_TAG_RX.sub("", raw_title).strip().strip("[]").strip()
+    cleaned = _strip_markdown(_strip_preamble(raw_title))
+
+    def _looks_like_noise(s: str) -> bool:
+        if not s or len(s) < 8:
+            return True
+        low = s.lower()
+        # Banner tipo "RADAR POLÍTICO — DD de mes" o preámbulo del LLM.
+        if low.startswith(("radar pol", "tengo informaci", "procedo con", "voy a ",
+                            "he consultado", "tras consultar", "basándome", "basandome",
+                            "an[áa]lisis de inteligencia")):
+            return True
+        # Heading puramente "fecha + días para elección" sin sustancia.
+        if re.fullmatch(r"[A-ZÁÉÍÓÚÑ \-—|0-9]{8,}", s):
+            return True
+        return False
+
+    # Si título original es ruidoso, buscar dentro del Resumen Ejecutivo el
+    # primer ítem numerado en negrita: "1. **Petro blinda a Cepeda**: ..."
+    if _looks_like_noise(cleaned):
+        sections = _md_sections(message or "")
+        resumen = _find_section(sections, ("resumen ejecutivo", "executive summary"))
+        haystack = resumen or (sections[0][1] if sections else "")
+        # Primero buscar primer ítem numerado con negrita.
+        m = re.search(
+            r"(?:^|\n)\s*\d+\.\s*\*\*([^*\n]{8,160})\*\*",
+            haystack,
+        )
+        if m:
+            cleaned = m.group(1).strip().rstrip(":").strip()
+        else:
+            # Fallback: primera línea con sustancia (post-strip).
+            for line in _strip_markdown(haystack).split("\n"):
+                candidate = line.strip().lstrip("-•*0123456789. )").strip()
+                if 10 <= len(candidate) <= 160 and not _looks_like_noise(candidate):
+                    cleaned = candidate
+                    break
+
+    cleaned = cleaned.rstrip(" .:-—")
+    return cleaned[:140] if cleaned else "Alerta PalomaOS"
+
+
+def _extract_executive_summary(message: str, max_chars: int = 1400) -> str:
+    """Extrae el contenido del 'Resumen Ejecutivo' completo si existe, o el
+    primer bloque de prosa relevante si no hay secciones marcadas.
+    """
+    if not message:
+        return ""
+    sections = _md_sections(message)
+    if not sections:
+        return ""
+
+    chunk = _find_section(sections, ("resumen ejecutivo", "executive summary",
+                                      "panorama", "contexto", "qu[eé] pas[oó]"))
+    if not chunk:
+        # Sin sección marcada: usar el primer bloque no-banner.
+        for heading, content in sections:
+            if heading and re.search(r"radar|pulso del d", heading, re.IGNORECASE):
+                continue
+            if content and len(content) > 60:
+                chunk = content
+                break
+        if not chunk:
+            chunk = sections[0][1]
+
+    clean = _strip_markdown(chunk).strip()
+    if len(clean) > max_chars:
+        cut = clean[:max_chars]
+        last_dot = max(cut.rfind(". "), cut.rfind("\n\n"))
+        if last_dot > max_chars * 0.55:
+            clean = cut[: last_dot + 1].rstrip()
+        else:
+            clean = cut.rstrip() + "…"
+    return clean
+
+
+# Encabezados con prioridad: primero las secciones más accionables (qué hacer,
+# recomendaciones concretas), luego implicaciones/oportunidades como fallback.
+_ACTION_HEADING_PRIORITY: tuple[tuple[str, ...], ...] = (
+    ("cómo actuar", "como actuar", "qué hacer", "que hacer",
+     "acciones para paloma", "acciones recomendadas", "acciones estrat",
+     "recomendaciones", "recomendación", "recomendacion",
+     "paloma debe", "paloma debería", "paloma deberia", "paloma puede"),
+    ("implicaciones para paloma", "oportunidades para paloma", "paloma hoy"),
+)
+
+
+def _extract_paloma_actions(message: str, max_chars: int = 600) -> str:
+    """Si el análisis incluye sección de recomendaciones / acciones para
+    Paloma, la devuelve como viñetas limpias. Si no, retorna "".
+    """
+    if not message:
+        return ""
+    sections = _md_sections(message)
+    if not sections:
+        return ""
+    chunk = ""
+    for tier in _ACTION_HEADING_PRIORITY:
+        chunk = _find_section(sections, tier)
+        if chunk:
+            break
+    if not chunk:
+        return ""
+    clean = _strip_markdown(chunk).strip()
+
+    items: list[str] = []
+    for raw in clean.split("\n"):
+        line = raw.strip()
+        if not line:
+            continue
+        # Quitar viñetas / numeración existentes para reformatear uniforme.
+        line = re.sub(r"^[-•*]\s+", "", line)
+        line = re.sub(r"^\d+[\.\)]\s+", "", line)
+        if len(line) < 8:
+            continue
+        items.append(line)
+        if len(items) >= 4:
+            break
+
+    if not items:
+        return ""
+    joined = "\n".join(f"• {it}" for it in items)
+    if len(joined) > max_chars:
+        joined = joined[: max_chars - 1].rstrip() + "…"
+    return joined
+
+
+def _format_bogota_time(iso_ts: str) -> str:
+    """ISO UTC → 'DD mmm YYYY · HH:MM (Colombia)'. Vacío si no se puede parsear."""
+    if not iso_ts:
+        return ""
+    try:
+        s = iso_ts.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        local = dt.astimezone(_BOGOTA_TZ)
+    except Exception:
+        return ""
+    meses = ["ene", "feb", "mar", "abr", "may", "jun",
+             "jul", "ago", "sep", "oct", "nov", "dic"]
+    return f"{local.day:02d} {meses[local.month - 1]} {local.year} · {local.hour:02d}:{local.minute:02d} (Colombia)"
+
+
+_CATEGORY_LABEL = {
+    "crisis": "Crisis",
+    "oportunidad": "Oportunidad",
+    "tendencia": "Tendencia",
+    "mencion": "Mención",
+    "general": "General",
+}
+
+
 def _format_alert_telegram(alert: dict) -> str:
-    """Formatea alerta como HTML para Telegram."""
-    severity = alert.get("severity", "info")
+    """Formatea alerta como HTML para Telegram, sin ruido de Markdown ni
+    meta-comentarios del LLM, con hora en zona Colombia y resumen completo.
+    """
+    severity = (alert.get("severity") or "info").lower()
     severity_emoji = {"info": "ℹ️", "warning": "⚠️", "critical": "🚨"}
     emoji = severity_emoji.get(severity, "📋")
 
-    category = alert.get("category", "general").upper()
-    title = alert.get("title", "Sin titulo")
-    message = alert.get("message", "")[:500]
-    timestamp = alert.get("timestamp", "")[:19]
+    category_raw = (alert.get("category") or "general").lower()
+    category_label = _CATEGORY_LABEL.get(category_raw, category_raw.capitalize())
 
-    source = ""
+    title = _clean_alert_title(alert.get("title", ""), alert.get("message", ""))
+    summary = _extract_executive_summary(alert.get("message", ""))
+    actions = _extract_paloma_actions(alert.get("message", ""))
+    bogota_ts = _format_bogota_time(alert.get("timestamp", ""))
+
+    source_bits: list[str] = [category_label]
     if alert.get("source_name"):
-        source = f"\n📰 Fuente: {alert['source_name']}"
-    if alert.get("source_url"):
-        source += f"\n🔗 <a href=\"{alert['source_url']}\">Ver mas</a>"
+        source_bits.append(str(alert["source_name"]))
+    if bogota_ts:
+        source_bits.append(bogota_ts)
+    meta_line = " · ".join(source_bits)
 
-    return (
-        f"{emoji} <b>ALERTA — {category}</b>\n\n"
-        f"<b>{title}</b>\n\n"
-        f"{message}\n"
-        f"{source}\n"
-        f"\n<i>{timestamp}</i>"
-    )
+    parts = [
+        f"{emoji} <b>{html.escape(title)}</b>",
+        f"<i>{html.escape(meta_line)}</i>",
+    ]
+    if summary:
+        parts.append(html.escape(summary))
+    if actions:
+        parts.append(f"🕊 <b>Cómo actuar:</b>\n{html.escape(actions)}")
+    if alert.get("source_url"):
+        url = str(alert["source_url"])
+        parts.append(f"🔗 <a href=\"{html.escape(url, quote=True)}\">Ver fuente</a>")
+
+    text = "\n\n".join(parts)
+    # Telegram tope mensaje 4096 chars; recortar conservando estructura.
+    if len(text) > 4000:
+        text = text[:3990].rstrip() + "…"
+    return text
 
 
 def _format_brief_telegram(brief_data: dict) -> str:

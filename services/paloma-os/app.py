@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
-from sse_starlette.sse import EventSourceResponse
+from core.sse import StreamingSSE
 
 from config import TEMPLATES_DIR, STATIC_DIR, MCP_SERVERS_DIR, AGENTS_ASTROLOGY_DIR, MAX_UPLOAD_FILES
 from core.file_storage import (
@@ -113,6 +113,7 @@ from storage.video_storage import (
     get_video_briefs as video_get_briefs,
     get_weekly_plan as video_get_weekly_plan,
     get_video_brief_by_id,
+    get_video_brief_by_id_async,
     approve_video_brief,
     reject_video_brief,
     create_video_generation_task,
@@ -521,6 +522,11 @@ app.include_router(tickets_router)
 from features.financiero.router import router as financiero_router
 app.include_router(financiero_router, prefix="/api/financiero", tags=["Financiero"])
 
+# ---- Inteligencia avanzada (Fases 1-3): facets, drill-down, watchlists,
+# saved searches, fiscal-footprint, presupuesto nacional ----
+from features.intelligence_endpoints import register_intelligence_routes
+register_intelligence_routes(app)
+
 # ---- JWT Auth Endpoints ----
 
 from features.auth import (
@@ -824,7 +830,7 @@ async def chat_stream(
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/chat/orchestrator/stream")
@@ -872,7 +878,7 @@ async def orchestrator_stream(
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 # ========================================================================== #
@@ -946,6 +952,7 @@ async def create_orchestrator_job(req: ChatJobRequest):
             file_context=file_context,
             filters=filters,
             thinking=req.thinking,
+            user_id=req.user_id,
         ),
         name=f"chat_job:{job_id}",
     )
@@ -979,7 +986,7 @@ async def stream_orchestrator_job(
         async for evt in chat_runner.read_stream(job_id, last_event_id=effective_last_id):
             yield {"id": evt["id"], "event": evt["event"], "data": evt["data"]}
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/chat/orchestrator/jobs/{job_id}")
@@ -997,6 +1004,61 @@ async def get_orchestrator_job(job_id: str):
         "created_at": doc["created_at"].isoformat() if doc.get("created_at") else None,
         "finished_at": doc["finished_at"].isoformat() if doc.get("finished_at") else None,
     })
+
+
+# ---- Chat feedback (§4.1) ----
+
+
+class ChatFeedbackRequest(BaseModel):
+    job_id: str
+    user_id: str = "default"
+    rating: str  # "up" | "down"
+    comment: str | None = None
+
+
+@app.post("/api/chat/feedback")
+async def post_chat_feedback(req: ChatFeedbackRequest):
+    """Registra rating 👍/👎 sobre un chat job. Idempotente por (job_id, user_id):
+    el usuario puede cambiar de 👎 a 👍 o actualizar el comentario.
+
+    Persistido en colección `chat_feedback`. Sin Mongo, devuelve 503 (no JSON
+    fallback — feedback sin telemetría agregable no aporta).
+    """
+    if req.rating not in {"up", "down"}:
+        raise HTTPException(400, "rating debe ser 'up' o 'down'")
+
+    db = _get_db()
+    if db is None:
+        raise HTTPException(503, "Feedback no disponible: Mongo offline")
+
+    # Validar que el job existe (evita basura). No requerimos status=done por
+    # si el usuario quiere reportar que algo se está atascando.
+    job = await chat_jobs.get_job(req.job_id)
+    if not job:
+        raise HTTPException(404, "job no encontrado")
+
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    composite_id = f"{req.user_id}__{req.job_id}"
+    await db["chat_feedback"].update_one(
+        {"_id": composite_id},
+        {
+            "$set": {
+                "job_id": req.job_id,
+                "user_id": req.user_id,
+                "rating": req.rating,
+                "comment": (req.comment or "")[:1000],
+                "updated_at": now,
+                # Snapshot mínimo del job para queries agregadas sin join.
+                "job_status": job.get("status"),
+                "job_latency_ms": (job.get("stats") or {}).get("latency_ms"),
+                "job_loop_prevention_count": (job.get("stats") or {}).get("loop_prevention_count"),
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+    )
+    return JSONResponse(content={"ok": True})
 
 
 # ---- File Upload API ----
@@ -1176,7 +1238,7 @@ async def astrology_stream(
         async def error_gen():
             yield {"event": "error", "data": "El sistema astrologico no esta disponible. Reinicie el servidor."}
             yield {"event": "done", "data": "[DONE]"}
-        return EventSourceResponse(error_gen())
+        return StreamingSSE(error_gen())
 
     async def event_generator():
         try:
@@ -1191,7 +1253,7 @@ async def astrology_stream(
             yield {"event": "error", "data": f"Error en consulta astrologica: {str(e)}"}
         yield {"event": "done", "data": "[DONE]"}
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 # ---- Astrology: birth profile, natal chart SVG, day at a glance ----
@@ -1254,8 +1316,11 @@ async def api_delete_birth_profile_default(
     subject_id: str | None = Query(None),
 ):
     from core.astrology_storage import delete_birth_profile
-    ok = await delete_birth_profile(user_id, subject_id or "self")
-    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+    res = await delete_birth_profile(user_id, subject_id or "self")
+    return JSONResponse(content={
+        "status": "ok" if res["deleted"] else "not_found",
+        "rebound_self_to": res.get("rebound_self_to"),
+    })
 
 
 # ─────── Multi-subject endpoints ───────
@@ -1277,7 +1342,9 @@ async def api_create_birth_profile(req: AstroBirthProfileRequest):
     profile = req.model_dump(exclude_none=True)
     sid = profile.pop("subject_id", None)
     if not sid:
-        # primer sujeto del usuario es "self" por convención
+        # primer sujeto del usuario es "self" por convención.
+        # get_birth_profile auto-migra docs legacy con _id==user_id al schema nuevo,
+        # así el chequeo cubre tanto perfiles viejos como nuevos sin colisionar.
         existing_self = await get_birth_profile(req.user_id, "self")
         sid = "self" if not existing_self else new_subject_id()
     profile.setdefault("relationship", "self" if sid == "self" else "other")
@@ -1308,10 +1375,36 @@ async def api_update_birth_profile(subject_id: str, req: AstroBirthProfileReques
 async def api_delete_birth_profile_by_id(
     subject_id: str,
     user_id: str = Query(...),
+    cascade_conversations: bool = Query(False),
 ):
+    """Elimina un sujeto. Si era `self` y hay otros perfiles, el más antiguo se
+    promueve a self automáticamente (ver `delete_birth_profile`).
+
+    Cuando `cascade_conversations=true`, también borra las conversaciones del
+    Oráculo astrológico que tengan este `subject_id` en su metadata.
+    """
     from core.astrology_storage import delete_birth_profile
-    ok = await delete_birth_profile(user_id, subject_id)
-    return JSONResponse(content={"status": "ok" if ok else "not_found"})
+    res = await delete_birth_profile(user_id, subject_id)
+
+    cascade_deleted = 0
+    if cascade_conversations and res["deleted"]:
+        db = _get_db()
+        if db is not None:
+            try:
+                r = await db["conversations"].delete_many({
+                    "agent_id": "astrology_orchestrator",
+                    "user_id": user_id,
+                    "metadata.subject_id": subject_id,
+                })
+                cascade_deleted = r.deleted_count
+            except Exception as e:
+                logger.warning(f"[Astro] cascade_conversations falló: {e}")
+
+    return JSONResponse(content={
+        "status": "ok" if res["deleted"] else "not_found",
+        "rebound_self_to": res.get("rebound_self_to"),
+        "cascaded_conversations": cascade_deleted,
+    })
 
 
 @app.get("/api/astrology/charts/natal/svg")
@@ -1448,6 +1541,314 @@ async def api_astro_today(
     return JSONResponse(content=horoscope)
 
 
+@app.get("/api/astrology/today/stream")
+async def api_astro_today_stream(
+    user_id: str = Query(...),
+    subject_id: str | None = Query(None),
+    force: bool = Query(False),
+):
+    """Variante SSE de `today`: emite la frase token-por-token + bullets como
+    se van generando, en lugar de devolver el JSON completo de un solo golpe.
+
+    Eventos:
+        - `transits`  → array de tránsitos vigentes (rápido, determinista)
+        - `phrase_token` → fragmento de la frase principal (streaming live)
+        - `phrase_done`  → marca el fin de la frase
+        - `do_item`   → un bullet de la lista "Hoy sí" (texto plano)
+        - `dont_item` → un bullet de la lista "Hoy no"
+        - `final`     → JSON canónico completo (= mismo shape que /today JSON)
+        - `done`      → fin del stream
+        - `error`     → si algo falló (con mensaje legible)
+
+    Cache hit: si ya hay horóscopo cacheado del día y `force=false`, emite
+    directamente `final` + `done` (sin llamar al LLM). Pasar `force=true` desde
+    el botón refresh invalida el cache y regenera.
+    """
+    from datetime import date
+    from core.astrology_storage import get_birth_profile, get_daily_horoscope, save_daily_horoscope
+    from core.astrology_tools import calculate_transits
+
+    today_str = date.today().isoformat()
+    profile = await get_birth_profile(user_id, subject_id)
+    if not profile:
+        async def err_gen():
+            yield {"event": "error", "data": "birth_profile_required"}
+            yield {"event": "done", "data": "[DONE]"}
+        return StreamingSSE(err_gen())
+
+    sid_effective = profile.get("subject_id") or subject_id or "self"
+
+    async def event_generator():
+        # 1) Cache hit: emitir el final ya cacheado y salir.
+        if not force:
+            cached = await get_daily_horoscope(user_id, today_str, subject_id=sid_effective)
+            if cached:
+                yield {"event": "transits", "data": json.dumps(cached.get("transits") or [])}
+                yield {"event": "phrase_token", "data": cached.get("text_short", "")}
+                yield {"event": "phrase_done", "data": ""}
+                for item in cached.get("do") or []:
+                    yield {"event": "do_item", "data": item}
+                for item in cached.get("dont") or []:
+                    yield {"event": "dont_item", "data": item}
+                yield {"event": "final", "data": json.dumps(cached)}
+                yield {"event": "done", "data": "[DONE]"}
+                return
+
+        # 2) Tránsitos (rápido, antes del LLM)
+        transit_aspects_top: list[dict] = []
+        transit_summary = ""
+        try:
+            transits_json_str = await calculate_transits(
+                natal_date=profile["birth_date"],
+                natal_time=profile["birth_time"],
+                natal_city=profile.get("birth_place", ""),
+                transit_date=today_str,
+                lat=profile["lat"],
+                lng=profile["lng"],
+                tz_str=profile["tz_str"],
+            )
+            transits_data = json.loads(transits_json_str)
+            aspects = transits_data.get("transit_aspects", []) or []
+            transit_aspects_top = sorted(aspects, key=lambda a: a.get("orbit", 99))[:5]
+            if transit_aspects_top:
+                transit_summary = "; ".join(
+                    f"{a['transit_planet']} {a['aspect']} {a['natal_planet']}"
+                    for a in transit_aspects_top
+                )
+        except Exception as e:
+            logger.warning(f"[Astro stream] Cálculo tránsitos falló: {e}")
+
+        yield {"event": "transits", "data": json.dumps(transit_aspects_top)}
+
+        # 3) Pedirle a Helios la frase + bullets en formato delimitado por
+        # líneas — más fácil de parsear progresivamente que un JSON estricto.
+        # Al final reconstruimos el JSON canónico para guardar en cache.
+        if not (astrology_orchestrator and astrology_orchestrator.get_agent("helios")):
+            # Fallback sin LLM: emitir defaults para que la UI no se quede vacía.
+            phrase_default = "Hoy es un buen día para escuchar lo que la luna te susurra."
+            do_default = ["Pausa antes de responder", "Cuida tu energía", "Una conversación honesta"]
+            dont_default = ["Decisiones impulsivas", "Comparaciones inútiles", "Hablar por hablar"]
+            yield {"event": "phrase_token", "data": phrase_default}
+            yield {"event": "phrase_done", "data": ""}
+            for item in do_default:
+                yield {"event": "do_item", "data": item}
+            for item in dont_default:
+                yield {"event": "dont_item", "data": item}
+            horoscope = {
+                "user_id": user_id, "subject_id": sid_effective, "day": today_str,
+                "text_short": phrase_default, "do": do_default, "dont": dont_default,
+                "transits": transit_aspects_top,
+            }
+            await save_daily_horoscope(user_id, today_str, horoscope, subject_id=sid_effective)
+            yield {"event": "final", "data": json.dumps(horoscope)}
+            yield {"event": "done", "data": "[DONE]"}
+            return
+
+        prompt = (
+            f"Eres Helios. Genera el 'Día de un vistazo' del {today_str} "
+            f"para una persona con este perfil natal:\n"
+            f"- Fecha nacimiento: {profile['birth_date']} {profile['birth_time']}\n"
+            f"- Lugar: {profile.get('birth_place', '')}\n"
+            f"- Tránsitos vigentes hoy: {transit_summary or 'sin aspectos exactos'}\n\n"
+            "FORMATO DE SALIDA (estricto, líneas delimitadas — sin JSON, sin "
+            "explicaciones extra, sin encabezados markdown):\n"
+            "FRASE: <frase punzante de máx 90 chars>\n"
+            "---\n"
+            "SI:\n"
+            "- <acción concreta 1>\n"
+            "- <acción concreta 2>\n"
+            "- <acción concreta 3>\n"
+            "---\n"
+            "NO:\n"
+            "- <acción a evitar 1>\n"
+            "- <acción a evitar 2>\n"
+            "- <acción a evitar 3>\n"
+            "Sin emojis. Tono directo, calmo, basado en los tránsitos."
+        )
+
+        # Parser de estado por línea sobre el stream de tokens del agente.
+        phase = "preamble"   # preamble | frase | si | no | done
+        line_buf = ""
+        full_buf = ""
+        do_items: list[str] = []
+        dont_items: list[str] = []
+        phrase_buf = ""
+        phrase_done_emitted = False
+
+        def _strip_prefix(line: str) -> str:
+            l = line.strip()
+            if l.startswith("FRASE:"):
+                return l[6:].strip()
+            return l
+
+        def _is_separator(line: str) -> bool:
+            return line.strip() == "---"
+
+        def _is_section_header(line: str) -> tuple[bool, str | None]:
+            l = line.strip().lower().rstrip(":")
+            if l in ("si", "sí", "hoy si", "hoy sí"):
+                return True, "si"
+            if l in ("no", "hoy no"):
+                return True, "no"
+            return False, None
+
+        async def _process_line(line: str):
+            """Procesa una línea ya completa (sin el \\n final). Yields events."""
+            nonlocal phase, phrase_done_emitted
+            if _is_separator(line):
+                if phase == "frase" and not phrase_done_emitted:
+                    yield {"event": "phrase_done", "data": ""}
+                    phrase_done_emitted = True
+                # Tras un separador no sabemos qué viene aún; mantenemos fase
+                # transitoria hasta ver el header SI/NO.
+                phase = "between"
+                return
+            is_header, header_kind = _is_section_header(line)
+            if is_header:
+                if phase == "frase" and not phrase_done_emitted:
+                    yield {"event": "phrase_done", "data": ""}
+                    phrase_done_emitted = True
+                phase = header_kind
+                return
+            if line.strip().upper().startswith("FRASE:"):
+                if phase == "preamble":
+                    phase = "frase"
+                # El contenido tras "FRASE:" se trata como tokens iniciales.
+                content = _strip_prefix(line)
+                if content:
+                    yield {"event": "phrase_token", "data": content}
+                return
+            stripped = line.strip()
+            if phase in ("si", "no") and stripped.startswith(("-", "*", "•")):
+                item = stripped.lstrip("-*• \t").strip()
+                if item:
+                    if phase == "si":
+                        do_items.append(item)
+                        yield {"event": "do_item", "data": item}
+                    else:
+                        dont_items.append(item)
+                        yield {"event": "dont_item", "data": item}
+                return
+            # Línea libre en fase "frase" → contenido más de la frase
+            if phase == "frase" and stripped:
+                yield {"event": "phrase_token", "data": stripped + " "}
+
+        try:
+            async for evt in astrology_orchestrator.run_agent_stream(
+                agent_id="helios",
+                user_message=prompt,
+                history=[],
+            ):
+                if evt.get("event") != "token":
+                    continue
+                token = evt.get("data") or ""
+                full_buf += token
+                # Detectar si la primera fase activa la frase: cuando aparezca
+                # "FRASE:" en el buffer y aún no hayamos arrancado, marcamos fase.
+                if phase == "preamble":
+                    upper_buf = full_buf.upper()
+                    if "FRASE:" in upper_buf:
+                        # Skip everything before FRASE (puede haber comillas o markdown del LLM)
+                        idx = upper_buf.index("FRASE:")
+                        # Tirar todo lo previo a FRASE
+                        full_buf = full_buf[idx:]
+                        line_buf = ""
+                        phase = "frase"
+                        # Lo siguiente al "FRASE:" lo procesamos
+                        token = full_buf[6:]
+                        full_buf = "FRASE:" + token
+                        # Procesar el contenido del prefijo como token de frase
+                        if token:
+                            yield {"event": "phrase_token", "data": token}
+                            phrase_buf += token
+                        line_buf = token
+                        continue
+
+                line_buf += token
+                # Si estamos en frase y no hay nueva línea aún, emitir live.
+                if phase == "frase" and "\n" not in token:
+                    yield {"event": "phrase_token", "data": token}
+                    phrase_buf += token
+                # Cuando aparece newline, dividir y procesar líneas completas.
+                if "\n" in line_buf:
+                    parts = line_buf.split("\n")
+                    line_buf = parts[-1]
+                    for completed in parts[:-1]:
+                        # En fase frase, el contenido ya se emitió como tokens —
+                        # solo verificamos transiciones (separator / header).
+                        if phase == "frase":
+                            if _is_separator(completed):
+                                if not phrase_done_emitted:
+                                    yield {"event": "phrase_done", "data": ""}
+                                    phrase_done_emitted = True
+                                phase = "between"
+                                continue
+                            is_h, h_kind = _is_section_header(completed)
+                            if is_h:
+                                if not phrase_done_emitted:
+                                    yield {"event": "phrase_done", "data": ""}
+                                    phrase_done_emitted = True
+                                phase = h_kind
+                                continue
+                            # frase multilínea — ya emitido como token, nada más
+                            continue
+                        async for ev in _process_line(completed):
+                            yield ev
+            # Después del stream procesar lo que quedó en line_buf
+            if line_buf.strip():
+                async for ev in _process_line(line_buf):
+                    yield ev
+        except Exception as e:
+            logger.error(f"[Astro stream] Error en Helios stream: {e}", exc_info=True)
+            yield {"event": "error", "data": f"Error generando horóscopo: {str(e)[:200]}"}
+            return
+
+        # Fallback: si el parser no extrajo todo (LLM no respetó formato),
+        # intentar regex sobre el buffer completo. Mejor un horóscopo
+        # imperfecto que pantalla en blanco.
+        if not phrase_buf:
+            import re as _re
+            m = _re.search(r"FRASE:\s*(.+)", full_buf)
+            if m:
+                phrase_buf = m.group(1).strip()[:200]
+        # Reconstruir la frase a partir del full_buf si el parser no la guardó
+        # (siempre la guardamos de los tokens, pero defensivo).
+        if not phrase_buf and full_buf:
+            for line in full_buf.split("\n"):
+                if line.strip().upper().startswith("FRASE:"):
+                    phrase_buf = line.strip()[6:].strip()[:200]
+                    break
+
+        if not phrase_done_emitted:
+            yield {"event": "phrase_done", "data": ""}
+
+        if not phrase_buf:
+            phrase_buf = "Hoy es un buen día para escuchar lo que la luna te susurra."
+        if not do_items:
+            do_items = ["Pausa antes de responder", "Cuida tu energía", "Una conversación honesta"]
+        if not dont_items:
+            dont_items = ["Decisiones impulsivas", "Comparaciones inútiles", "Hablar por hablar"]
+
+        horoscope = {
+            "user_id": user_id,
+            "subject_id": sid_effective,
+            "day": today_str,
+            "text_short": phrase_buf[:200],
+            "do": do_items[:5],
+            "dont": dont_items[:5],
+            "transits": transit_aspects_top,
+        }
+        try:
+            await save_daily_horoscope(user_id, today_str, horoscope, subject_id=sid_effective)
+        except Exception as e:
+            logger.warning(f"[Astro stream] save_daily_horoscope falló: {e}")
+
+        yield {"event": "final", "data": json.dumps(horoscope)}
+        yield {"event": "done", "data": "[DONE]"}
+
+    return StreamingSSE(event_generator())
+
+
 @app.get("/api/health/search")
 async def api_health_search():
     """Estado de los providers de búsqueda web (circuit breakers + cache)."""
@@ -1552,7 +1953,7 @@ async def whatsapp_alerts_stream():
             if queue in alert_subscribers:
                 alert_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/whatsapp/inbound")
@@ -1572,7 +1973,7 @@ async def whatsapp_inbound_stream():
             if queue in inbound_subscribers:
                 inbound_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/whatsapp/monitor/{group_jid:path}")
@@ -1949,7 +2350,7 @@ async def social_comments_stream():
             if queue in social_media_subscribers:
                 social_media_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/social/sentiment")
@@ -2488,8 +2889,8 @@ async def social_top_influencers(
 
     author_stats: dict[str, dict] = {}
     for c in comments:
-        author = c.get("author", "?")
-        if author in ("?", "desconocido", ""):
+        author = (c.get("author") or "?").strip()
+        if author.lower() in ("?", "desconocido", "unknown", ""):
             continue
         if author not in author_stats:
             author_stats[author] = {
@@ -3057,6 +3458,59 @@ async def social_interviews_backfill_raw_status():
     return JSONResponse(content=state)
 
 
+# ---- Candidate Profile Analyzer (cross-interviews per candidate) ----
+
+# Tasks en vuelo, mismo patrón que `_active_chat_jobs`. El cliente puede
+# polleear el endpoint de status mientras corre.
+_active_candidate_profile_tasks: set[asyncio.Task] = set()
+
+
+class CandidateProfileRequest(BaseModel):
+    candidate_id: str
+    candidate_label: str | None = None
+
+
+@app.post("/api/social/interviews/candidate-analysis")
+async def social_interviews_candidate_analysis(req: CandidateProfileRequest):
+    """Lanza la generación del perfil agregado de un candidato.
+
+    El job corre en background; el cliente debe poll-ear
+    GET /api/social/interviews/candidate-analysis/{candidate_id} para ver el
+    resultado (200 con perfil cuando done; 202 con `running` mientras corre).
+    """
+    from features.candidate_profile_analyzer import analyze_candidate, get_in_flight
+
+    cur = get_in_flight(req.candidate_id)
+    if cur and cur.get("running"):
+        return JSONResponse(content={"status": "already_running", **cur}, status_code=202)
+
+    async def runner():
+        try:
+            await analyze_candidate(req.candidate_id, req.candidate_label)
+        except Exception as e:  # pragma: no cover — logged inside
+            logger.error(f"[CandidateProfile] background task falló: {e}")
+
+    task = asyncio.create_task(runner(), name=f"candidate_profile:{req.candidate_id}")
+    _active_candidate_profile_tasks.add(task)
+    task.add_done_callback(_active_candidate_profile_tasks.discard)
+
+    return JSONResponse(
+        content={"status": "queued", "candidate_id": req.candidate_id},
+        status_code=202,
+    )
+
+
+@app.get("/api/social/interviews/candidate-analysis/{candidate_id}")
+async def social_interviews_candidate_analysis_get(candidate_id: str):
+    """Devuelve el perfil cacheado del candidato + estado del job in-flight."""
+    from features.candidate_profile_analyzer import get_candidate_profile, get_in_flight
+
+    profile = await get_candidate_profile(candidate_id)
+    in_flight = get_in_flight(candidate_id)
+    payload = {"profile": profile, "in_flight": in_flight}
+    return JSONResponse(content=payload)
+
+
 # ---- Electoral Nowcasting (Daily Prediction) ----
 
 
@@ -3260,7 +3714,7 @@ async def social_pending_stream():
             if queue in pending_response_subscribers:
                 pending_response_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.post("/api/social/approve/{response_id}")
@@ -3568,7 +4022,7 @@ async def orchestrator_stream():
             if queue in telemetry_subscribers:
                 telemetry_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/orchestrator/stats")
@@ -3838,7 +4292,7 @@ async def monitor_items_stream():
             if queue in monitor_item_subscribers:
                 monitor_item_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/monitor/alerts")
@@ -3866,7 +4320,7 @@ async def monitor_alerts_stream():
             if queue in monitor_alert_subscribers:
                 monitor_alert_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 # ---- Legal API ----
@@ -3971,7 +4425,7 @@ async def legal_alerts_stream():
             if queue in legal_alert_subscribers:
                 legal_alert_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 # ---- Fiscal API ----
@@ -4015,7 +4469,7 @@ async def fiscal_contracts_stream():
             if queue in fiscal_contract_subscribers:
                 fiscal_contract_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/fiscal/alerts")
@@ -4049,7 +4503,7 @@ async def fiscal_alerts_stream():
             if queue in fiscal_alert_subscribers:
                 fiscal_alert_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/fiscal/contractor/{nit}")
@@ -4369,7 +4823,9 @@ class VideoGenerateRequest(BaseModel):
 
 @app.post("/api/video/generate")
 async def video_generate_endpoint(req: VideoGenerateRequest):
-    brief = get_video_brief_by_id(req.brief_id)
+    # Usar versión async — la sync tiene un bug (line ~174 video_storage.py)
+    # que cae al JSON file desactualizado cuando el event loop está corriendo.
+    brief = await get_video_brief_by_id_async(req.brief_id)
     if not brief:
         raise HTTPException(status_code=404, detail="Brief no encontrado")
     if brief.get("status") != "approved":
@@ -4427,7 +4883,7 @@ async def video_generation_stream():
             if queue in video_gen_subscribers:
                 video_gen_subscribers.remove(queue)
 
-    return EventSourceResponse(event_generator())
+    return StreamingSSE(event_generator())
 
 
 @app.get("/api/video/generation/{task_id}/status")
@@ -4687,7 +5143,7 @@ async def video_add_feedback(brief_id: str, req: ScriptFeedbackRequest):
 @app.post("/api/video/briefs/{brief_id}/upload-reference")
 async def video_upload_reference(brief_id: str, file: UploadFile = File(...)):
     """Sube una imagen de referencia para un brief."""
-    brief = get_video_brief_by_id(brief_id)
+    brief = await get_video_brief_by_id_async(brief_id)
     if not brief:
         raise HTTPException(status_code=404, detail="Brief no encontrado")
 
@@ -4915,7 +5371,7 @@ async def _collect_alerts(
 
 @app.get("/api/alerts")
 async def api_get_alerts(
-    limit: int = Query(200, ge=1, le=5000),
+    limit: int = Query(200, ge=1, le=50000),
     offset: int = Query(0, ge=0, le=100000),
     candidate: str = Query("all", description="slug de candidato o 'all'"),
     category: str = Query("all", description="system|legal|fiscal|monitor|all"),
@@ -5292,12 +5748,16 @@ async def api_save_conversation(agent_id: str, request: Request):
     raw_user = data.get("user_id") or "default"
     if raw_user in ("undefined", "null", ""):
         raw_user = "default"
+    metadata = data.get("metadata")
+    if metadata is not None and not isinstance(metadata, dict):
+        metadata = None
     conv_id = await save_conversation(
         agent_id,
         data.get("messages", []),
         data.get("title", ""),
         user_id=raw_user,
         conv_id=data.get("conv_id"),
+        metadata=metadata,
     )
     return JSONResponse(content={"id": conv_id})
 

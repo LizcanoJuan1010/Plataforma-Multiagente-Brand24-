@@ -2233,6 +2233,27 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
         },
     },
+    "rag_search_interviews": {
+        "type": "function",
+        "function": {
+            "name": "rag_search_interviews",
+            "description": (
+                "Busca entrevistas de YouTube ya analizadas para uno o todos los candidatos. "
+                "Retorna posiciones politicas, promesas, ataques a oponentes, contradicciones, "
+                "tono y nivel de agresividad. Usa esta tool cuando el usuario pregunte por lo "
+                "que un candidato ha dicho, prometido o atacado en entrevistas."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "candidate": {"type": "string", "description": "Slug del candidato (ej: 'paloma_valencia', 'ivan_cepeda', 'miguel_uribe'). Vacio = todos.", "default": ""},
+                    "query": {"type": "string", "description": "Palabras clave a buscar dentro del contenido de las entrevistas (opcional)", "default": ""},
+                    "limit": {"type": "integer", "description": "Maximo de entrevistas (default: 5)", "default": 5},
+                },
+                "required": [],
+            },
+        },
+    },
 }
 
 # Mapeo: nombre de "servidor" MCP -> herramientas que contiene
@@ -2302,6 +2323,7 @@ SERVER_TOOLS: dict[str, list[str]] = {
         "rag_search_news", "rag_search_social", "rag_get_briefs",
         "rag_search_profiles", "rag_get_dashboard_summary",
         "rag_search_alerts", "rag_search_legal_fiscal",
+        "rag_search_interviews",
     ],
 }
 
@@ -4918,6 +4940,7 @@ try:
         rag_get_dashboard_summary as _rag_get_dashboard_summary_fn,
         rag_search_alerts as _rag_search_alerts_fn,
         rag_search_legal_fiscal as _rag_search_legal_fiscal_fn,
+        rag_search_interviews as _rag_search_interviews_fn,
     )
 except ImportError:
     _rag_search_news_fn = None
@@ -4927,6 +4950,7 @@ except ImportError:
     _rag_get_dashboard_summary_fn = None
     _rag_search_alerts_fn = None
     _rag_search_legal_fiscal_fn = None
+    _rag_search_interviews_fn = None
 
 
 async def _rag_search_news(arguments: dict) -> str:
@@ -4969,6 +4993,12 @@ async def _rag_search_legal_fiscal(arguments: dict) -> str:
     if _rag_search_legal_fiscal_fn is None:
         return "Error: modulo RAG no disponible."
     return await _rag_search_legal_fiscal_fn(**arguments)
+
+
+async def _rag_search_interviews(arguments: dict) -> str:
+    if _rag_search_interviews_fn is None:
+        return "Error: modulo RAG no disponible."
+    return await _rag_search_interviews_fn(**arguments)
 
 
 # ---- Image & Video Generation ----
@@ -5228,6 +5258,7 @@ _TOOL_DISPATCH = {
     "rag_get_dashboard_summary": _rag_get_dashboard_summary,
     "rag_search_alerts": _rag_search_alerts,
     "rag_search_legal_fiscal": _rag_search_legal_fiscal,
+    "rag_search_interviews": _rag_search_interviews,
 }
 
 # Tools that receive agent_id as second parameter

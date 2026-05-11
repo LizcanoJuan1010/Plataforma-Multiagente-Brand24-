@@ -422,10 +422,33 @@ async def _poll_request(client: httpx.AsyncClient, request_id: str, on_progress:
             return status_data
 
         if status == "failed":
-            raise Exception(f"Higgsfield fallo al generar {asset_type}: {status_data.get('error', 'Error desconocido')}")
+            # Loggear el response COMPLETO antes de levantar la excepción —
+            # Higgsfield a veces pone el motivo en `error_message`, `error.code`,
+            # `error.message`, o un campo top-level. Sin esto, el operador solo
+            # veía "Generation failed" sin pista del motivo (quota, NSFW de
+            # imagen base, prompt rechazado, etc.).
+            err_obj = status_data.get("error")
+            err_code = ""
+            err_msg = ""
+            if isinstance(err_obj, dict):
+                err_code = str(err_obj.get("code") or "")
+                err_msg = str(err_obj.get("message") or err_obj.get("detail") or "")
+            elif isinstance(err_obj, str):
+                err_msg = err_obj
+            err_msg = err_msg or status_data.get("error_message") or status_data.get("detail") or "sin detalle"
+            logger.error(
+                "[Higgsfield] %s FAILED — request_id=%s code=%s msg=%s full=%s",
+                asset_type, request_id, err_code, err_msg[:300], json.dumps(status_data)[:800],
+            )
+            raise Exception(
+                f"Higgsfield falló al generar {asset_type}: "
+                f"{err_code + ' — ' if err_code else ''}{err_msg}"
+            )
         if status == "nsfw":
+            logger.warning("[Higgsfield] %s NSFW — request_id=%s data=%s", asset_type, request_id, json.dumps(status_data)[:400])
             raise Exception(f"Contenido marcado como NSFW por Higgsfield al generar {asset_type}")
         if status == "cancelled":
+            logger.warning("[Higgsfield] %s CANCELLED — request_id=%s", asset_type, request_id)
             raise Exception(f"Generacion de {asset_type} cancelada")
 
         if on_progress and poll_count % 2 == 0:
@@ -434,6 +457,7 @@ async def _poll_request(client: httpx.AsyncClient, request_id: str, on_progress:
         await asyncio.sleep(poll_interval)
         elapsed += poll_interval
 
+    logger.error("[Higgsfield] TIMEOUT %s tras %ss — request_id=%s", asset_type, max_wait, request_id)
     raise Exception(f"Timeout al generar {asset_type} despues de {max_wait}s")
 
 

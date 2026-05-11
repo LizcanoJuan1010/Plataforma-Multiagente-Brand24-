@@ -6,6 +6,7 @@ Corre como background task, alimenta el panel MonitorPipeline del Centro Neural.
 import asyncio
 import hashlib
 import json
+import re
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -246,6 +247,18 @@ async def _save_item_async(item: dict) -> bool:
     h = item.get("content_hash") or _content_hash(item.get("title", ""), item.get("url", ""))
     item["content_hash"] = h
 
+    # entities[]: enriquecer en origen para que el filtro por candidato del
+    # dashboard NO dependa de regex post-hoc. Mismo patrón que _save_alert.
+    if not item.get("entities"):
+        try:
+            from features.entity_extractor import extract_candidates
+            item["entities"] = extract_candidates(
+                f"{item.get('title', '')} {item.get('summary', '')} "
+                f"{item.get('content', '')} {item.get('text', '')}"
+            )
+        except Exception:
+            item["entities"] = []
+
     with _seen_hashes_lock:
         if h in _seen_item_hashes:
             logger.debug(f"[Monitor] Item duplicado descartado: {item.get('title', '')[:60]}")
@@ -477,15 +490,36 @@ async def _collect_rss() -> list[dict]:
     except ImportError:
         return items
 
+    # Feeds validados vivos 2026-05-08. El Espectador, Blu Radio, Caracol TV/Radio,
+    # RCN Radio, W Radio NO publican RSS (verificado). Google News RSS bloquea el
+    # IP del VPS Oracle (503 + 0 entries) — usamos Bing News en _collect_web_search.
     RSS_FEEDS = [
+        # El Tiempo — 8 sub-feeds vivos
         "https://www.eltiempo.com/rss/politica.xml",
-        "https://www.semana.com/rss/nacion.xml",
-        "https://www.elespectador.com/rss/politica.xml",
-        "https://www.rcnradio.com/rss/politica.xml",
-        "https://www.bluradio.com/rss/politica.xml",
-        "https://www.wradio.com.co/rss/noticias.xml",
-        "https://news.google.com/rss/search?q=elecciones+colombia+2026&hl=es-419&gl=CO&ceid=CO:es-419",
-        "https://news.google.com/rss/search?q=candidatos+presidenciales+colombia&hl=es-419&gl=CO&ceid=CO:es-419",
+        "https://www.eltiempo.com/rss/politica_gobierno.xml",
+        "https://www.eltiempo.com/rss/politica_congreso.xml",
+        "https://www.eltiempo.com/rss/politica_partidos-politicos.xml",
+        "https://www.eltiempo.com/rss/elecciones-2026/senado-y-camara.xml",
+        "https://www.eltiempo.com/rss/justicia.xml",
+        "https://www.eltiempo.com/rss/colombia.xml",
+        "https://www.eltiempo.com/rss/opinion_editorial.xml",
+        # Semana — Arc Publishing
+        "https://www.semana.com/arc/outboundfeeds/rss/?outputType=xml",
+        "https://www.semana.com/arc/outboundfeeds/rss/category/nacion/?outputType=xml",
+        "https://www.semana.com/arc/outboundfeeds/rss/category/politica/?outputType=xml",
+        "https://www.semana.com/arc/outboundfeeds/rss/category/economia/?outputType=xml",
+        "https://www.semana.com/arc/outboundfeeds/rss/category/confidenciales/?outputType=xml",
+        # Regionales
+        "https://www.elcolombiano.com/rss/colombia",
+        "https://www.vanguardia.com/arc/outboundfeeds/rss/?outputType=xml",
+        "https://www.elheraldo.co/arc/outboundfeeds/rss/?outputType=xml",
+        # Análisis político
+        "https://www.lasillavacia.com/feed/",
+        "https://www.las2orillas.co/feed/",
+        "https://razonpublica.com/feed/",
+        # Internacional / economía
+        "https://www.infobae.com/arc/outboundfeeds/rss/category/colombia/?outputType=xml",
+        "https://www.portafolio.co/rss/economia.xml",
     ]
 
     loop = asyncio.get_running_loop()
@@ -531,92 +565,135 @@ async def _collect_rss() -> list[dict]:
     return items
 
 
-async def _collect_web_search() -> list[dict]:
-    """Busqueda web de noticias recientes sobre la campana.
+# Queries Bing News por candidato. Bing News RSS reemplaza a DDG/Google News
+# (DDG ratelimit, Google News bloquea VPS Oracle). Validado 2026-05-08:
+# 11-12 entries por query con titulares políticos frescos.
+_BING_NEWS_QUERIES: list[tuple[str, str]] = [
+    ('"Paloma Valencia" OR "PalomaValencia"',                   'paloma_valencia'),
+    ('"Iván Cepeda" OR "Ivan Cepeda Castro"',                   'ivan_cepeda'),
+    ('"Miguel Uribe" Colombia OR "Uribe Londoño"',              'miguel_uribe'),
+    ('"Sergio Fajardo" OR "Fajardo Valderrama"',                'sergio_fajardo'),
+    ('"Roy Barreras"',                                          'roy_barreras'),
+    ('"Claudia López" presidenta OR ClaudiaLopez',              'claudia_lopez'),
+    ('"Clara López Obregón" OR "Esperanza Democrática"',        'clara_lopez'),
+    ('"Abelardo de la Espriella" OR ABORESPRIELLA',             'abelardo_espriella'),
+    ('"Óscar Lizcano" OR "Lizcano Arango"',                     'oscar_lizcano'),
+    ('"Sondra Macollins"',                                      'sondra_macollins'),
+    ('"Raúl Botero" OR "Botero Jaramillo"',                     'raul_botero'),
+    ('"Felipe Córdoba" OR "Pipe Córdoba"',                      'pipe_cordoba'),
+    ('elecciones presidenciales Colombia 2026',                 'general'),
+    ('Centro Democrático candidato presidencial 2026',          'general'),
+    ('Pacto Histórico candidato presidencial 2026',             'general'),
+]
 
-    Usa el cliente multi-provider OSS (Google News RSS + Bing + Brave + DDG)
-    en clients/web_search_client.py. DDG sigue funcionando vía esa cadena
-    cuando vuelve, pero el camino primario es Google News RSS — más fresco
-    y estable desde el VPS.
+# Nombres completos (al menos uno DEBE aparecer) y contexto político (al menos
+# uno DEBE aparecer). El filtro previo era OR sobre términos sueltos como
+# "paloma" o "valencia" → dejaba pasar "Paloma Peruana" y "Turismo en Valencia".
+_NOMBRES_COMPLETOS = (
+    "paloma valencia", "iván cepeda", "ivan cepeda", "miguel uribe", "uribe londoño",
+    "sergio fajardo", "fajardo valderrama", "roy barreras", "barreras montealegre",
+    "claudia lópez", "claudia lopez", "claudialopez", "clara lópez", "clara lopez",
+    "lópez obregón", "lopez obregon", "abelardo de la espriella", "aboresriella",
+    "óscar lizcano", "oscar lizcano", "lizcano arango", "sondra macollins",
+    "raúl botero", "raul botero", "botero jaramillo", "felipe córdoba",
+    "felipe cordoba", "pipe córdoba", "pipe cordoba",
+)
+_CONTEXTO_POLITICO = (
+    "campañ", "candidat", "president", "elecci", "senado", "congreso", "partido",
+    "centro democrático", "centro democratico", "pacto histórico", "pacto historico",
+    "coalici", "consulta", "encuesta", "uribismo", "petrismo", "gobierno",
+    "ministr", "reforma", "petro", "duque", "votación", "votacion",
+)
+
+
+def _es_relevante_politico(title: str, body: str) -> bool:
+    """AND estricto: nombre completo de candidato + término político.
+
+    Mata el ruido tipo 'Paloma Peruana' / 'Turismo Valencia España' que el
+    filtro OR anterior dejaba pasar.
+    """
+    text = f"{title} {body}".lower()
+    if not any(n in text for n in _NOMBRES_COMPLETOS):
+        # Permitir items 'general' si traen 2+ términos políticos fuertes
+        strong = sum(1 for c in _CONTEXTO_POLITICO if c in text)
+        return strong >= 2 and ("colombia" in text or "bogotá" in text or "bogota" in text)
+    return any(c in text for c in _CONTEXTO_POLITICO)
+
+
+async def _bing_news_search(query: str, max_results: int = 15, timeout: float = 10.0) -> list[dict]:
+    """Bing News RSS — sin API key, sin ratelimit observado, sintaxis simple."""
+    from urllib.parse import quote_plus
+    import feedparser
+
+    url = f"https://www.bing.com/news/search?q={quote_plus(query)}&format=rss&setLang=es"
+    loop = asyncio.get_running_loop()
+    try:
+        feed = await asyncio.wait_for(
+            loop.run_in_executor(None, feedparser.parse, url),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(f"[Monitor] Bing News timeout: {query[:60]}")
+        return []
+    except Exception as e:
+        logger.warning(f"[Monitor] Bing News error '{query[:50]}': {e}")
+        return []
+    return list(feed.entries[:max_results])
+
+
+async def _collect_web_search() -> list[dict]:
+    """Busqueda web de noticias recientes sobre la campana via Bing News RSS.
+
+    Reemplaza el cliente DDG (ratelimit crónico) y Google News RSS
+    (Google bloquea el IP del VPS Oracle, retorna 0 entries). Bing News RSS
+    funciona estable desde 2026-05-08 con queries por candidato.
     """
     items = []
-    from clients.web_search_client import safe_ddg_news
-
-    # Filtro de relevancia: solo noticias que mencionan temas de campaña colombiana
-    RELEVANCE_TERMS = [
-        # Candidatos presidenciales 2026
-        "clara lopez", "lopez obregon", "esperanza democr",
-        "oscar lizcano", "lizcano", "coalicion familia",
-        "raul botero", "botero jaramillo", "romper el sistema",
-        "miguel uribe", "uribe londono", "democrata colombiano",
-        "sondra macollins", "macollins", "abogada de hierro",
-        "ivan cepeda", "cepeda castro", "pacto hist",
-        "abelardo", "espriella", "defensores de la patria",
-        "claudia lopez", "claudia imparables",
-        "paloma", "valencia", "centro democr",
-        "sergio fajardo", "fajardo", "dignidad compromiso",
-        "roy barreras", "barreras", "la fuerza partido",
-        "pipe cordoba", "felipe cordoba",
-        # Gobierno y temas
-        "petro", "uribe", "eleccion", "candidat", "president", "campana",
-        "colombia", "bogota", "senado", "congreso", "reform", "seguridad",
-        "corrupcion", "paz total", "encuesta presidencial",
-    ]
-
     now_utc = datetime.now(timezone.utc)
     max_age = timedelta(hours=24)
-    loop = asyncio.get_running_loop()
-    for keyword in SOCIAL_MEDIA_KEYWORDS[:12]:  # Ampliado para mayor cobertura de candidatos
+
+    for query, candidate_id in _BING_NEWS_QUERIES:
         try:
-            query = f'"{keyword}" Colombia 2026'
+            entries = await _bing_news_search(query, max_results=15)
+            for e in entries:
+                title = e.get("title", "") or ""
+                summary = e.get("summary", "") or e.get("description", "") or ""
+                # Quitar HTML básico (Bing devuelve <a href...>fragmento</a>)
+                summary = re.sub(r"<[^>]+>", "", summary).strip()
+                link = e.get("link", "") or ""
 
-            results = await safe_ddg_news(query, max_results=10, region="co-es", timelimit="d")
-            for r in results:
-                title = r.get("title", "")
-                # safe_search devuelve "snippet" no "body"; mantenemos compat con ambos
-                body = r.get("snippet") or r.get("body", "")
-                url = r.get("url") or r.get("href", "")
-                combined = f"{title} {body}".lower()
-
-                # Filtro: solo si menciona temas colombianos relevantes
-                if not any(term in combined for term in RELEVANCE_TERMS):
+                if not _es_relevante_politico(title, summary):
                     continue
 
-                # Parse publication date from DDG result
+                # Parse publication date
                 published_at = now_utc.isoformat()
-                ddg_date = r.get("date", "")
-                if ddg_date:
+                pub_parsed = e.get("published_parsed") or e.get("updated_parsed")
+                if pub_parsed:
                     try:
-                        pub_dt = datetime.fromisoformat(ddg_date.replace("Z", "+00:00"))
-                        if pub_dt.tzinfo is None:
-                            pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                        pub_dt = datetime.fromtimestamp(timegm(pub_parsed), tz=timezone.utc)
                         if (now_utc - pub_dt) > max_age:
-                            logger.debug(f"[Monitor] DDG item descartado por antiguo ({pub_dt.date()}): {title[:60]}")
                             continue
                         published_at = pub_dt.isoformat()
-                    except (ValueError, TypeError):
+                    except (ValueError, OSError, OverflowError):
                         pass
 
                 items.append({
                     "id": uuid.uuid4().hex[:12],
-                    "source": "web_search",
+                    "source": "bing_news",
                     "title": title,
-                    "text": body[:500],
-                    "url": url,
-                    "keyword": keyword,
+                    "text": summary[:500],
+                    "url": link,
+                    "keyword": candidate_id,
                     "collected_at": now_utc.isoformat(),
                     "published_at": published_at,
                     "analyzed": False,
-                    "content_hash": _content_hash(title, url),
+                    "content_hash": _content_hash(title, link),
                 })
         except Exception as e:
-            msg = str(e)
-            if "No results" in msg or "Ratelimit" in msg:
-                logger.debug(f"[Monitor] DDG sin resultados: {keyword}")
-            else:
-                logger.warning(f"[Monitor] Search error: {msg}")
-        await asyncio.sleep(3)  # Pausa entre queries DDG
+            logger.warning(f"[Monitor] Bing News fallo '{query[:50]}': {e}")
+        await asyncio.sleep(1)  # Espaciado entre queries Bing
 
+    logger.info(f"[Monitor] Bing News: {len(items)} items relevantes de {len(_BING_NEWS_QUERIES)} queries")
     return items
 
 
@@ -993,15 +1070,64 @@ def _save_content_from_analysis(response: str, items: list[dict], timestamp: str
 # ---- News → Sentiment Pipeline Bridge ----
 
 _DOMAIN_TO_SOURCE = {
-    "www.eltiempo.com": "eltiempo",
-    "www.semana.com": "semana",
-    "www.elespectador.com": "elespectador",
-    "www.rcnradio.com": "rcnradio",
-    "caracol.com.co": "caracol",
-    "news.google.com": "google_news",
-    "www.bluradio.com": "bluradio",
-    "www.wradio.com.co": "wradio",
+    "eltiempo.com": "El Tiempo",
+    "semana.com": "Semana",
+    "elespectador.com": "El Espectador",
+    "rcnradio.com": "RCN Radio",
+    "caracol.com.co": "Caracol",
+    "noticiascaracol.com": "Noticias Caracol",
+    "news.google.com": "Google News",
+    "bluradio.com": "Blu Radio",
+    "wradio.com.co": "W Radio",
+    "elcolombiano.com": "El Colombiano",
+    "vanguardia.com": "Vanguardia",
+    "elheraldo.co": "El Heraldo",
+    "lasillavacia.com": "La Silla Vacía",
+    "las2orillas.co": "Las 2 Orillas",
+    "razonpublica.com": "Razón Pública",
+    "infobae.com": "Infobae",
+    "portafolio.co": "Portafolio",
+    "pulzo.com": "Pulzo",
+    "elpais.com.co": "El País Cali",
+    "elnuevosiglo.com.co": "El Nuevo Siglo",
+    "colombiacheck.com": "Colombia Check",
+    "verdadabierta.com": "Verdad Abierta",
+    "cambiocolombia.com": "Cambio",
 }
+
+
+def _resolve_news_source(feed_domain: str, source_name: str) -> str:
+    """Resuelve un nombre legible de medio. Nunca devuelve 'unknown' si hay
+    cualquier pista de dominio: derivamos un slug a partir del netloc."""
+    # 1) Match directo (con o sin "www.")
+    if feed_domain:
+        d = feed_domain.lower().lstrip(".")
+        if d.startswith("www."):
+            d = d[4:]
+        if d in _DOMAIN_TO_SOURCE:
+            return _DOMAIN_TO_SOURCE[d]
+        # 2) Match parcial (cubre subdominios y prefijos como "rss.")
+        for known, label in _DOMAIN_TO_SOURCE.items():
+            if known in d or d.endswith("." + known):
+                return label
+    # 3) Buscar dentro del campo `source` libre
+    if source_name:
+        sn = source_name.lower()
+        for known, label in _DOMAIN_TO_SOURCE.items():
+            if known.split(".")[0] in sn:
+                return label
+    # 4) Fallback legible: tomar el dominio raíz si lo tenemos
+    if feed_domain:
+        d = feed_domain.lower().lstrip(".")
+        if d.startswith("www."):
+            d = d[4:]
+        # "eltiempo.com" -> "Eltiempo"
+        root = d.split(".")[0]
+        if root:
+            return root.capitalize()
+    if source_name:
+        return source_name.strip() or "Medio sin identificar"
+    return "Medio sin identificar"
 
 
 async def _feed_news_to_sentiment(items: list[dict]):
@@ -1011,16 +1137,7 @@ async def _feed_news_to_sentiment(items: list[dict]):
     for item in items:
         feed_domain = item.get("feed", "")
         source_name = item.get("source", "")
-        # Normalizar dominio a nombre de periodico
-        news_source = _DOMAIN_TO_SOURCE.get(feed_domain, "")
-        if not news_source and source_name:
-            # Intentar extraer de source (ej. "freshrss:eltiempo.com")
-            for domain, ns in _DOMAIN_TO_SOURCE.items():
-                if domain.replace("www.", "") in source_name.lower():
-                    news_source = ns
-                    break
-        if not news_source:
-            news_source = feed_domain or "unknown"
+        news_source = _resolve_news_source(feed_domain, source_name)
 
         comment = {
             "platform": "news",

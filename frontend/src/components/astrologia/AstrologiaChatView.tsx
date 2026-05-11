@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Send, Trash2, Sparkles } from "lucide-react";
+import { useState, useRef, useEffect, useCallback } from "react";
+import { Send, Trash2, Sparkles, Plus, Clock } from "lucide-react";
 import { MarkdownRenderer } from "../paloma-os/MarkdownRenderer";
-import type { AgentStep, ToolExecution } from "@/types/paloma-os";
+import type { AgentStep, ToolExecution, ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
 import { useFileUpload } from "@/hooks/useFileUpload";
+import { HistoryPanel } from "../paloma-os/HistoryPanel";
+import { getSSEBaseUrl } from "@/lib/sseUrl";
 import {
   FileAttachmentButton,
   FilePreviewList,
@@ -390,6 +392,9 @@ interface AstrologiaChatViewProps {
   userId?: string;
   // Multi-sujeto: el oráculo cargará el perfil natal del subject_id activo.
   subjectId?: string;
+  // Nombre del sujeto activo — se persiste en metadata de la conversación
+  // para que el HistoryPanel pueda mostrar a quién se analizó.
+  subjectName?: string;
   // pinAgent fuerza al orquestador a usar un agente específico (ej: "urania" en
   // la pestaña Carta natal). El backend lo recibe como query y lo prefija al
   // mensaje para que Hermes lo respete.
@@ -398,19 +403,34 @@ interface AstrologiaChatViewProps {
   // Oculta el diagrama de orquestación + suggested chips del estado vacío
   // (útil cuando el chat va embebido junto al SVG en la tab "Carta natal").
   compactEmptyState?: boolean;
+  // Cuando una conversación cargada del historial pertenece a otro sujeto, el
+  // chat puede pedir al padre que cambie el sujeto activo. Si no se pasa, el
+  // historial igual se carga pero el sujeto activo no cambia automáticamente.
+  onSelectSubject?: (subjectId: string) => void;
+  // Oculta los botones Plus/Clock del header — útil cuando el chat va embebido
+  // (ej. tab Carta natal) y el historial ya vive en otro lado.
+  hideHistoryControls?: boolean;
 }
+
+const ASTRO_AGENT_ID = "astrology_orchestrator";
 
 export function AstrologiaChatView({
   userId,
   subjectId,
+  subjectName,
   pinAgent,
   inputPlaceholder,
   compactEmptyState,
+  onSelectSubject,
+  hideHistoryControls,
 }: AstrologiaChatViewProps = {}) {
   const [inputText, setInputText] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
+  const savedRef = useRef(false);
 
   // Construimos el endpoint con los query params persistentes (subject_id, pin_agent).
   // Cambiar de sujeto fuerza el remount del hook por cambio de endpoint.
@@ -429,7 +449,88 @@ export function AstrologiaChatView({
     agentSteps,
     sendMessage,
     clearMessages,
+    setMessages,
   } = useOrchestratorChat({ endpoint: endpointAstro, userId });
+
+  // ── Auto-save conversation (mismo patrón que IntelChatView) ──
+  useEffect(() => {
+    if (isStreaming) { savedRef.current = false; return; }
+    const hasContent = messages.some((m) => m.role === "assistant" && m.content);
+    if (!hasContent || savedRef.current) return;
+    savedRef.current = true;
+    (async () => {
+      try {
+        const payload = messages.map((m) => ({
+          role: m.role, content: m.content,
+          agent_steps: m.agentSteps?.map((s) => ({
+            agent_id: s.agent_id, agent_name: s.agent_name,
+            agent_emoji: s.agent_emoji, task: s.task, response: s.response,
+          })) || null,
+        }));
+        const body: Record<string, unknown> = {
+          messages: payload,
+          user_id: userId || "default",
+          metadata: subjectId ? { subject_id: subjectId, subject_name: subjectName || "" } : undefined,
+        };
+        if (activeConvId) body.conv_id = activeConvId;
+        const res = await fetch(`${getSSEBaseUrl()}/api/conversations/${ASTRO_AGENT_ID}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) { const d = await res.json(); setActiveConvId(d.id); }
+      } catch { /* fail silently — el historial es best-effort */ }
+    })();
+  }, [isStreaming, messages, activeConvId, subjectId, subjectName, userId]);
+
+  // ── Load conversation ──
+  const loadConv = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`${getSSEBaseUrl()}/api/conversations/${ASTRO_AGENT_ID}/${id}?user_id=${encodeURIComponent(userId || "default")}`);
+      if (!res.ok) return;
+      const conv = await res.json();
+      if (!conv.messages?.length) return;
+      // Si la conv tiene metadata.subject_id distinto del activo, avisar al
+      // padre para que cambie el SubjectSwitcher.
+      const convSid = conv.metadata?.subject_id as string | undefined;
+      if (convSid && convSid !== subjectId && onSelectSubject) {
+        onSelectSubject(convSid);
+      }
+      type LoadedMsg = {
+        role: "user" | "assistant";
+        content: string;
+        agent_steps?: Array<{
+          agent_id: string; agent_name: string; agent_color?: string;
+          agent_emoji?: string; task?: string; response?: string;
+        }>;
+      };
+      const restored: ChatMessageType[] = (conv.messages as LoadedMsg[]).map((m) => ({
+        role: m.role,
+        content: m.content || "",
+        agentSteps: m.agent_steps?.map((s) => ({
+          agent_id: s.agent_id, agent_name: s.agent_name,
+          agent_color: s.agent_color || "#C084FC",
+          agent_emoji: s.agent_emoji || "🔮",
+          task: s.task || "", status: "completed" as const, tools: [],
+          response: s.response || "",
+        })),
+      }));
+      clearMessages();
+      setTimeout(() => {
+        setMessages(restored);
+        setActiveConvId(id);
+        savedRef.current = true;
+        setShowHistory(false);
+        userScrolledRef.current = false;
+      }, 50);
+    } catch { /* ignore */ }
+  }, [clearMessages, setMessages, subjectId, onSelectSubject, userId]);
+
+  const newConv = useCallback(() => {
+    clearMessages();
+    setActiveConvId(null);
+    savedRef.current = false;
+  }, [clearMessages]);
 
   const isThinkingGlobal = isStreaming && agentSteps.length === 0;
   const { message: globalCosmicMsg, fade: globalCosmicFade } = useCyclicMessage(COSMIC_MESSAGES, isThinkingGlobal, 2500);
@@ -493,14 +594,36 @@ export function AstrologiaChatView({
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1 shrink-0">
+          {!hideHistoryControls && messages.length > 0 && (
+            <button
+              onClick={newConv}
+              className="p-2 rounded-lg text-slate-500 hover:text-purple-300 hover:bg-purple-500/10 transition-colors"
+              title="Nueva conversación"
+            >
+              <Plus size={15} />
+            </button>
+          )}
+          {!hideHistoryControls && (
+            <button
+              onClick={() => setShowHistory((v) => !v)}
+              className={`p-2 rounded-lg transition-colors ${
+                showHistory
+                  ? "bg-purple-500/20 text-purple-300"
+                  : "text-slate-500 hover:text-white hover:bg-white/5"
+              }`}
+              title="Historial"
+            >
+              <Clock size={15} />
+            </button>
+          )}
           {messages.length > 0 && (
             <button
               onClick={clearMessages}
               className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
               title="Limpiar chat"
             >
-              <Trash2 size={16} />
+              <Trash2 size={15} />
             </button>
           )}
         </div>
@@ -650,6 +773,30 @@ export function AstrologiaChatView({
           </div>
         </div>
       </div>
+
+      {/* History panel — overlay absoluto al lado derecho */}
+      {showHistory && !hideHistoryControls && (
+        <HistoryPanel
+          onClose={() => setShowHistory(false)}
+          onLoadConversation={loadConv}
+          activeConversationId={activeConvId}
+          agentId={ASTRO_AGENT_ID}
+          userId={userId}
+          accentColor="purple"
+          filterBySubjectId={subjectId}
+          renderItemBadge={(conv) => {
+            const sn = (conv.metadata?.subject_name as string | undefined) || "";
+            const sid = conv.metadata?.subject_id as string | undefined;
+            if (!sn) return null;
+            const emoji = sid === "self" ? "✦" : "○";
+            return (
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-200 border border-purple-500/20">
+                {emoji} {sn}
+              </span>
+            );
+          }}
+        />
+      )}
     </DropZone>
   );
 }

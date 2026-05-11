@@ -91,21 +91,32 @@ async def mark_running(job_id: str) -> None:
     )
 
 
-async def mark_done(job_id: str, final_text: str) -> None:
+async def mark_done(
+    job_id: str,
+    final_text: str,
+    stats: dict[str, Any] | None = None,
+) -> None:
+    """Marca el job como done con final_text + stats opcionales (telemetría §4.2).
+
+    `stats` puede incluir: latency_ms, agents_used, tools_used, tools_error_count,
+    rounds, thinking, profile, final_chars. Se guardan como subdocumento `stats`
+    para no contaminar el schema raíz y permitir queries agregadas posteriores.
+    """
     db = get_db()
     if db is None:
         return
     now = datetime.now(timezone.utc)
+    update_fields: dict[str, Any] = {
+        "status": "done",
+        "final_text": final_text,
+        "finished_at": now,
+        "updated_at": now,
+    }
+    if stats:
+        update_fields["stats"] = stats
     await db[COLLECTION].update_one(
         {"job_id": job_id},
-        {
-            "$set": {
-                "status": "done",
-                "final_text": final_text,
-                "finished_at": now,
-                "updated_at": now,
-            }
-        },
+        {"$set": update_fields},
     )
 
 

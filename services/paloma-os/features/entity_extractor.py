@@ -27,7 +27,7 @@ CANDIDATE_PATTERNS: dict[str, list[str]] = {
     "paloma_valencia":    ["paloma valencia"],
     "sergio_fajardo":     ["sergio fajardo", "fajardo valderrama"],
     "roy_barreras":       ["roy barreras"],
-    "pipe_cordoba":       ["pipe cordoba", "felipe cordoba"],
+    "pipe_cordoba":       ["pipe cordoba", "felipe cordoba", "cordoba larrarte", "carlos felipe cordoba", "volvamos a confiar"],
 }
 
 

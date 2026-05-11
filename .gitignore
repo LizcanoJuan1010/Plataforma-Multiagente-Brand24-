@@ -73,6 +73,7 @@ services/paloma-os/legal_data/
 services/paloma-os/proactive_data/
 services/paloma-os/content_data/
 services/paloma-os/video_data/
+services/paloma-os/video_generated/
 services/paloma-os/crisis_data/
 services/paloma-os/calendar_data/
 services/paloma-os/strategy_data/

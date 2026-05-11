@@ -18,7 +18,8 @@ from logger import get_logger
 logger = get_logger("raw_interview_backfill")
 
 MIN_TRANSCRIPT_CHARS = 200
-SLEEP_BETWEEN_VIDEOS = 5  # segundos entre videos
+SLEEP_BETWEEN_VIDEOS = 0  # ya no se necesita gap manual: la concurrencia limita el rate
+CONCURRENCY = 4            # videos analizados simultaneamente; tunable via env si crece
 
 _backfill_state = {
     "running": False,
@@ -172,16 +173,23 @@ async def backfill_from_raw(
                 ordered.append(bucket.pop(0))
 
     candidates_seen: set[str] = set()
+    sem = asyncio.Semaphore(CONCURRENCY)
+    stop_flag = {"stop": False}
 
-    try:
-        for meta in ordered:
+    async def _process_one(meta: dict) -> None:
+        if stop_flag["stop"]:
+            return
+        cid = meta.get("candidate_id") or ""
+        vid = meta.get("video_id") or ""
+        if not cid or not vid:
+            return
+
+        async with sem:
+            if stop_flag["stop"]:
+                return
             if limit is not None and _backfill_state["processed"] >= limit:
-                break
-
-            cid = meta.get("candidate_id") or ""
-            vid = meta.get("video_id") or ""
-            if not cid or not vid:
-                continue
+                stop_flag["stop"] = True
+                return
 
             candidates_seen.add(cid)
             _backfill_state["last_candidate"] = cid
@@ -194,17 +202,16 @@ async def backfill_from_raw(
             )
             if existing:
                 _backfill_state["skipped_existing"] += 1
-                continue
+                return
 
-            # Cargar el doc completo solo cuando toca procesarlo
             raw = await db["interviews_youtube_raw"].find_one({"_id": meta["_id"]})
             if not raw:
-                continue
+                return
 
             transcript = raw.get("transcript") or ""
             if len(transcript) < MIN_TRANSCRIPT_CHARS:
                 _backfill_state["skipped_no_transcript"] += 1
-                continue
+                return
 
             video_info = _to_video_info(raw)
 
@@ -213,12 +220,10 @@ async def backfill_from_raw(
             except Exception as e:
                 _backfill_state["errors"] += 1
                 logger.error(f"[RawBackfill] Error analizando {cid}/{vid}: {e}", exc_info=True)
-                await asyncio.sleep(SLEEP_BETWEEN_VIDEOS)
-                continue
+                return
 
             if analysis:
                 _backfill_state["analyzed"] += 1
-                # Marcar el raw con resumen del analisis (no duplicar full doc)
                 try:
                     await db["interviews_youtube_raw"].update_one(
                         {"_id": raw["_id"]},
@@ -240,7 +245,11 @@ async def backfill_from_raw(
                 except Exception as e:
                     logger.warning(f"[RawBackfill] No se pudo marcar raw {vid}: {e}")
 
-            await asyncio.sleep(SLEEP_BETWEEN_VIDEOS)
+    try:
+        # Lanzar todos en paralelo bounded por el semaforo
+        tasks = [asyncio.create_task(_process_one(m)) for m in ordered]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
     finally:
         _backfill_state["total_candidates"] = len(candidates_seen)
         _backfill_state["finished_at"] = datetime.now(timezone.utc).isoformat()

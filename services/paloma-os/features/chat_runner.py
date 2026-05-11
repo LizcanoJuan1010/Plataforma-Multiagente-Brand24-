@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 
 from config import RESUMABLE_JOB_TIMEOUT, RESUMABLE_STREAM_TTL
@@ -68,11 +69,26 @@ async def _run_with_stream(
     file_context: list[dict[str, Any]],
     filters: dict[str, Any],
     thinking: bool = False,
+    user_id: str = "default",
 ):
     """Consume el generator del orquestador y emite cada evento a Redis.
-    Devuelve el final_text concatenado (tokens emitidos)."""
+    Devuelve el final_text concatenado (tokens emitidos).
+
+    Telemetría §4.2: agrega stats (agents_used, tools_used, latency_ms, etc.)
+    sobre los eventos consumidos. Auto-persistencia §1.2: al terminar, guarda
+    la conversación en `conversations` con conv_id derivado del job_id como
+    red de seguridad si el frontend no logra completar su POST manual.
+    """
     redis = await get_redis()
     tokens: list[str] = []
+
+    # Telemetría server-side — recolectada de los eventos del stream.
+    started_ts = time.monotonic()
+    agents_used: list[str] = []          # orden de activación (puede repetir si vuelve)
+    tools_used: list[dict[str, Any]] = []  # {name, ok, error?}
+    tools_error_count = 0
+    rounds_observed = 0
+    loop_prevention_count = 0
 
     # Marcar running (best-effort)
     await chat_jobs.mark_running(job_id)
@@ -90,9 +106,34 @@ async def _run_with_stream(
             generation_caps=filters.get("generation_caps"),
             thinking=thinking,
         ):
-            if evt.get("event") == "token":
+            ev_name = evt.get("event")
+            if ev_name == "token":
                 tokens.append(evt["data"])
-            await _xadd(redis, job_id, evt["event"], evt["data"])
+            elif ev_name == "agent_activated":
+                # data trae JSON con agent_id; ignoramos parse-fail (best-effort).
+                try:
+                    payload = json.loads(evt["data"]) if isinstance(evt["data"], str) else {}
+                    aid = payload.get("agent_id")
+                    if aid and (not agents_used or agents_used[-1] != aid):
+                        agents_used.append(aid)
+                except Exception:
+                    pass
+            elif ev_name == "tool_start":
+                rounds_observed += 1
+            elif ev_name == "tool_result":
+                try:
+                    payload = json.loads(evt["data"]) if isinstance(evt["data"], str) else {}
+                    tools_used.append({
+                        "name": payload.get("name", "unknown"),
+                        "ok": not payload.get("is_error", False),
+                    })
+                except Exception:
+                    pass
+            elif ev_name == "tool_error":
+                tools_error_count += 1
+            elif ev_name == "loop_prevention":
+                loop_prevention_count += 1
+            await _xadd(redis, job_id, ev_name, evt["data"])
     except asyncio.CancelledError:
         # El task fue cancelado (shutdown o timeout). Propagar.
         await _xadd(redis, job_id, "cancelled", "job cancelled")
@@ -105,9 +146,49 @@ async def _run_with_stream(
         raise
 
     final_text = "".join(tokens)
+    latency_ms = int((time.monotonic() - started_ts) * 1000)
+
+    stats = {
+        "latency_ms": latency_ms,
+        "agents_used": agents_used,
+        "tools_used": tools_used,
+        "tools_count": len(tools_used),
+        "tools_error_count": tools_error_count,
+        "loop_prevention_count": loop_prevention_count,
+        "rounds_observed": rounds_observed,
+        "thinking": thinking,
+        "final_chars": len(final_text),
+        "kb_filter": filters.get("kb_filter") or [],
+    }
+
     await _xadd(redis, job_id, "done", "[DONE]")
-    await chat_jobs.mark_done(job_id, final_text)
+    await chat_jobs.mark_done(job_id, final_text, stats=stats)
     await _expire(redis, job_id, RESUMABLE_STREAM_TTL)
+
+    # §1.2 Auto-persistencia: guardar conversación server-side como red de
+    # seguridad. Si el frontend completa su POST manual primero (con su propio
+    # conv_id), tendremos dos entradas hasta que migremos al conv_id derivado;
+    # la pérdida de datos por tab cerrado / red caída queda eliminada.
+    try:
+        from features.conversations import save_conversation
+        conv_id = f"job_{job_id[:8]}"
+        await save_conversation(
+            agent_id="orchestrator",
+            messages=[
+                {"role": "user", "content": prompt},
+                {
+                    "role": "assistant",
+                    "content": final_text,
+                    "stats": stats,
+                },
+            ],
+            user_id=user_id,
+            conv_id=conv_id,
+        )
+    except Exception as e:
+        # No-fail: persistencia es best-effort, el job ya está done.
+        logger.warning(f"[chat_runner] Auto-persist conversación falló (job={job_id}): {e}")
+
     return final_text
 
 
@@ -120,6 +201,7 @@ async def run_job(
     file_context: list[dict[str, Any]] | None = None,
     filters: dict[str, Any] | None = None,
     thinking: bool = False,
+    user_id: str = "default",
 ) -> None:
     """Entry point del task async. Envuelve _run_with_stream con timeout hard.
     Nunca lanza — errores se capturan y persisten en Mongo/Redis."""
@@ -133,6 +215,7 @@ async def run_job(
                 file_context=file_context or [],
                 filters=filters or {},
                 thinking=thinking,
+                user_id=user_id,
             ),
             timeout=RESUMABLE_JOB_TIMEOUT,
         )

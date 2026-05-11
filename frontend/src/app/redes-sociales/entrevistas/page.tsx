@@ -5,7 +5,9 @@ import type { InterviewAnalysis, CandidatePosition } from "@/types/social-media"
 import {
   Mic, Play, ChevronDown, ChevronUp, AlertTriangle, Eye, Clock,
   Loader2, Search, SlidersHorizontal, X, ThumbsUp, BarChart3, Target,
+  UserCheck,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 import { CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
 
@@ -64,8 +66,10 @@ function useDebounce<T>(value: T, delay: number): T {
 }
 
 export default function EntrevistasPage() {
+  const router = useRouter();
   const [candidates, setCandidates] = useState<Record<string, string>>({});
   const [selectedCandidates, setSelectedCandidates] = useState<string[]>([]);
+  const [showCandidatePicker, setShowCandidatePicker] = useState(false);
   const [interviews, setInterviews] = useState<InterviewAnalysis[]>([]);
   const [positions, setPositions] = useState<CandidatePosition[]>([]);
   const [total, setTotal] = useState(0);
@@ -235,6 +239,24 @@ export default function EntrevistasPage() {
     setSelectedCandidates([]);
   };
 
+  // ──────────────────────────────────────────────────────────────────
+  //  Analizar candidato (perfil agregado)
+  //  Si hay 1 candidato seleccionado en filtros → navega directo al dashboard.
+  //  Si hay 0 o varios → abre selector mini para que elija uno.
+  // ──────────────────────────────────────────────────────────────────
+  const goToCandidateDashboard = useCallback((candidateId: string) => {
+    setShowCandidatePicker(false);
+    router.push(`/redes-sociales/entrevistas/candidato/${encodeURIComponent(candidateId)}`);
+  }, [router]);
+
+  const handleAnalyzeCandidate = useCallback(() => {
+    if (selectedCandidates.length === 1) {
+      goToCandidateDashboard(selectedCandidates[0]);
+      return;
+    }
+    setShowCandidatePicker(true);
+  }, [selectedCandidates, goToCandidateDashboard]);
+
   const handleAnalyze = async () => {
     const targets = selectedCandidates.length > 0
       ? selectedCandidates
@@ -318,8 +340,62 @@ export default function EntrevistasPage() {
             {analyzing ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
             {analyzing ? "Analizando..." : "Analizar Nuevas"}
           </button>
+          <button
+            onClick={handleAnalyzeCandidate}
+            title="Genera un perfil agregado del candidato (fortalezas, debilidades, momentos comprometedores) y abre un chat para preguntas"
+            className="flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl border border-campaign-primary text-campaign-primary hover:bg-campaign-primary/10 transition-colors"
+          >
+            <UserCheck size={14} />
+            Analizar candidato
+          </button>
         </div>
       </div>
+
+      {/* Candidate Picker (modal mini) — abre cuando el usuario presiona
+          "Analizar candidato" sin tener uno seleccionado en filtros, o con
+          múltiples seleccionados. Le pregunta cuál analizar específicamente. */}
+      {showCandidatePicker && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setShowCandidatePicker(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-bold text-campaign-text dark:text-white">
+                ¿Qué candidato quieres analizar?
+              </h3>
+              <button
+                onClick={() => setShowCandidatePicker(false)}
+                className="p-1 rounded text-campaign-text-sec dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-white/5"
+                aria-label="Cerrar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p className="text-xs text-campaign-text-sec dark:text-slate-500 mb-4">
+              Generaremos un perfil agregado a partir de todas sus entrevistas analizadas.
+            </p>
+            <div className="grid grid-cols-1 gap-1.5 max-h-72 overflow-y-auto">
+              {Object.entries(candidates).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => goToCandidateDashboard(id)}
+                  className="flex items-center gap-3 px-3 py-2 rounded-lg text-left text-xs text-campaign-text dark:text-white border border-gray-200 dark:border-[#1e3054] hover:bg-gray-50 dark:hover:bg-[#1e3054] transition-colors"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: CANDIDATE_COLORS[id] || "#3182CE" }}
+                  />
+                  <span className="font-medium">{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Backfill progress banner */}
       {(() => {

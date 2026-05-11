@@ -151,6 +151,124 @@ async def get_memories(
     return memories[:limit]
 
 
+_STOPWORDS = {
+    # Spanish high-frequency / chat-noise words. Filtramos antes de buscar para
+    # que keywords de 1 token no sean "el", "que", "como", etc.
+    "a","al","ante","bajo","con","contra","de","del","desde","durante","en","entre",
+    "hacia","hasta","mediante","para","por","según","sin","sobre","tras","y","o","u",
+    "pero","sino","aunque","si","cuando","como","donde","que","quien","el","la","los",
+    "las","un","una","unos","unas","lo","le","les","se","me","te","nos","yo","tu","él",
+    "ella","ellos","ellas","mi","mí","ti","tú","su","sus","mío","tuyo","esto","eso",
+    "aquello","este","esta","estos","estas","ese","esa","esos","esas","muy","más","menos",
+    "ya","no","sí","es","son","está","están","ha","han","he","fue","ser","hay","tiene",
+    "tener","hacer","hace","hizo","puedo","puede","pueden","quiero","queremos","dame","dime",
+    "qué","cómo","cuál","cuáles","quién","quiénes","cuándo","dónde",
+}
+
+
+def _extract_keywords(query: str, max_terms: int = 6) -> list[str]:
+    """Extrae keywords ≥4 chars de una query, removiendo stopwords y puntuación.
+
+    No es tokenización lingüística completa — es un filtro pragmático que
+    funciona razonablemente bien para una colección de ~137 docs en español.
+    """
+    import re as _re
+    if not query:
+        return []
+    # Normalizar: lower, partir por no-alfanuméricos, dropear vacíos.
+    tokens = [t for t in _re.split(r"[^\wáéíóúñÁÉÍÓÚÑ]+", query.lower()) if t]
+    seen: set[str] = set()
+    keywords: list[str] = []
+    for t in tokens:
+        if len(t) < 4:
+            continue
+        if t in _STOPWORDS:
+            continue
+        if t in seen:
+            continue
+        seen.add(t)
+        keywords.append(t)
+        if len(keywords) >= max_terms:
+            break
+    return keywords
+
+
+async def search_memories_by_query(query: str, limit: int = 3) -> list[dict]:
+    """Busca memorias relevantes a una query del usuario (cross-agent).
+
+    Estrategia: extrae keywords ≥4 chars, busca con $regex case-insensitive
+    sobre `content`, ordena por número de hits (proxy barato de relevancia)
+    + score original, y devuelve las top N.
+
+    Para una colección pequeña (≤500 docs) este approach es eficiente y no
+    requiere índice $text. Si crece, migrar a embeddings.
+    """
+    keywords = _extract_keywords(query)
+    if not keywords:
+        return []
+
+    db = get_db()
+    if db is None:
+        # JSON fallback: scan todos los archivos por agente y filtrar.
+        all_mem: list[dict] = []
+        if MEMORY_DIR.exists():
+            for path in MEMORY_DIR.glob("*.json"):
+                try:
+                    items = json.loads(path.read_text(encoding="utf-8"))
+                    for it in items:
+                        it["agent_id"] = path.stem
+                        all_mem.append(it)
+                except Exception:
+                    continue
+        scored = []
+        for m in all_mem:
+            content = (m.get("content") or "").lower()
+            hits = sum(1 for kw in keywords if kw in content)
+            if hits > 0:
+                scored.append((hits, m.get("score", 1), m))
+        scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        return [m for _, _, m in scored[:limit]]
+
+    # Mongo: $or de regex por keyword. Limit alto para luego rerank por hits.
+    or_clauses = [
+        {"content": {"$regex": kw, "$options": "i"}} for kw in keywords
+    ]
+    cursor = db["memories"].find(
+        {"$or": or_clauses}, {"_id": 0}
+    ).limit(50)
+    candidates = await cursor.to_list(length=50)
+    # Rerank: contar hits literales en el content + score original.
+    scored = []
+    for m in candidates:
+        content = (m.get("content") or "").lower()
+        hits = sum(1 for kw in keywords if kw in content)
+        scored.append((hits, m.get("score", 1), m))
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return [m for _, _, m in scored[:limit]]
+
+
+async def get_relevant_memory_context(query: str, limit: int = 3) -> str:
+    """Devuelve un bloque [MEMORIA HISTÓRICA] con las memorias más relevantes
+    a la query del usuario. Si no hay matches, devuelve "" (no se inyecta nada).
+
+    Diferente a `get_memory_context(agent_id)` (que devuelve top-30 del propio
+    agente sin importar la pregunta): este busca por keywords cross-agent.
+    """
+    memories = await search_memories_by_query(query, limit=limit)
+    if not memories:
+        return ""
+    lines = ["[MEMORIA HISTÓRICA — sesiones previas relevantes]"]
+    for m in memories:
+        agent = m.get("agent_id", "unknown")
+        cat = m.get("category", "general")
+        content = m.get("content", "").strip()
+        if len(content) > 600:
+            content = content[:600] + "…"
+        lines.append(f"- [{agent}/{cat}] {content}")
+    lines.append("[FIN MEMORIA HISTÓRICA]")
+    return "\n".join(lines)
+
+
 async def get_memory_context(agent_id: str) -> str:
     """Genera un bloque de texto con las memorias para inyectar en el prompt."""
     memories = await get_memories(agent_id, limit=30)

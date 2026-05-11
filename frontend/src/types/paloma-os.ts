@@ -71,6 +71,9 @@ export interface ChatMessage {
   routedAgent?: AgentSelectedPayload;
   agentSteps?: AgentStep[];
   files?: FileAttachment[];
+  // §4.1 — id del chat job para feedback. Solo en mensajes assistant emitidos
+  // por el orquestador resumable; ausente en mensajes user.
+  jobId?: string;
 }
 
 export interface ToolExecution {

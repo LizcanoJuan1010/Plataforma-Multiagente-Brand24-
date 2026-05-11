@@ -255,7 +255,7 @@ export function ChatPlusMenu({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".pdf,.docx,.doc,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.gif"
+        accept=".pdf,.docx,.doc,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.gif,.xlsx,.xls,.pptx,.ppt"
         className="hidden"
         onChange={handleFileChange}
       />

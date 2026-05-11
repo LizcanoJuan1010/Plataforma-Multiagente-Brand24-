@@ -86,10 +86,15 @@ _RULE_WEIGHTS = {
     "CONTRATO_ESPEJO":           4.5,
 }
 
-# Umbral minimo de score para ser flaggeado
-_FLAG_THRESHOLD = 10.0
-# Umbral de score para severidad critica
-_CRITICAL_THRESHOLD = 20.0
+# Umbral minimo de score para ser flaggeado.
+# Calibrado 2026-05-08: con _RULE_WEIGHTS (max 5.0) un contrato necesita
+# 2-3 reglas fuertes para flaggearse. Threshold previo de 10.0 era muy
+# alto (top score real ~10.5 → 0 críticos en miles de contratos por dia).
+_FLAG_THRESHOLD = 7.0
+# Umbral de score para severidad critica.
+# Bajado de 20.0 → 12.0: 20.0 era estadisticamente inalcanzable y por eso
+# fiscal_alerts no recibia entradas desde 2026-04-29.
+_CRITICAL_THRESHOLD = 12.0
 
 
 def get_fiscal_monitor_status() -> dict:
@@ -970,26 +975,32 @@ async def fiscal_monitor_loop(orchestrator):
                 except (ImportError, Exception) as e:
                     logger.warning(f"[FiscalMonitor] No se pudieron persistir flags: {e}")
 
-            # Generate alerts from rule-based flagged contracts
+            # Generate alerts from rule-based flagged contracts.
+            # Críticas: hasta 5 por ciclo. Medias: top 2 por ciclo (evita ruido
+            # pero garantiza que fiscal_alerts no queda vacío en días normales).
             if flagged:
-                critical_flagged = [c for c in flagged if c.get("anomaly_severity") == "critica"]
-                if critical_flagged:
-                    try:
-                        from storage.fiscal_storage import save_fiscal_alert_async
-                        for cf in critical_flagged[:5]:
-                            rule_alert = {
-                                "id": uuid.uuid4().hex[:12],
-                                "severity": "critica",
-                                "title": f"Anomalia critica: {cf.get('nombre_entidad', 'Entidad desconocida')}",
-                                "description": f"Score {cf.get('anomaly_score', 0):.1f} — Flags: {', '.join(cf.get('anomaly_flags', [])[:4])}. Proveedor: {cf.get('proveedor_adjudicado', 'N/A')}. Valor: {cf.get('valor_del_contrato', 0)}",
-                                "created_at": datetime.now(timezone.utc).isoformat(),
-                                "source": "fiscal_rules",
-                                "contracts": [cf.get("id_del_portafolio", cf.get("id", ""))],
-                            }
-                            await save_fiscal_alert_async(rule_alert)
-                            _broadcast_alert(rule_alert)
-                    except Exception as e:
-                        logger.error(f"[FiscalMonitor] Error generando alertas de reglas: {e}")
+                try:
+                    from storage.fiscal_storage import save_fiscal_alert_async
+                    critical_flagged = [c for c in flagged if c.get("anomaly_severity") == "critica"]
+                    medium_flagged = [c for c in flagged if c.get("anomaly_severity") == "media"]
+
+                    targets = [(c, "critica") for c in critical_flagged[:5]]
+                    targets += [(c, "media") for c in medium_flagged[:2]]
+
+                    for cf, sev in targets:
+                        rule_alert = {
+                            "id": uuid.uuid4().hex[:12],
+                            "severity": sev,
+                            "title": f"Anomalia {sev}: {cf.get('nombre_entidad', 'Entidad desconocida')}",
+                            "description": f"Score {cf.get('anomaly_score', 0):.1f} — Flags: {', '.join(cf.get('anomaly_flags', [])[:4])}. Proveedor: {cf.get('proveedor_adjudicado', 'N/A')}. Valor: {cf.get('valor_del_contrato', 0)}",
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                            "source": "fiscal_rules",
+                            "contracts": [cf.get("id_del_portafolio", cf.get("id", ""))],
+                        }
+                        await save_fiscal_alert_async(rule_alert)
+                        _broadcast_alert(rule_alert)
+                except Exception as e:
+                    logger.error(f"[FiscalMonitor] Error generando alertas de reglas: {e}")
 
             logger.info(
                 f"[FiscalMonitor] Ciclo {cycle}: "

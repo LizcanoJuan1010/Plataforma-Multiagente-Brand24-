@@ -25,14 +25,22 @@ logger = logging.getLogger("linkedin_client")
 _GOOGLE_NEWS_RSS = "https://news.google.com/rss/search"
 
 
-def _sync_ddg_search(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda sincrona via DuckDuckGo (ultimas 24h). Circuit-breaker protegido."""
-    return safe_ddg_text(query, max_results=max_results, timelimit="d", region="")
+async def _async_ddg_search(query: str, max_results: int = 10) -> list[dict]:
+    """Búsqueda async via DuckDuckGo. Circuit-breaker protegido en safe_ddg_text."""
+    try:
+        return await safe_ddg_text(query, max_results=max_results, timelimit="d", region="")
+    except Exception as e:
+        logger.debug(f"[LinkedIn] DDG text fallo '{query[:40]}': {e}")
+        return []
 
 
-def _sync_ddg_news(query: str, max_results: int = 10) -> list[dict]:
-    """Busqueda de noticias via DuckDuckGo (ultimas 24h). Circuit-breaker protegido."""
-    return safe_ddg_news(query, max_results=max_results, timelimit="d", region="")
+async def _async_ddg_news(query: str, max_results: int = 10) -> list[dict]:
+    """Búsqueda async de noticias via DuckDuckGo. Circuit-breaker protegido."""
+    try:
+        return await safe_ddg_news(query, max_results=max_results, timelimit="d", region="")
+    except Exception as e:
+        logger.debug(f"[LinkedIn] DDG news fallo '{query[:40]}': {e}")
+        return []
 
 
 def _extract_author_from_title(title: str) -> str:
@@ -83,7 +91,7 @@ class LinkedInClient:
 
         # Busqueda 1: posts de LinkedIn via DDG
         ddg_query = f'site:linkedin.com/posts OR site:linkedin.com/pulse "{query}"'
-        raw = await loop.run_in_executor(None, _sync_ddg_search, ddg_query, max_results)
+        raw = await _async_ddg_search(ddg_query, max_results)
         for r in raw:
             url = r.get("href", "")
             title = r.get("title", "")
@@ -99,7 +107,7 @@ class LinkedInClient:
 
         # Busqueda 2: noticias DDG que mencionen LinkedIn + query
         news_query = f'linkedin "{query}"'
-        news_raw = await loop.run_in_executor(None, _sync_ddg_news, news_query, max_results // 2)
+        news_raw = await _async_ddg_news(news_query, max_results // 2)
         for n in news_raw:
             title = n.get("title", "")
             body = n.get("body", "")
@@ -125,7 +133,7 @@ class LinkedInClient:
 
         # Buscar posts del perfil
         query = f'site:linkedin.com "{profile_name}"'
-        raw = await loop.run_in_executor(None, _sync_ddg_search, query, max_results)
+        raw = await _async_ddg_search(query, max_results)
         for r in raw:
             url = r.get("href", "")
             title = r.get("title", "")
@@ -149,7 +157,7 @@ class LinkedInClient:
         results = []
 
         query = f'site:linkedin.com/company "{company_name}" OR site:linkedin.com/posts "{company_name}"'
-        raw = await loop.run_in_executor(None, _sync_ddg_search, query, max_results)
+        raw = await _async_ddg_search(query, max_results)
         for r in raw:
             url = r.get("href", "")
             title = r.get("title", "")
@@ -168,8 +176,9 @@ class LinkedInClient:
     async def search_google_news_rss(
         self, query: str, max_results: int = 10
     ) -> list[dict]:
-        """Busca menciones via Google News RSS (gratis, sin API key). Solo ultimas 24h."""
+        """Busca menciones via Bing News RSS (Google News bloquea el IP del VPS)."""
         import feedparser
+        from urllib.parse import quote_plus
         from datetime import datetime, timezone, timedelta
         from calendar import timegm
 
@@ -178,14 +187,11 @@ class LinkedInClient:
         now_utc = datetime.now(timezone.utc)
         max_age = timedelta(hours=24)
         try:
-            resp = await client.get(
-                _GOOGLE_NEWS_RSS,
-                params={"q": f'linkedin "{query}"', "hl": "es-419", "gl": "CO", "ceid": "CO:es-419"},
-            )
+            url = f"https://www.bing.com/news/search?q={quote_plus(f'linkedin {query}')}&format=rss&setLang=es"
+            resp = await client.get(url)
             if resp.status_code == 200:
                 feed = feedparser.parse(resp.text)
                 for entry in feed.entries[:max_results]:
-                    # Filtrar por fecha: solo ultimas 24h
                     pub_parsed = entry.get("published_parsed")
                     if pub_parsed:
                         try:
@@ -203,10 +209,10 @@ class LinkedInClient:
                             "text": title,
                             "url": link,
                             "title": title,
-                            "source": "google_news_rss",
+                            "source": "bing_news_rss",
                         })
         except Exception as e:
-            logger.error(f"[LinkedIn] Google News RSS error: {e}")
+            logger.warning(f"[LinkedIn] Bing News RSS error: {e}")
 
         return results
 

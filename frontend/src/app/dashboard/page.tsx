@@ -20,6 +20,7 @@ import { OverviewMetricsPanel } from "@/components/redes-sociales/OverviewMetric
 import { PresenceScoreGauge } from "@/components/redes-sociales/PresenceScoreGauge";
 import { DetailModal } from "@/components/dashboard/DetailModal";
 import { CandidateMetricsTable, type CandidateRow } from "@/components/dashboard/CandidateMetricsTable";
+import { BudgetExecutionPanel } from "@/components/inteligencia/BudgetExecutionPanel";
 
 import type {
   SocialComment, SocialStats,
@@ -104,6 +105,7 @@ export default function CentroDeComando() {
   const [allAlerts, setAllAlerts] = useState<any[]>([]);
   const [alertCount, setAlertCount] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [globalAlertStats, setGlobalAlertStats] = useState<{ total: number; unread: number } | null>(null);
   const [daysToElection, setDaysToElection] = useState(0);
 
   // ---- Stats del UNIVERSO (sin cap 1000) y tabla por candidato ----
@@ -132,8 +134,10 @@ export default function CentroDeComando() {
   }, []);
 
   // ---- Fetch alerts ----
+  // Lista detallada para el modal y para filtrar por candidato (limit alto para
+  // que el filtro client-side no quede capeado a 50 docs).
   useEffect(() => {
-    fetch(`${PALOMA_OS_URL}/api/alerts?limit=50`)
+    fetch(`${PALOMA_OS_URL}/api/alerts?limit=50000&days=365`)
       .then((r) => r.json())
       .then((data) => {
         // Backend nuevo devuelve {items, total, offset, limit, has_more}
@@ -144,11 +148,22 @@ export default function CentroDeComando() {
       .catch(() => {});
   }, [autoTick]);
 
+  // Contadores globales (sin cap) para el card cuando no hay filtro de candidato.
+  useEffect(() => {
+    fetch(`${PALOMA_OS_URL}/api/alerts/stats?days=365`)
+      .then((r) => r.json())
+      .then((s) => setGlobalAlertStats({ total: Number(s?.total || 0), unread: Number(s?.unread || 0) }))
+      .catch(() => {});
+  }, [autoTick]);
+
   // Filter alerts by candidate
   useEffect(() => {
     if (candidateFilter.length === 0) {
-      setAlertCount(allAlerts.length);
-      setUnreadAlerts(allAlerts.filter((a) => !a.read).length);
+      // Sin filtro: usar contadores globales del backend (no capeados).
+      if (globalAlertStats) {
+        setAlertCount(globalAlertStats.total);
+        setUnreadAlerts(globalAlertStats.unread);
+      }
     } else {
       const filtered = allAlerts.filter((a) => {
         const entities: string[] = a.entities || a.monitor_keywords || [];
@@ -163,7 +178,7 @@ export default function CentroDeComando() {
       setAlertCount(filtered.length);
       setUnreadAlerts(filtered.filter((a) => !a.read).length);
     }
-  }, [allAlerts, candidateFilter, candidates]);
+  }, [allAlerts, candidateFilter, candidates, globalAlertStats]);
 
   // ---- Fetch comments ----
   const retryRef = useRef(0);
@@ -545,6 +560,9 @@ export default function CentroDeComando() {
           </h2>
           <OverviewMetricsPanel data={overview} loading={loading} />
         </div>
+
+        {/* Presupuesto Nacional 2026 — Fase 3 */}
+        <BudgetExecutionPanel />
 
         {/* Tabla comparativa por candidato */}
         <div>

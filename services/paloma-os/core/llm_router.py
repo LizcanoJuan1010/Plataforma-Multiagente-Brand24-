@@ -1,8 +1,15 @@
 """
 PalomaOS - Router Multi-LLM.
-Selecciona el modelo optimo segun el agente y tipo de tarea.
-DeepSeek para tareas rutinarias, Claude para analisis politico critico,
-Gemini Flash para tareas rapidas de bajo costo.
+
+ESTADO 2026-05-09: Single-provider DeepSeek V4 Flash en producción.
+ANTHROPIC_API_KEY y GOOGLE_AI_KEY no están seteadas → todas las llamadas
+caen al fallback de DeepSeek (ver get_provider_for_agent línea ~58).
+
+Las funciones siguen importándose desde features/youtube_interviews.py y
+features/salud/wearables/rules_engine.py. Conservamos la firma para no
+romper esos call sites; el routing es efectivamente un no-op.
+
+Si en el futuro se reactiva Claude/Gemini, basta con setear las env vars.
 """
 from openai import AsyncOpenAI
 from config import (

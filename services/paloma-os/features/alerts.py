@@ -105,8 +105,17 @@ async def create_alert(
     if sentiment:
         alert["sentiment"] = sentiment
         alert["sentiment_score"] = sentiment_score
-    if entities:
-        alert["entities"] = entities
+    # entities[]: si caller no los pasó, auto-extraer del title+message para
+    # que el filtro por candidato del dashboard funcione sin regex post-hoc
+    # (mismo patrón que monitor._save_alert / _save_item_async).
+    if not entities:
+        try:
+            from features.entity_extractor import extract_candidates
+            entities = extract_candidates(f"{title} {message}")
+        except Exception:
+            entities = []
+    alert["entities"] = entities or []
+
     if monitor_keywords:
         alert["monitor_keywords"] = monitor_keywords
     if monitor_score:

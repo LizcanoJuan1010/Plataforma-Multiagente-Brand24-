@@ -1,34 +1,66 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { X, Clock, Trash2, MessageSquare, Search, Loader2 } from "lucide-react";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 
-interface ConversationMeta {
+export interface ConversationMeta {
   id: string;
   agent_id: string;
   title: string;
   created_at: string;
   updated_at: string;
   message_count: number;
+  // Metadata libre (ej: {subject_id, subject_name} en astrología). Cuando el
+  // agente no setea metadata, este campo viene undefined — los renderers
+  // deben tolerarlo.
+  metadata?: Record<string, unknown>;
 }
 
 interface HistoryPanelProps {
   onClose: () => void;
   onLoadConversation: (conversationId: string) => void;
   activeConversationId?: string | null;
+  // El agente cuyas conversaciones listamos. Default "orchestrator" (chat principal).
+  // Astrología pasa "astrology_orchestrator". El backend separa buckets en la
+  // misma colección por (agent_id, user_id).
+  agentId?: string;
+  userId?: string;
+  // Render opcional de un chip/badge al lado del título — útil para mostrar
+  // qué sujeto se analizó en astrología, qué KB se uso, etc.
+  renderItemBadge?: (conv: ConversationMeta) => React.ReactNode;
+  // Filtro extra: cuando se setea, el panel solo muestra conversaciones cuya
+  // metadata.subject_id coincida. Útil cuando hay multi-sujeto y queremos el
+  // toggle "solo Vale" / "todas".
+  filterBySubjectId?: string;
+  accentColor?: "cyan" | "purple";
 }
 
-export function HistoryPanel({ onClose, onLoadConversation, activeConversationId }: HistoryPanelProps) {
+const ACCENT = {
+  cyan: { icon: "text-cyan-400", active: "bg-cyan-500/[0.08] border-cyan-400" },
+  purple: { icon: "text-purple-300", active: "bg-purple-500/[0.08] border-purple-400" },
+} as const;
+
+export function HistoryPanel({
+  onClose, onLoadConversation, activeConversationId,
+  agentId = "orchestrator",
+  userId,
+  renderItemBadge,
+  filterBySubjectId,
+  accentColor = "cyan",
+}: HistoryPanelProps) {
   const [conversations, setConversations] = useState<ConversationMeta[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [scopeMine, setScopeMine] = useState<boolean>(!!filterBySubjectId);
 
   const fetchConversations = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator?limit=50`);
+      const params = new URLSearchParams({ limit: "50" });
+      if (userId) params.set("user_id", userId);
+      const res = await fetch(`${getSSEBaseUrl()}/api/conversations/${agentId}?${params}`);
       if (res.ok) {
         const data = await res.json();
         setConversations(data);
@@ -38,7 +70,7 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [agentId, userId]);
 
   useEffect(() => {
     fetchConversations();
@@ -49,7 +81,7 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
     if (!confirm("Eliminar esta conversacion?")) return;
     setDeletingId(convId);
     try {
-      const res = await fetch(`${getSSEBaseUrl()}/api/conversations/orchestrator/${convId}`, {
+      const res = await fetch(`${getSSEBaseUrl()}/api/conversations/${agentId}/${convId}`, {
         method: "DELETE",
       });
       if (res.ok) {
@@ -81,11 +113,19 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
     }
   };
 
-  const filtered = searchQuery.trim()
-    ? conversations.filter((c) =>
-        c.title.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : conversations;
+  const accent = ACCENT[accentColor];
+
+  const filtered = useMemo(() => {
+    let list = conversations;
+    if (filterBySubjectId && scopeMine) {
+      list = list.filter((c) => (c.metadata?.subject_id as string | undefined) === filterBySubjectId);
+    }
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((c) => c.title.toLowerCase().includes(q));
+    }
+    return list;
+  }, [conversations, filterBySubjectId, scopeMine, searchQuery]);
 
   // Group by date
   const grouped = groupByDate(filtered);
@@ -95,16 +135,38 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-[#1e3054]">
         <div className="flex items-center gap-2">
-          <Clock size={16} className="text-cyan-400" />
+          <Clock size={16} className={accent.icon} />
           <span className="text-sm font-bold text-white">Historial</span>
           {!isLoading && (
-            <span className="text-xs text-slate-500">({conversations.length})</span>
+            <span className="text-xs text-slate-500">({filtered.length}/{conversations.length})</span>
           )}
         </div>
         <button onClick={onClose} className="text-slate-500 hover:text-white transition-colors">
           <X size={16} />
         </button>
       </div>
+
+      {/* Toggle: solo este sujeto / todas (solo si filterBySubjectId está set) */}
+      {filterBySubjectId && (
+        <div className="px-3 pt-3 flex gap-1">
+          <button
+            onClick={() => setScopeMine(true)}
+            className={`flex-1 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors ${
+              scopeMine ? "bg-purple-500/15 text-purple-200 border border-purple-500/30" : "bg-[#080E1A] text-slate-500 border border-transparent hover:text-slate-300"
+            }`}
+          >
+            Solo este sujeto
+          </button>
+          <button
+            onClick={() => setScopeMine(false)}
+            className={`flex-1 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors ${
+              !scopeMine ? "bg-purple-500/15 text-purple-200 border border-purple-500/30" : "bg-[#080E1A] text-slate-500 border border-transparent hover:text-slate-300"
+            }`}
+          >
+            Todas
+          </button>
+        </div>
+      )}
 
       {/* Search */}
       <div className="p-3 border-b border-[#1e3054]">
@@ -150,7 +212,7 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
                   onKeyDown={(e) => { if (e.key === "Enter") onLoadConversation(conv.id); }}
                   className={`w-full text-left px-4 py-3 hover:bg-white/[0.03] transition-colors group cursor-pointer ${
                     activeConversationId === conv.id
-                      ? "bg-cyan-500/[0.08] border-r-2 border-cyan-400"
+                      ? `${accent.active} border-r-2`
                       : ""
                   }`}
                 >
@@ -159,13 +221,14 @@ export function HistoryPanel({ onClose, onLoadConversation, activeConversationId
                       <p className="text-sm text-white truncate font-medium leading-tight">
                         {conv.title}
                       </p>
-                      <div className="flex items-center gap-2 mt-1">
+                      <div className="flex items-center gap-2 mt-1 flex-wrap">
                         <span className="text-[10px] text-slate-500">
                           {conv.message_count} msgs
                         </span>
                         <span className="text-[10px] text-slate-600">
                           {formatDate(conv.updated_at)}
                         </span>
+                        {renderItemBadge && renderItemBadge(conv)}
                       </div>
                     </div>
                     <button

@@ -43,21 +43,46 @@ export function CharactersGallery({ apiUrl, onCharactersChange }: CharactersGall
   const createFileInputRef = useRef<HTMLInputElement>(null);
   const uploadFileInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchCharacters = useCallback(async () => {
+  // Hardening contra NetworkError transitorio:
+  //  - AbortController para no hacer setState tras desmontar (race en cambio de tab).
+  //  - 1 retry automático con backoff corto si el primer fetch falla por red.
+  //  - El error solo se muestra si AMBOS intentos fallan.
+  const fetchCharacters = useCallback(async (signal?: AbortSignal) => {
+    setError(null);
+    const tryFetch = async () => {
+      const res = await fetch(`${apiUrl}/api/video/characters`, { signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    };
     try {
-      const res = await fetch(`${apiUrl}/api/video/characters`);
-      const data = await res.json();
-      const arr = Array.isArray(data) ? data : [];
+      let data: unknown;
+      try {
+        data = await tryFetch();
+      } catch (firstErr) {
+        if ((firstErr as { name?: string })?.name === "AbortError") return;
+        // Reintento único tras 800ms — cubre blips de red y rate-limit ocasional.
+        await new Promise((r) => setTimeout(r, 800));
+        if (signal?.aborted) return;
+        data = await tryFetch();
+      }
+      if (signal?.aborted) return;
+      const arr = Array.isArray(data) ? (data as Character[]) : [];
       setCharacters(arr);
       onCharactersChange?.(arr);
-    } catch (e: any) {
-      setError(`Error cargando personajes: ${e?.message || e}`);
+    } catch (e: unknown) {
+      if ((e as { name?: string })?.name === "AbortError") return;
+      const msg = (e as { message?: string })?.message || String(e);
+      setError(`Error cargando personajes: ${msg}`);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [apiUrl, onCharactersChange]);
 
-  useEffect(() => { fetchCharacters(); }, [fetchCharacters]);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetchCharacters(ac.signal);
+    return () => ac.abort();
+  }, [fetchCharacters]);
 
   const uploadImage = async (slug: string, file: File) => {
     const form = new FormData();
@@ -182,9 +207,17 @@ export function CharactersGallery({ apiUrl, onCharactersChange }: CharactersGall
       </div>
 
       {error && (
-        <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center justify-between">
-          <span>{error}</span>
-          <button onClick={() => setError(null)}><X size={12} /></button>
+        <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center justify-between gap-3">
+          <span className="flex-1 min-w-0">{error}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => { setLoading(true); fetchCharacters(); }}
+              className="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-[11px]"
+            >
+              Reintentar
+            </button>
+            <button onClick={() => setError(null)} aria-label="Cerrar"><X size={12} /></button>
+          </div>
         </div>
       )}
 

@@ -116,6 +116,30 @@ async def get_birth_profile(
         if doc:
             doc.pop("_id", None)
             return doc
+        # Fallback legacy: doc con _id == user_id (schema viejo, antes de multi-sujeto).
+        # Solo aplica cuando se busca el perfil principal "self": esos docs son por
+        # definición el sujeto principal del usuario. Si se encuentra, se auto-migra
+        # in-place al schema nuevo para que la próxima lectura sea directa.
+        if sid == DEFAULT_SUBJECT_ID:
+            legacy = await db["astro_birth_profiles"].find_one({"_id": user_id})
+            if legacy:
+                migrated = {
+                    **{k: v for k, v in legacy.items() if k != "_id"},
+                    "subject_id": DEFAULT_SUBJECT_ID,
+                    "relationship": legacy.get("relationship") or "self",
+                }
+                new_id = _composite(user_id, DEFAULT_SUBJECT_ID)
+                # Si por alguna razón ya existe el doc nuevo (no debería), abortamos
+                # la migración para no perder datos — devolvemos el legacy sin tocar.
+                exists_new = await db["astro_birth_profiles"].find_one({"_id": new_id})
+                if not exists_new:
+                    try:
+                        await db["astro_birth_profiles"].insert_one({"_id": new_id, **migrated})
+                        await db["astro_birth_profiles"].delete_one({"_id": user_id})
+                        logger.info(f"[Astro] Auto-migrado legacy birth_profile user_id={user_id} → _id={new_id}")
+                    except Exception as e:
+                        logger.warning(f"[Astro] Auto-migración legacy falló para {user_id}: {e}")
+                return migrated
         if subject_id is None:
             # fallback: primero disponible (caso de cliente legacy o subject renombrado)
             cursor = db["astro_birth_profiles"].find({"user_id": user_id}).limit(1)
@@ -134,13 +158,28 @@ async def get_birth_profile(
 
 
 async def list_birth_profiles(user_id: str) -> list[dict]:
-    """Lista todos los sujetos del usuario, ordenados por created_at asc."""
+    """Lista todos los sujetos del usuario, ordenados por created_at asc.
+
+    Defensivo: rellena `subject_id` y `relationship` para docs legacy que no
+    los tienen, derivando de `_id`. Esto evita que el frontend coerza varios
+    sujetos al mismo "self" cuando coexisten schemas viejos y nuevos.
+    """
     db = get_db()
     if db is not None:
         cursor = db["astro_birth_profiles"].find({"user_id": user_id}).sort("created_at", 1)
         out = []
         async for d in cursor:
-            d.pop("_id", None)
+            doc_id = d.pop("_id", None)
+            # Derivar subject_id si falta:
+            #   - _id == "{user}__{sid}" → sid
+            #   - _id == user_id (legacy) → "self"
+            if not d.get("subject_id"):
+                if isinstance(doc_id, str) and doc_id.startswith(f"{user_id}__"):
+                    d["subject_id"] = doc_id.split("__", 1)[1] or DEFAULT_SUBJECT_ID
+                else:
+                    d["subject_id"] = DEFAULT_SUBJECT_ID
+            if not d.get("relationship"):
+                d["relationship"] = "self" if d["subject_id"] == DEFAULT_SUBJECT_ID else "other"
             out.append(d)
         return out
     if not _FALLBACK_DIR.exists():
@@ -156,8 +195,19 @@ async def list_birth_profiles(user_id: str) -> list[dict]:
     return out
 
 
-async def delete_birth_profile(user_id: str, subject_id: str) -> bool:
-    """Elimina un sujeto y sus horóscopos cacheados."""
+async def delete_birth_profile(user_id: str, subject_id: str) -> dict:
+    """Elimina un sujeto y sus horóscopos cacheados.
+
+    Si se elimina el perfil principal (`self`) y existen otros perfiles, el
+    más antiguo se promueve a `self` automáticamente para preservar la
+    invariante "siempre hay un self mientras haya al menos 1 perfil". Antes
+    el delete dejaba al usuario sin self, lo que rompía endpoints legacy
+    como `GET /api/astrology/birth-profile`.
+
+    Retorna `{deleted: bool, rebound_self_to: str | None}` para que el caller
+    sepa si tiene que refrescar el active_subject_id en la UI.
+    """
+    rebound_to: str | None = None
     db = get_db()
     if db is not None:
         result = await db["astro_birth_profiles"].delete_one(
@@ -167,13 +217,43 @@ async def delete_birth_profile(user_id: str, subject_id: str) -> bool:
         await db["astro_daily_horoscopes"].delete_many(
             {"user_id": user_id, "subject_id": subject_id}
         )
-        return result.deleted_count > 0
+        # Rebind self si era el principal y aún quedan perfiles.
+        if subject_id == DEFAULT_SUBJECT_ID and result.deleted_count > 0:
+            survivor = await db["astro_birth_profiles"].find_one(
+                {"user_id": user_id}, sort=[("created_at", 1)]
+            )
+            if survivor:
+                old_id = survivor["_id"]
+                old_sid = survivor.get("subject_id") or (
+                    old_id.split("__", 1)[1] if isinstance(old_id, str) and "__" in old_id else old_id
+                )
+                new_id = _composite(user_id, DEFAULT_SUBJECT_ID)
+                if old_id != new_id:
+                    survivor.pop("_id", None)
+                    survivor["subject_id"] = DEFAULT_SUBJECT_ID
+                    survivor["relationship"] = "self"
+                    try:
+                        await db["astro_birth_profiles"].insert_one({"_id": new_id, **survivor})
+                        await db["astro_birth_profiles"].delete_one({"_id": old_id})
+                        # Migrar horóscopos cacheados al nuevo subject_id.
+                        await db["astro_daily_horoscopes"].update_many(
+                            {"user_id": user_id, "subject_id": old_sid},
+                            {"$set": {"subject_id": DEFAULT_SUBJECT_ID}},
+                        )
+                        rebound_to = old_sid
+                        logger.info(
+                            f"[Astro] Rebind self: user={user_id} promoted {old_sid} → self"
+                        )
+                    except Exception as e:
+                        logger.warning(f"[Astro] Rebind self falló para {user_id}: {e}")
+        return {"deleted": result.deleted_count > 0, "rebound_self_to": rebound_to}
+
+    # JSON fallback
     path = _profile_path(user_id, subject_id)
     deleted = False
     if path.exists():
         path.unlink()
         deleted = True
-    # Limpiar horoscopes JSON
     if _FALLBACK_DIR.exists():
         prefix = f"horoscope_{_safe_id(user_id)}_{_safe_id(subject_id)}_"
         for p in _FALLBACK_DIR.glob(f"{prefix}*.json"):
@@ -181,7 +261,27 @@ async def delete_birth_profile(user_id: str, subject_id: str) -> bool:
                 p.unlink()
             except OSError:
                 pass
-    return deleted
+    # Rebind self en JSON: tomar el archivo de profile más antiguo y renombrarlo.
+    if deleted and subject_id == DEFAULT_SUBJECT_ID and _FALLBACK_DIR.exists():
+        candidates = sorted(
+            _FALLBACK_DIR.glob(f"profile_{_safe_id(user_id)}_*.json"),
+            key=lambda p: p.stat().st_mtime,
+        )
+        if candidates:
+            survivor_path = candidates[0]
+            try:
+                data = json.loads(survivor_path.read_text(encoding="utf-8"))
+                old_sid = data.get("subject_id") or DEFAULT_SUBJECT_ID
+                data["subject_id"] = DEFAULT_SUBJECT_ID
+                data["relationship"] = "self"
+                target = _profile_path(user_id, DEFAULT_SUBJECT_ID)
+                target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                if survivor_path != target:
+                    survivor_path.unlink()
+                rebound_to = old_sid
+            except (OSError, json.JSONDecodeError) as e:
+                logger.warning(f"[Astro] Rebind self JSON falló: {e}")
+    return {"deleted": deleted, "rebound_self_to": rebound_to}
 
 
 def new_subject_id() -> str:

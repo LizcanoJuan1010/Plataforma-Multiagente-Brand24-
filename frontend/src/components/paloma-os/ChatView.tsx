@@ -1,13 +1,16 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Send, Brain, Trash2, Bot } from "lucide-react";
-import type { SelectedAgent } from "@/types/paloma-os";
+import { useState, useRef, useEffect, useCallback } from "react";
+import { Send, Brain, Trash2, Bot, Clock } from "lucide-react";
+import type { SelectedAgent, ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { useSSEChat } from "@/hooks/useSSEChat";
 import { useFileUpload } from "@/hooks/useFileUpload";
+import { useAuth } from "@/contexts/AuthContext";
+import { getSSEBaseUrl } from "@/lib/sseUrl";
 import { ChatMessage } from "./ChatMessage";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { MemoryPanel } from "./MemoryPanel";
+import { HistoryPanel } from "./HistoryPanel";
 import {
   FileAttachmentButton,
   FilePreviewList,
@@ -22,9 +25,13 @@ interface ChatViewProps {
 export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
   const [inputText, setInputText] = useState("");
   const [showMemory, setShowMemory] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
+  const { user } = useAuth();
+  const userId = user?.id || "default";
 
   const {
     messages,
@@ -32,6 +39,7 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
     thinkingText,
     sendMessage,
     clearMessages,
+    setMessages,
   } = useSSEChat({
     agentId: selectedAgent?.id || "",
   });
@@ -86,9 +94,64 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
     clearMessages();
     clearFiles();
     setShowMemory(false);
+    setShowHistory(false);
+    setActiveConvId(null);
     setInputText("");
     userScrolledRef.current = false;
   }, [selectedAgent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-save conversación tras cada respuesta del agente. Idempotente:
+  // si ya hay activeConvId hace upsert sobre el mismo doc; si no, crea uno.
+  const savedRef = useRef(false);
+  useEffect(() => {
+    if (isStreaming) { savedRef.current = false; return; }
+    if (!selectedAgent || messages.length === 0) return;
+    const hasContent = messages.some((m) => m.role === "assistant" && m.content);
+    if (!hasContent || savedRef.current) return;
+    savedRef.current = true;
+    (async () => {
+      try {
+        const payload = messages.map((m) => ({ role: m.role, content: m.content }));
+        const body: { messages: typeof payload; conv_id?: string; user_id: string } = {
+          messages: payload, user_id: userId,
+        };
+        if (activeConvId) body.conv_id = activeConvId;
+        const res = await fetch(
+          `${getSSEBaseUrl()}/api/conversations/${encodeURIComponent(selectedAgent.id)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        );
+        if (res.ok) { const d = await res.json(); setActiveConvId(d.id); }
+      } catch { /* no-fail */ }
+    })();
+  }, [isStreaming, messages, selectedAgent, activeConvId, userId]);
+
+  // Cargar conversación previa desde el HistoryPanel
+  const loadConv = useCallback(async (id: string) => {
+    if (!selectedAgent) return;
+    try {
+      const res = await fetch(
+        `${getSSEBaseUrl()}/api/conversations/${encodeURIComponent(selectedAgent.id)}/${id}?user_id=${encodeURIComponent(userId)}`,
+      );
+      if (!res.ok) return;
+      const conv = await res.json();
+      if (!conv.messages?.length) return;
+      const restored: ChatMessageType[] = conv.messages.map((m: { role: "user" | "assistant"; content?: string }) => ({
+        role: m.role, content: m.content || "",
+      }));
+      clearMessages();
+      setTimeout(() => {
+        setMessages(restored);
+        setActiveConvId(id);
+        savedRef.current = true;
+        setShowHistory(false);
+        userScrolledRef.current = false;
+      }, 50);
+    } catch { /* no-fail */ }
+  }, [selectedAgent, userId, clearMessages, setMessages]);
 
   // Pre-fill input from URL param (e.g. from "Responder" button in menciones)
   useEffect(() => {
@@ -139,9 +202,18 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
             >
               <Brain size={16} />
             </button>
+            <button
+              onClick={() => setShowHistory(!showHistory)}
+              className={`p-2 rounded-lg transition-colors ${
+                showHistory ? "bg-cyan-500/20 text-cyan-400" : "text-slate-500 hover:text-white hover:bg-white/5"
+              }`}
+              title="Historial de conversaciones"
+            >
+              <Clock size={16} />
+            </button>
             {messages.length > 0 && (
               <button
-                onClick={clearMessages}
+                onClick={() => { clearMessages(); setActiveConvId(null); savedRef.current = false; }}
                 className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors"
                 title="Limpiar chat"
               >
@@ -228,6 +300,17 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
       {/* Memory Panel (overlay) */}
       {showMemory && selectedAgent && (
         <MemoryPanel agentId={selectedAgent.id} onClose={() => setShowMemory(false)} />
+      )}
+
+      {/* History Panel (overlay) — historial de conversaciones por agente */}
+      {showHistory && selectedAgent && (
+        <HistoryPanel
+          onClose={() => setShowHistory(false)}
+          onLoadConversation={loadConv}
+          activeConversationId={activeConvId}
+          agentId={selectedAgent.id}
+          userId={userId}
+        />
       )}
     </DropZone>
   );

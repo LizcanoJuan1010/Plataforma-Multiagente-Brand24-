@@ -7,6 +7,7 @@ import { BirthDataWizard } from "@/components/astrologia/BirthDataWizard";
 import { NatalChartChat } from "@/components/astrologia/NatalChartChat";
 import { DayAtGlanceCard } from "@/components/astrologia/DayAtGlanceCard";
 import { SubjectSwitcher, type AstroSubject } from "@/components/astrologia/SubjectSwitcher";
+import { DeleteSubjectModal } from "@/components/astrologia/DeleteSubjectModal";
 import { useAuth } from "@/contexts/AuthContext";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 
@@ -38,6 +39,7 @@ function AstrologiaContent() {
   const [activeSubjectId, setActiveSubjectIdState] = useState<string>("self");
   const [loading, setLoading] = useState(true);
   const [wizard, setWizard] = useState<{ open: boolean; mode: "new" | "edit"; profile?: BirthProfile }>({ open: false, mode: "edit" });
+  const [deleteTarget, setDeleteTarget] = useState<BirthProfile | null>(null);
   const [tab, setTab] = useState<Tab>("today");
 
   const setActiveSubjectId = useCallback((sid: string) => {
@@ -79,19 +81,39 @@ function AstrologiaContent() {
 
   const activeSubject = subjects.find((s) => s.subject_id === activeSubjectId) || subjects[0];
 
-  const handleDelete = async (sid: string) => {
+  const handleDeleteRequest = (sid: string) => {
+    const target = subjects.find((s) => s.subject_id === sid);
+    if (target) setDeleteTarget(target);
+  };
+
+  const handleDeleteConfirmed = async (cascade: boolean) => {
+    if (!deleteTarget) return;
+    const sid = deleteTarget.subject_id || "self";
     try {
-      await fetch(
-        `${getSSEBaseUrl()}/api/astrology/birth-profiles/${encodeURIComponent(sid)}?user_id=${encodeURIComponent(userId)}`,
+      const params = new URLSearchParams({ user_id: userId });
+      if (cascade) params.set("cascade_conversations", "true");
+      const res = await fetch(
+        `${getSSEBaseUrl()}/api/astrology/birth-profiles/${encodeURIComponent(sid)}?${params}`,
         { method: "DELETE" }
       );
-      // Si eliminamos el activo, cambiar a self / primer disponible
+      const data = res.ok ? await res.json() : null;
+      // Backend hace rebind automático del más antiguo a "self" cuando borramos
+      // self con otros perfiles. Si rebound_self_to viene set, el sujeto que
+      // ahora ocupa "self" era el con ese id antes. Después del refresh el
+      // active vendrá de localStorage o del primer perfil — ajustamos abajo.
+      const reboundFrom: string | null = data?.rebound_self_to ?? null;
       if (activeSubjectId === sid) {
-        const next = subjects.find((s) => s.subject_id !== sid);
-        if (next) setActiveSubjectId(next.subject_id || "self");
+        // Si borramos el activo, ir a self (que tras rebind sigue existiendo si
+        // había otros) o al primero disponible.
+        setActiveSubjectId("self");
+      } else if (reboundFrom && activeSubjectId === reboundFrom) {
+        // El subject_id que el usuario tenía activo fue promovido a self.
+        setActiveSubjectId("self");
       }
       loadAll();
-    } catch { /* ignore */ }
+    } catch { /* ignore */ } finally {
+      setDeleteTarget(null);
+    }
   };
 
   const subjectsForSwitcher: AstroSubject[] = subjects.map((s) => ({
@@ -124,7 +146,7 @@ function AstrologiaContent() {
                 const p = subjects.find((s) => s.subject_id === sid);
                 if (p) setWizard({ open: true, mode: "edit", profile: p });
               }}
-              onDelete={handleDelete}
+              onDelete={handleDeleteRequest}
             />
           )}
         </div>
@@ -178,10 +200,22 @@ function AstrologiaContent() {
               key={`${userId}-${activeSubject?.subject_id || "self"}`}
               userId={userId}
               subjectId={activeSubject?.subject_id}
+              subjectName={activeSubject?.name}
+              onSelectSubject={(sid) => setActiveSubjectId(sid)}
             />
           </div>
         )}
       </div>
+
+      {/* Delete modal */}
+      {deleteTarget && (
+        <DeleteSubjectModal
+          subjectName={deleteTarget.name}
+          isSelfRebind={(deleteTarget.subject_id || "self") === "self" && subjects.length > 1}
+          onConfirm={handleDeleteConfirmed}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
 
       {/* Wizard modal */}
       {wizard.open && (

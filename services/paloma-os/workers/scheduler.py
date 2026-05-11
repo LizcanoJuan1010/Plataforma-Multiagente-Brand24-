@@ -79,6 +79,21 @@ async def _run_daily_brief_handler() -> dict:
     return await DailyBriefGenerator().generate_and_distribute()
 
 
+async def _run_budget_scan_handler() -> dict:
+    """Snapshot diario PGN (datos.gov.co xjxk-qhsc) + detección de anomalías
+    presupuestales. Fase 3 — desfase 5min vs tick fiscal de 6:30 para no
+    coincidir."""
+    from workers.budget_monitor import run_budget_scan
+    return await run_budget_scan()
+
+
+async def _run_correlator_handler() -> dict:
+    """Correlación candidato↔fiscal cada 6h (Fase 2). Conservador: score≥0.5,
+    min 2 evidencias, disclaimer obligatorio en consumidor."""
+    from workers.candidate_fiscal_correlator import run_correlator
+    return await run_correlator()
+
+
 # ---- Job Definitions ----
 
 JOBS = [
@@ -172,6 +187,26 @@ JOBS = [
         "schedule_hour": 7,
         "schedule_minute": 30,
         "interval_hours": 24,
+    },
+    {
+        "id": "budget_daily_scan",
+        "name": "Snapshot Presupuesto Nacional",
+        "agent_id": "budget_monitor",
+        "handler": _run_budget_scan_handler,
+        "prompt": "(handler) snapshot PGN xjxk-qhsc + anomalias",
+        "schedule_hour": 6,
+        "schedule_minute": 35,  # +5min vs tick fiscal 6:30
+        "interval_hours": 24,
+    },
+    {
+        "id": "candidate_fiscal_correlator",
+        "name": "Correlator Candidato↔Fiscal",
+        "agent_id": "candidate_fiscal_correlator",
+        "handler": _run_correlator_handler,
+        "prompt": "(handler) co-mencion entidades/NITs por candidato",
+        "schedule_hour": 5,
+        "schedule_minute": 15,
+        "interval_hours": 6,
     },
     {
         "id": "fiscal_weekly_cross_ref",

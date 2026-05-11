@@ -1,0 +1,401 @@
+"""
+PalomaOS — Storage para módulos de inteligencia avanzada (Fase 1-3).
+
+Contiene helpers async para:
+  - user_watchlists       (NIT/entidad/keyword vigilados por el usuario)
+  - user_saved_searches   (filtros guardados de alertas/fiscal)
+  - candidate_fiscal_links (correlación candidato↔entidad/NIT)
+  - presupuesto_ejecucion  (snapshots diarios PGN)
+  - budget_alerts          (anomalías presupuestales)
+
+Convención: Mongo primary, JSON fallback per-collection si get_db() es None.
+Multi-loop safe: nunca cachea cliente entre loops; usa get_db() siempre.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import uuid
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from typing import Any
+
+from config import BASE_DIR
+from db import get_db
+from storage._mongo_helpers import mongo_fire_and_forget
+
+
+INTEL_DIR = BASE_DIR / "intelligence_data"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _now_iso() -> str:
+    return _now().isoformat()
+
+
+def _ensure_dir(sub: str) -> Path:
+    p = INTEL_DIR / sub
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def _atomic_write(filepath: Path, data: Any):
+    filepath.parent.mkdir(parents=True, exist_ok=True)
+    tmp_fd, tmp_path = tempfile.mkstemp(dir=filepath.parent, suffix=".tmp")
+    try:
+        with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, str(filepath))
+    except Exception:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
+def _load_json(filepath: Path, default):
+    if not filepath.exists():
+        return default
+    try:
+        with open(filepath, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+# ============================================================
+# WATCHLISTS
+# ============================================================
+
+async def watchlist_add(user_id: str, kind: str, value: str, label: str = "") -> dict:
+    """kind: nit | entity | candidate | sector | departamento | keyword"""
+    item = {
+        "id": uuid.uuid4().hex[:12],
+        "user_id": user_id,
+        "kind": kind,
+        "value": value,
+        "label": label or value,
+        "created_at": _now_iso(),
+    }
+    db = get_db()
+    if db is not None:
+        try:
+            await db["user_watchlists"].insert_one({**item})
+            return item
+        except Exception:
+            pass
+    # JSON fallback
+    f = _ensure_dir("watchlists") / f"{user_id}.json"
+    items = _load_json(f, [])
+    items.append(item)
+    _atomic_write(f, items)
+    return item
+
+
+async def watchlist_remove(user_id: str, item_id: str) -> bool:
+    db = get_db()
+    if db is not None:
+        try:
+            r = await db["user_watchlists"].delete_one({"user_id": user_id, "id": item_id})
+            return r.deleted_count > 0
+        except Exception:
+            pass
+    f = _ensure_dir("watchlists") / f"{user_id}.json"
+    items = _load_json(f, [])
+    new = [it for it in items if it.get("id") != item_id]
+    if len(new) != len(items):
+        _atomic_write(f, new)
+        return True
+    return False
+
+
+async def watchlist_list(user_id: str) -> list[dict]:
+    db = get_db()
+    if db is not None:
+        try:
+            cursor = db["user_watchlists"].find(
+                {"user_id": user_id}, {"_id": 0}
+            ).sort("created_at", -1).limit(500)
+            return [doc async for doc in cursor]
+        except Exception:
+            pass
+    f = _ensure_dir("watchlists") / f"{user_id}.json"
+    items = _load_json(f, [])
+    return sorted(items, key=lambda x: x.get("created_at", ""), reverse=True)
+
+
+# ============================================================
+# SAVED SEARCHES (filtros guardados)
+# ============================================================
+
+async def saved_search_add(user_id: str, scope: str, name: str, filters: dict) -> dict:
+    """scope: alerts | fiscal | budget"""
+    item = {
+        "id": uuid.uuid4().hex[:12],
+        "user_id": user_id,
+        "scope": scope,
+        "name": name,
+        "filters": filters,
+        "created_at": _now_iso(),
+        "last_used_at": _now_iso(),
+        "use_count": 0,
+    }
+    db = get_db()
+    if db is not None:
+        try:
+            await db["user_saved_searches"].insert_one({**item})
+            return item
+        except Exception:
+            pass
+    f = _ensure_dir("saved_searches") / f"{user_id}.json"
+    items = _load_json(f, [])
+    items.append(item)
+    _atomic_write(f, items)
+    return item
+
+
+async def saved_search_list(user_id: str, scope: str | None = None) -> list[dict]:
+    db = get_db()
+    if db is not None:
+        try:
+            q = {"user_id": user_id}
+            if scope:
+                q["scope"] = scope
+            cursor = db["user_saved_searches"].find(q, {"_id": 0}).sort("last_used_at", -1).limit(200)
+            return [doc async for doc in cursor]
+        except Exception:
+            pass
+    f = _ensure_dir("saved_searches") / f"{user_id}.json"
+    items = _load_json(f, [])
+    if scope:
+        items = [it for it in items if it.get("scope") == scope]
+    return sorted(items, key=lambda x: x.get("last_used_at", ""), reverse=True)
+
+
+async def saved_search_delete(user_id: str, item_id: str) -> bool:
+    db = get_db()
+    if db is not None:
+        try:
+            r = await db["user_saved_searches"].delete_one({"user_id": user_id, "id": item_id})
+            return r.deleted_count > 0
+        except Exception:
+            pass
+    f = _ensure_dir("saved_searches") / f"{user_id}.json"
+    items = _load_json(f, [])
+    new = [it for it in items if it.get("id") != item_id]
+    if len(new) != len(items):
+        _atomic_write(f, new)
+        return True
+    return False
+
+
+# ============================================================
+# CANDIDATE ↔ FISCAL LINKS (Fase 2)
+# ============================================================
+
+async def candidate_fiscal_links_save(candidate_id: str, links: list[dict], evidence_count: int) -> None:
+    """links: [{type: entity|contractor_nit, value, label, score, evidence: [...]}, ...]"""
+    doc = {
+        "_id": candidate_id,
+        "candidate_id": candidate_id,
+        "links": links,
+        "evidence_count": evidence_count,
+        "updated_at": _now_iso(),
+        "updated_at_dt": _now(),
+    }
+    db = get_db()
+    if db is not None:
+        try:
+            await db["candidate_fiscal_links"].replace_one(
+                {"_id": candidate_id}, doc, upsert=True
+            )
+            return
+        except Exception:
+            pass
+    f = _ensure_dir("candidate_links") / f"{candidate_id}.json"
+    _atomic_write(f, doc)
+
+
+async def candidate_fiscal_links_get(candidate_id: str) -> dict | None:
+    db = get_db()
+    if db is not None:
+        try:
+            doc = await db["candidate_fiscal_links"].find_one(
+                {"candidate_id": candidate_id}, {"_id": 0}
+            )
+            return doc
+        except Exception:
+            pass
+    f = _ensure_dir("candidate_links") / f"{candidate_id}.json"
+    return _load_json(f, None)
+
+
+# ============================================================
+# PRESUPUESTO EJECUCIÓN (Fase 3)
+# ============================================================
+
+async def budget_snapshot_save(rows: list[dict], observed_date: str) -> int:
+    """Guarda snapshot diario completo. Idempotente por (entidad+fuente+fecha)."""
+    if not rows:
+        return 0
+
+    norm = []
+    for r in rows:
+        norm.append({
+            "observed_date": observed_date,
+            "observed_at_dt": _now(),
+            "fuente_de_financiacion": r.get("fuente_de_financiaci_n") or r.get("fuente_de_financiacion") or "",
+            "situacion_de_fondos": r.get("situacion_de_fondos") or "",
+            "recurso_presupuestal": r.get("recurso_presupuestal") or "",
+            "codigo_sector": r.get("codigo_del_sector") or "",
+            "nombre_sector": r.get("nombre_del_sector") or "",
+            "codigo_entidad": r.get("codigo_entidad") or "",
+            "nombre_entidad": r.get("nombre_entidad") or "",
+            "apropiacion_vigente": _to_float(r.get("apropiaci_n_vigente")),
+            "compromisos": _to_float(r.get("compromisos")),
+            "obligaciones": _to_float(r.get("obligaciones")),
+            "pagos": _to_float(r.get("pagos")),
+        })
+
+    db = get_db()
+    if db is not None:
+        try:
+            # delete same-date snapshot first (idempotente para re-run mismo día)
+            await db["presupuesto_ejecucion"].delete_many({"observed_date": observed_date})
+            res = await db["presupuesto_ejecucion"].insert_many(norm, ordered=False)
+            return len(res.inserted_ids)
+        except Exception:
+            pass
+
+    f = _ensure_dir("budget") / f"{observed_date}.json"
+    _atomic_write(f, norm)
+    return len(norm)
+
+
+def _to_float(val) -> float:
+    if val is None or val == "":
+        return 0.0
+    try:
+        return float(val)
+    except Exception:
+        return 0.0
+
+
+async def budget_overview() -> dict:
+    """Resumen agregado del último snapshot."""
+    db = get_db()
+    if db is None:
+        return _budget_overview_json()
+    try:
+        latest = await db["presupuesto_ejecucion"].find_one(sort=[("observed_date", -1)])
+        if not latest:
+            return {"available": False}
+        observed_date = latest["observed_date"]
+        cursor = db["presupuesto_ejecucion"].find({"observed_date": observed_date})
+        rows = [r async for r in cursor]
+        return _aggregate_overview(rows, observed_date)
+    except Exception:
+        return _budget_overview_json()
+
+
+def _budget_overview_json() -> dict:
+    bd = _ensure_dir("budget")
+    files = sorted(bd.glob("*.json"))
+    if not files:
+        return {"available": False}
+    latest = files[-1]
+    rows = _load_json(latest, [])
+    return _aggregate_overview(rows, latest.stem)
+
+
+def _aggregate_overview(rows: list[dict], observed_date: str) -> dict:
+    total_apr = sum(r.get("apropiacion_vigente", 0) for r in rows)
+    total_com = sum(r.get("compromisos", 0) for r in rows)
+    total_obl = sum(r.get("obligaciones", 0) for r in rows)
+    total_pag = sum(r.get("pagos", 0) for r in rows)
+
+    # by sector aggregation
+    by_sector: dict[str, dict] = {}
+    for r in rows:
+        s = r.get("nombre_sector") or "SIN SECTOR"
+        agg = by_sector.setdefault(s, {"apropiacion": 0.0, "compromisos": 0.0, "obligaciones": 0.0, "pagos": 0.0, "entidades": 0})
+        agg["apropiacion"] += r.get("apropiacion_vigente", 0)
+        agg["compromisos"] += r.get("compromisos", 0)
+        agg["obligaciones"] += r.get("obligaciones", 0)
+        agg["pagos"] += r.get("pagos", 0)
+        agg["entidades"] += 1
+
+    sectors = []
+    for name, agg in by_sector.items():
+        ej_pct = (agg["compromisos"] / agg["apropiacion"] * 100) if agg["apropiacion"] > 0 else 0
+        sectors.append({
+            "nombre": name,
+            "apropiacion": agg["apropiacion"],
+            "compromisos": agg["compromisos"],
+            "obligaciones": agg["obligaciones"],
+            "pagos": agg["pagos"],
+            "ejecucion_pct": round(ej_pct, 2),
+            "entidades": agg["entidades"],
+        })
+    sectors.sort(key=lambda x: -x["apropiacion"])
+
+    return {
+        "available": True,
+        "observed_date": observed_date,
+        "totals": {
+            "apropiacion_vigente": total_apr,
+            "compromisos": total_com,
+            "obligaciones": total_obl,
+            "pagos": total_pag,
+            "ejecucion_pct": round((total_com / total_apr * 100) if total_apr > 0 else 0, 2),
+            "obligado_pct": round((total_obl / total_apr * 100) if total_apr > 0 else 0, 2),
+            "pagado_pct": round((total_pag / total_apr * 100) if total_apr > 0 else 0, 2),
+        },
+        "sectors": sectors,
+        "total_rows": len(rows),
+    }
+
+
+async def budget_by_sector(sector: str) -> list[dict]:
+    db = get_db()
+    if db is None:
+        return []
+    try:
+        latest = await db["presupuesto_ejecucion"].find_one(sort=[("observed_date", -1)])
+        if not latest:
+            return []
+        cursor = db["presupuesto_ejecucion"].find(
+            {"observed_date": latest["observed_date"], "nombre_sector": sector},
+            {"_id": 0},
+        )
+        rows = [r async for r in cursor]
+        for r in rows:
+            r["ejecucion_pct"] = round(
+                (r.get("compromisos", 0) / r["apropiacion_vigente"] * 100)
+                if r.get("apropiacion_vigente", 0) > 0 else 0, 2
+            )
+        rows.sort(key=lambda x: -x.get("apropiacion_vigente", 0))
+        return rows
+    except Exception:
+        return []
+
+
+async def budget_history(entity_codigo: str, days: int = 60) -> list[dict]:
+    """Serie temporal de un código de entidad (codigo_entidad) días recientes."""
+    db = get_db()
+    if db is None:
+        return []
+    since = (_now() - timedelta(days=days)).strftime("%Y-%m-%d")
+    try:
+        cursor = db["presupuesto_ejecucion"].find(
+            {"codigo_entidad": entity_codigo, "observed_date": {"$gte": since}},
+            {"_id": 0, "observed_date": 1, "apropiacion_vigente": 1, "compromisos": 1, "obligaciones": 1, "pagos": 1, "nombre_entidad": 1},
+        ).sort("observed_date", 1)
+        return [r async for r in cursor]
+    except Exception:
+        return []

@@ -289,8 +289,10 @@ CANDIDATE_SEARCH_TERMS = {
         "senador Cepeda", "Cepeda izquierda",
     ],
     "pipe_cordoba": [
-        "Pipe Cordoba", "Felipe Cordoba", "Pipe presidente",
-        "Pipe Cordoba 2026", "Cordoba candidato",
+        "Pipe Cordoba", "Carlos Felipe Cordoba", "Cordoba Larrarte",
+        "Felipe Cordoba excontralor", "Pipe Cordoba presidente",
+        "Pipe Cordoba 2026", "Volvamos a Confiar", "VolvamosAConfiar",
+        "@pipecordoba",
     ],
     "clara_lopez": [
         "Clara Lopez Obregon", "Esperanza Democratica", "Clara Lopez presidenta",
@@ -971,6 +973,91 @@ async def _collect_twitterapi_io(keywords: list[str], max_results: int) -> list[
     return comments
 
 
+# ─────────────── TikTok via Apify ───────────────
+# Estado del gate para no quemar saldo del plan FREE de Apify ($5/mes):
+# - Solo se llama cada TIKTOK_POLL_INTERVAL segundos (default 12h).
+# - Solo se usan los TIKTOK_MAX_KEYWORDS_PER_RUN keywords más prioritarios.
+# - El cliente trae quota guard interno: si Apify devuelve 402/429 o el uso
+#   pasa de 95% del cap mensual, `is_quota_ok()` devuelve False y aquí
+#   abortamos sin hacer requests, dejando que el fallback DDG se active.
+_tiktok_state = {"last_run": 0.0}
+
+
+async def _collect_tiktok_apify(keywords: list[str], max_results: int) -> list[dict]:
+    """Recolecta videos de TikTok via Apify clockworks~tiktok-scraper.
+    Gating temporal + quota guard para respetar el plan FREE de $5/mes."""
+    import time as _time
+    from os import getenv as _ge
+
+    try:
+        from clients.tiktok_client import tiktok_client
+    except ImportError:
+        return []
+
+    if not tiktok_client.is_configured:
+        return []
+
+    poll_interval = int(_ge("TIKTOK_POLL_INTERVAL", "43200"))  # 12h default
+    max_keywords = int(_ge("TIKTOK_MAX_KEYWORDS_PER_RUN", "4"))
+    per_keyword = int(_ge("TIKTOK_RESULTS_PER_KEYWORD", "20"))
+
+    now = _time.time()
+    if now - _tiktok_state["last_run"] < poll_interval:
+        return []  # aún no toca correr — silencioso para no spamear logs
+
+    # Quota guard antes de cualquier request real.
+    if not await tiktok_client.is_quota_ok():
+        logger.info("[Social] TikTok skipped: cuota Apify agotada o en cooldown")
+        return []
+
+    _tiktok_state["last_run"] = now
+    top_keywords = keywords[:max_keywords]
+    comments: list[dict] = []
+    for keyword in top_keywords:
+        try:
+            results = await tiktok_client.search_videos(keyword, max_results=per_keyword)
+            for v in results:
+                if not isinstance(v, dict):
+                    continue
+                author = v.get("authorMeta") or {}
+                username = author.get("name", "") if isinstance(author, dict) else ""
+                video_id = str(v.get("id", "") or "")
+                if not video_id and v.get("webVideoUrl"):
+                    video_id = v["webVideoUrl"].rstrip("/").rsplit("/", 1)[-1]
+                text = (v.get("text") or "").strip()
+                if not text or len(text) < 5:
+                    continue
+                comments.append({
+                    "id": f"tt_{video_id}" if video_id else None,
+                    "platform": "tiktok",
+                    "author": f"@{username}" if username else "desconocido",
+                    "text": text[:500],
+                    "url": v.get("webVideoUrl", ""),
+                    "video_id": video_id,
+                    "keyword": keyword,
+                    "source": "apify_tiktok",
+                    "published_at": v.get("createTimeISO", "") or "",
+                    "likes": int(v.get("diggCount", 0) or 0),
+                    "shares": int(v.get("shareCount", 0) or 0),
+                    "views": int(v.get("playCount", 0) or 0),
+                    "replies_count": int(v.get("commentCount", 0) or 0),
+                    "follower_count": int(author.get("fans", 0) or 0) if isinstance(author, dict) else 0,
+                })
+        except Exception as e:
+            logger.error(f"[Social] TikTok Apify error para '{keyword[:30]}': {e}")
+            # Si el cliente activó cooldown por 402/429, abortamos el resto de
+            # los keywords del run para no acumular más errores.
+            if not await tiktok_client.is_quota_ok():
+                logger.warning("[Social] TikTok abortando keywords restantes — cuota agotada")
+                break
+        await asyncio.sleep(1)  # rate-limit courtesy
+    logger.info(
+        f"[Social] TikTok Apify: {len(comments)} videos de {len(top_keywords)} keywords "
+        f"(quota: {tiktok_client.get_quota_snapshot()})"
+    )
+    return comments
+
+
 async def _collect_youtube_api(keywords: list[str], max_results: int) -> list[dict]:
     """Recolecta comentarios de YouTube via API nativa.
     Itera sobre YOUTUBE_MONITOR_CHANNELS (lista de canales) + YOUTUBE_CHANNEL_ID (canal propio).
@@ -1595,8 +1682,26 @@ async def collect_social_mentions(
             if processed:
                 all_comments.append(processed)
 
-    # 6. DuckDuckGo fallback para plataformas sin API configurada
-    ddg_platforms = [p for p in platforms if p == "tiktok"]
+    # 5b. TikTok via Apify — gateado por intervalo + quota guard.
+    # Si el cliente está configurado Y la cuota OK, evitamos el fallback DDG.
+    _tiktok_apify_active = False
+    if "tiktok" in platforms:
+        try:
+            from clients.tiktok_client import tiktok_client
+            _tiktok_apify_active = tiktok_client.is_configured
+        except ImportError:
+            _tiktok_apify_active = False
+        if _tiktok_apify_active:
+            raw = await _collect_tiktok_apify(keywords, max_results)
+            for c in raw:
+                processed = await _process_and_store(c)
+                if processed:
+                    all_comments.append(processed)
+
+    # 6. DuckDuckGo fallback para plataformas sin API configurada.
+    # TikTok solo cae a DDG si Apify NO está configurado (no si está cooldown
+    # transitorio — para eso, deja que el ciclo siguiente reintente con Apify).
+    ddg_platforms = [] if _tiktok_apify_active else [p for p in platforms if p == "tiktok"]
 
     # Twitter: fallback DDG solo si ni MCP ni TwitterAPI.io estan disponibles
     _twitter_api_io_available = False
@@ -1673,13 +1778,25 @@ _CANDIDATE_NAME_STOPWORDS = frozenset(
 )
 
 
+# Ruido típico de HTML/markup que se cuela cuando un snippet llega sin sanitizar.
+_HTML_NOISE_STOPWORDS = frozenset({
+    "href", "src", "alt", "rel", "nofollow", "noopener", "noreferrer",
+    "target", "blank", "img", "div", "span", "class", "style", "http",
+    "https", "www", "com", "html", "amp", "nbsp", "quot",
+})
+
+
 def extract_word_frequencies(comments: list[dict], limit: int = 100) -> list[dict]:
     """Extract top word frequencies from comment texts, excluding stopwords."""
     counter: Counter = Counter()
-    all_stopwords = _SPANISH_STOPWORDS | _CANDIDATE_NAME_STOPWORDS
+    all_stopwords = _SPANISH_STOPWORDS | _CANDIDATE_NAME_STOPWORDS | _HTML_NOISE_STOPWORDS
 
     for c in comments:
         text = c.get("text", "").lower()
+        # Strip HTML tags and entities BEFORE tokenizing — si no, atributos como
+        # `href`, `src`, etc., sobreviven al regex de chars especiales y dominan el ranking.
+        text = re.sub(r'<[^>]+>', ' ', text)
+        text = re.sub(r'&[a-z#0-9]+;', ' ', text)
         # Remove URLs, mentions, special chars
         text = re.sub(r'https?://\S+', '', text)
         text = re.sub(r'@\w+', '', text)

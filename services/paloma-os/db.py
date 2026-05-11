@@ -667,4 +667,31 @@ async def ensure_indexes() -> None:
     await col.create_index([("categoria", ASCENDING), ("fecha", DESCENDING)], name="fin_categoria_fecha")
     await col.create_index([("created_by", ASCENDING)], name="fin_created_by")
 
-    print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG)")
+    # --- Inteligencia avanzada (Fases 1-3) ---
+    col = _db["user_watchlists"]
+    await col.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created")
+    await col.create_index([("kind", ASCENDING), ("value", ASCENDING)], name="kind_value")
+
+    col = _db["user_saved_searches"]
+    await col.create_index([("user_id", ASCENDING), ("scope", ASCENDING)], name="user_scope")
+    await col.create_index([("last_used_at", DESCENDING)], name="last_used_desc")
+
+    col = _db["candidate_fiscal_links"]
+    await col.create_index([("candidate_id", ASCENDING)], unique=True, name="candidate_unique")
+    await col.create_index([("updated_at_dt", DESCENDING)], name="updated_desc")
+
+    col = _db["presupuesto_ejecucion"]
+    await col.create_index([("observed_date", DESCENDING)], name="obs_date_desc")
+    await col.create_index([("nombre_sector", ASCENDING), ("observed_date", DESCENDING)], name="sector_obs")
+    await col.create_index([("codigo_entidad", ASCENDING), ("observed_date", DESCENDING)], name="entidad_obs")
+    # TTL: snapshots expiran tras 24 meses (PGN se planea por vigencia bianual)
+    try:
+        await col.create_index(
+            [("observed_at_dt", ASCENDING)],
+            name="presup_ttl",
+            expireAfterSeconds=730 * 86400,
+        )
+    except Exception:
+        pass
+
+    print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG + intelligence)")

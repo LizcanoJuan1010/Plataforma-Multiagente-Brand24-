@@ -165,18 +165,31 @@ def _get_video_briefs_json(platform, limit) -> list[dict]:
 
 
 def get_video_brief_by_id(brief_id: str) -> dict | None:
-    """Obtiene un brief por ID. MongoDB primary, JSON fallback."""
+    """Obtiene un brief por ID. MongoDB primary, JSON fallback.
+
+    ATENCIÓN: si te llaman desde un handler async, NO uses esta función —
+    cae silenciosamente al JSON file (que puede estar desactualizado vs Mongo).
+    Usa `get_video_brief_by_id_async` en código async.
+    """
     db = get_db()
     if db is not None:
         import asyncio
         try:
             loop = asyncio.get_event_loop()
             if loop.is_running():
-                pass
-            else:
-                return asyncio.run(
-                    db["video_briefs"].find_one({"id": brief_id}, {"_id": 0})
+                # Llamada inválida desde código async. Loggear ruidoso y
+                # devolver None inmediatamente — el caller debe migrar a la
+                # versión async, no caer al JSON desincronizado.
+                import logging
+                logging.getLogger("paloma.video_storage").error(
+                    "[video_storage] get_video_brief_by_id() llamado desde event loop activo "
+                    "para brief_id=%s. Migrar a get_video_brief_by_id_async() — sin migración, "
+                    "MongoDB no se consulta.", brief_id,
                 )
+                return None
+            return asyncio.run(
+                db["video_briefs"].find_one({"id": brief_id}, {"_id": 0})
+            )
         except Exception:
             pass
 
@@ -456,7 +469,14 @@ def update_video_generation_task(
     aspect_ratio: str = None,
     error_message: str = None,
 ) -> dict | None:
-    """Actualiza tarea de generacion. MongoDB primary, JSON fallback."""
+    """Actualiza tarea de generacion. JSON sync siempre + Mongo fire-and-forget.
+
+    Esta función se llama desde código async (handlers FastAPI). Antes el path
+    Mongo se descartaba silenciosamente cuando el event loop estaba corriendo,
+    dejando Mongo desactualizada respecto a JSON. Ahora: escribimos JSON sync
+    (fuente de verdad para reads sync) y lanzamos el update a Mongo via
+    `mongo_fire_and_forget` (no espera, pero loggea fallos).
+    """
     updates: dict = {"status": status}
     if video_path:
         updates["video_path"] = video_path
@@ -469,34 +489,29 @@ def update_video_generation_task(
     if status in ("completed", "error"):
         updates["completed_at"] = _now_iso()
 
-    db = get_db()
-    if db is not None:
-        import asyncio
-        try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                pass
-            else:
-                from pymongo import ReturnDocument
-                return asyncio.run(
-                    db["video_generations"].find_one_and_update(
-                        {"id": task_id},
-                        {"$set": updates},
-                        return_document=ReturnDocument.AFTER,
-                        projection={"_id": 0},
-                    )
-                )
-        except Exception:
-            pass
-
-    # JSON fallback
+    # JSON: source of truth para reads sync. Siempre.
     tasks = _load_json(GENERATIONS_FILE)
+    updated_task: dict | None = None
     for t in tasks:
         if t.get("id") == task_id:
             t.update(updates)
-            _save_json(GENERATIONS_FILE, tasks)
-            return t
-    return None
+            updated_task = t
+            break
+    if updated_task is not None:
+        _save_json(GENERATIONS_FILE, tasks)
+
+    # Mongo: best-effort, programado en el loop actual sin bloquear.
+    db = get_db()
+    if db is not None:
+        try:
+            mongo_fire_and_forget(
+                db["video_generations"].update_one(
+                    {"id": task_id}, {"$set": updates},
+                )
+            )
+        except Exception:
+            pass
+    return updated_task
 
 
 def get_video_generation_task(task_id: str) -> dict | None:

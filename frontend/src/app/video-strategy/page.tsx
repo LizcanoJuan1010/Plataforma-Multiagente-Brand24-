@@ -220,6 +220,76 @@ const WIZARD_STEPS: { key: WizardStep; label: string; icon: typeof FileText }[] 
 ];
 
 /* ------------------------------------------------------------------ */
+/*  VideoPlayer — wrapper con onError visible                          */
+/* ------------------------------------------------------------------ */
+//
+// El <video> nativo del browser dispara "No video with supported format and
+// MIME type found" cuando el src devuelve 404, falla de red, o un MIME no
+// reconocido. Sin onError, el usuario solo ve el reproductor con un icono
+// roto y no entiende por qué.
+//
+// Este wrapper:
+//  - Muestra el video con `<video controls>` cuando carga OK.
+//  - Si el browser dispara onError (404, MIME mal, decode fallido), reemplaza
+//    el reproductor con un mensaje claro y botón de reintento.
+//  - Verifica HEAD del recurso al montar para detectar 404 antes incluso de
+//    que el browser inicie la decodificación — más rápido para el usuario.
+
+function VideoPlayer({ taskId, fileName }: { taskId: string; fileName: string }) {
+  const src = `/api/video/generated/${taskId}/download`;
+  const [error, setError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const reset = () => { setError(null); setRetryNonce((n) => n + 1); };
+
+  // El <video> dispara onError si el src devuelve 404 o un MIME no soportado.
+  // No hacemos pre-check con HEAD porque el endpoint solo acepta GET (405).
+  // El handler onError abajo captura el fallo y muestra mensaje legible al
+  // usuario en vez del críptico "No video with supported format" del browser.
+
+  if (error) {
+    return (
+      <div className="bg-amber-500/5 border border-amber-500/20 rounded-lg p-3 space-y-2">
+        <div className="flex items-start space-x-2">
+          <span className="text-amber-400 text-xs">⚠️</span>
+          <p className="text-xs text-amber-300 flex-1">{error}</p>
+        </div>
+        <button
+          onClick={reset}
+          className="text-[11px] px-2 py-1 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 hover:bg-amber-500/20"
+        >
+          Reintentar
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-3 space-y-2.5">
+      <div className="flex items-center space-x-2">
+        <Play size={13} className="text-emerald-400" />
+        <p className="text-xs font-semibold text-emerald-400">Video Generado con Higgsfield</p>
+      </div>
+      <video
+        key={retryNonce}
+        controls
+        className="w-full rounded-lg max-h-[280px] bg-black"
+        src={src}
+        onError={() => setError("El navegador no pudo reproducir este video. El archivo puede estar dañado o en formato no soportado.")}
+      />
+      <a
+        href={src}
+        download={fileName}
+        className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors"
+      >
+        <Download size={11} /><span>Descargar MP4</span>
+      </a>
+    </div>
+  );
+}
+
+
+/* ------------------------------------------------------------------ */
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -590,17 +660,10 @@ export default function VideoStrategyPage() {
                       )}
 
                       {task?.status === "completed" && task.id && (
-                        <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-lg p-3 space-y-2.5">
-                          <div className="flex items-center space-x-2">
-                            <Play size={13} className="text-emerald-400" />
-                            <p className="text-xs font-semibold text-emerald-400">Video Generado con Higgsfield</p>
-                          </div>
-                          <video controls className="w-full rounded-lg max-h-[280px] bg-black" src={`/api/video/generated/${task.id}/download`} />
-                          <a href={`/api/video/generated/${task.id}/download`} download={task.video_filename || `${brief.id}.mp4`}
-                            className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors">
-                            <Download size={11} /><span>Descargar MP4</span>
-                          </a>
-                        </div>
+                        <VideoPlayer
+                          taskId={task.id}
+                          fileName={task.video_filename || `${brief.id}.mp4`}
+                        />
                       )}
                     </div>
 

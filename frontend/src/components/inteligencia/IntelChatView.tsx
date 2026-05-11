@@ -50,6 +50,10 @@ interface ProfileDef {
   skills: string[];
   divisions: string[];
   kb: string[];
+  // §3.1 — Recomienda activar Modo profundo (thinking) cuando el usuario
+  // selecciona EXCLUSIVAMENTE este perfil y el toggle está apagado. UX es no
+  // intrusiva: solo un hint visual junto al botón Brain.
+  recommendsThinking?: boolean;
 }
 
 const PROFILES: ProfileDef[] = [
@@ -82,6 +86,7 @@ const PROFILES: ProfileDef[] = [
     skills: ["Estrategia diaria", "Analisis de tendencias", "Briefing ejecutivo", "Monitoreo de redes", "Agenda y calendario", "Coordinacion de agentes"],
     divisions: ["producto_estrategia", "soporte_war_room"],
     kb: ["perfil_paloma.txt", "voz_paloma.txt", "contexto_colombia_2026.txt", "objeciones_y_defensas.txt"],
+    recommendsThinking: true,
   },
   {
     id: "investigador",
@@ -92,6 +97,7 @@ const PROFILES: ProfileDef[] = [
     skills: ["Investigacion profunda", "Web scraping (Firecrawl)", "Google Trends", "Perfilamiento OSINT", "Analisis de entrevistas", "Reportes con fuentes", "Verificacion de hechos"],
     divisions: ["soporte_war_room", "contexto_relaciones"],
     kb: ["contexto_colombia_2026.txt", "perfil_paloma.txt"],
+    recommendsThinking: true,
   },
   {
     id: "analista_crisis",
@@ -102,6 +108,7 @@ const PROFILES: ProfileDef[] = [
     skills: ["Prediccion de crisis", "Fact-checking", "Respuesta a fake news", "Control de danos", "Monitoreo de ataques virales", "Comunicacion de crisis"],
     divisions: ["crisis_testing", "soporte_war_room"],
     kb: ["perfil_paloma.txt", "objeciones_y_defensas.txt", "contexto_colombia_2026.txt"],
+    recommendsThinking: true,
   },
   {
     id: "abogado_electoral",
@@ -112,6 +119,7 @@ const PROFILES: ProfileDef[] = [
     skills: ["Compliance CNE", "Ley 996", "Fuentes juridicas", "Riesgos legales", "Comunicaciones legales", "Contratos SECOP"],
     divisions: ["juridico_legal", "soporte_war_room"],
     kb: ["marco_juridico_electoral.txt", "contexto_colombia_2026.txt"],
+    recommendsThinking: true,
   },
   {
     id: "analista_financiero",
@@ -122,6 +130,7 @@ const PROFILES: ProfileDef[] = [
     skills: ["Contratos SECOP II", "Deteccion de anomalias", "Alertas de riesgo", "Cruce de contratistas", "Reportes fiscales", "datos.gov.co"],
     divisions: ["soporte_war_room"],
     kb: [],
+    recommendsThinking: true,
   },
   {
     id: "medico_integral",
@@ -378,6 +387,103 @@ function TypingCursor() {
 }
 
 // ═══════════════════════════════════════════════════════════
+//  FEEDBACK BAR (§4.1) — 👍/👎 + comentario opcional bajo cada respuesta
+// ═══════════════════════════════════════════════════════════
+
+function FeedbackBar({ jobId, userId }: { jobId: string; userId: string }) {
+  const [rating, setRating] = useState<"up" | "down" | null>(null);
+  const [showCommentBox, setShowCommentBox] = useState(false);
+  const [comment, setComment] = useState("");
+  const [sending, setSending] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const submit = async (r: "up" | "down", text?: string) => {
+    if (sending) return;
+    setSending(true);
+    try {
+      const res = await fetch(`${getSSEBaseUrl()}/api/chat/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_id: jobId, user_id: userId, rating: r, comment: text }),
+      });
+      if (res.ok) {
+        setRating(r);
+        setSaved(true);
+        if (!text) setShowCommentBox(r === "down"); // pedir comentario solo en 👎
+      }
+    } catch { /* no-fail UI */ }
+    finally { setSending(false); }
+  };
+
+  if (saved && !showCommentBox) {
+    return (
+      <div className="flex items-center gap-2 pl-2 text-[11px] text-slate-500">
+        <span>{rating === "up" ? "👍" : "👎"}</span>
+        <span>Gracias por tu feedback</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-start gap-2 pl-2 pt-1">
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => submit("up")}
+          disabled={sending || rating !== null}
+          title="Esta respuesta fue útil"
+          className={`w-7 h-7 rounded-md flex items-center justify-center text-xs transition-colors ${
+            rating === "up"
+              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+              : "text-slate-500 hover:text-emerald-300 hover:bg-emerald-500/10 border border-transparent"
+          }`}
+        >
+          👍
+        </button>
+        <button
+          type="button"
+          onClick={() => submit("down")}
+          disabled={sending || rating !== null}
+          title="Esta respuesta no fue útil"
+          className={`w-7 h-7 rounded-md flex items-center justify-center text-xs transition-colors ${
+            rating === "down"
+              ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+              : "text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent"
+          }`}
+        >
+          👎
+        </button>
+      </div>
+      {showCommentBox && (
+        <div className="flex flex-1 gap-2 items-start">
+          <textarea
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="¿Qué falló o qué esperabas? (opcional)"
+            rows={1}
+            className="flex-1 min-w-0 bg-[#080E1A] border border-rose-500/30 rounded-lg px-2 py-1 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-rose-400/50 resize-none max-h-24"
+            disabled={sending}
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              if (rating) {
+                await submit(rating, comment.trim() || undefined);
+                setShowCommentBox(false);
+              }
+            }}
+            disabled={sending}
+            className="text-xs px-2 py-1 rounded-md bg-rose-500/20 text-rose-200 border border-rose-500/40 hover:bg-rose-500/30 disabled:opacity-50"
+          >
+            Enviar
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════
 //  PLUS MENU (file upload + filters)
 // ═══════════════════════════════════════════════════════════
 
@@ -458,7 +564,7 @@ function PlusMenu({
         </span>
       )}
 
-      <input ref={fileRef} type="file" multiple accept=".pdf,.docx,.doc,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.gif" className="hidden" onChange={(e) => { if (e.target.files?.length) { onFiles(e.target.files); e.target.value = ""; } setOpen(false); }} />
+      <input ref={fileRef} type="file" multiple accept=".pdf,.docx,.doc,.txt,.csv,.md,.png,.jpg,.jpeg,.webp,.gif,.xlsx,.xls,.pptx,.ppt" className="hidden" onChange={(e) => { if (e.target.files?.length) { onFiles(e.target.files); e.target.value = ""; } setOpen(false); }} />
 
       {open && (
         <div className="absolute bottom-12 left-0 w-[320px] max-h-[75vh] overflow-y-auto bg-[#0d1526] border border-[#1e3054] rounded-2xl shadow-2xl shadow-black/40 z-50">
@@ -846,6 +952,19 @@ export function IntelChatView() {
     });
   }, [userId]);
 
+  // §3.1 — Sugerimos activar Modo profundo cuando el usuario está enfocado
+  // EXCLUSIVAMENTE en un perfil analítico (estratega/investigador/crisis/abogado/
+  // financiero) y aún no lo ha activado. Hint visual no intrusivo en el botón Brain.
+  const recommendsThinking = useMemo(() => {
+    if (filters.profiles.length === 0 || filters.profiles.length === ALL_PROFILE_IDS.length) {
+      return false;  // todos los perfiles activos = no es enfoque analítico
+    }
+    return filters.profiles.every((pid) => {
+      const p = PROFILES.find((x) => x.id === pid);
+      return Boolean(p?.recommendsThinking);
+    });
+  }, [filters.profiles]);
+
   const {
     messages, isStreaming, thinkingText, thinkingState,
     agentSteps, orchestrationStartTime,
@@ -1023,6 +1142,9 @@ export function IntelChatView() {
                 {steps.map((step, si) => (
                   <AgentCard key={`${step.agent_id}-${si}`} step={step} isLast={si === steps.length - 1} isStreaming={isCurrent} />
                 ))}
+                {!isCurrent && msg.jobId && (
+                  <FeedbackBar jobId={msg.jobId} userId={userId} />
+                )}
               </div>
             );
           })}
@@ -1079,15 +1201,25 @@ export function IntelChatView() {
               disabled={isStreaming}
               title={thinking
                 ? "Modo razonamiento ACTIVO — el agente piensa antes de responder (más lento, más inteligente). Click para desactivar."
-                : "Activar modo razonamiento — respuestas más profundas, mayor latencia y costo."}
+                : (recommendsThinking
+                    ? "Recomendado para este perfil: activa razonamiento profundo para análisis de mayor calidad."
+                    : "Activar modo razonamiento — respuestas más profundas, mayor latencia y costo.")}
               aria-pressed={thinking}
-              className={`shrink-0 w-10 h-10 rounded-xl flex items-center justify-center transition-all border ${
+              className={`relative shrink-0 w-10 h-10 rounded-xl flex items-center justify-center transition-all border ${
                 thinking
                   ? "bg-violet-500/20 border-violet-400/60 text-violet-300 shadow-[0_0_12px_rgba(139,92,246,0.35)]"
-                  : "bg-[#080E1A] border-[#1e3054] text-slate-500 hover:text-violet-300 hover:border-violet-500/40"
+                  : recommendsThinking
+                    ? "bg-violet-500/5 border-violet-500/40 text-violet-400 hover:text-violet-300 hover:border-violet-400/60 animate-[pulse_2.2s_ease-in-out_infinite]"
+                    : "bg-[#080E1A] border-[#1e3054] text-slate-500 hover:text-violet-300 hover:border-violet-500/40"
               } disabled:opacity-50 disabled:cursor-not-allowed`}
             >
               <Brain size={16} className={thinking ? "animate-pulse" : ""} />
+              {recommendsThinking && !thinking && (
+                <span
+                  className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-violet-400 shadow-[0_0_6px_rgba(139,92,246,0.7)]"
+                  aria-hidden
+                />
+              )}
             </button>
             <button onClick={handleSend} disabled={!input.trim() || isStreaming || isUploading} className="shrink-0 w-10 h-10 rounded-xl bg-cyan-500 hover:bg-cyan-400 disabled:bg-slate-700 disabled:text-slate-500 text-white flex items-center justify-center transition-colors">
               <Send size={16} />

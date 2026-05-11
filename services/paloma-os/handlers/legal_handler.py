@@ -42,54 +42,52 @@ except ImportError:
     LEGAL_SCAN_INTERVAL = 1800
     LEGAL_KEYWORDS = ["Paloma Valencia", "reforma electoral", "garantias electorales", "CNE"]
 
-# RSS feeds de fuentes juridicas colombianas
-# Note: Many .gov.co sites don't expose stable RSS feeds.  We keep the
-# canonical URLs but also add Google News RSS as a reliable fallback.
+# RSS feeds de fuentes juridicas colombianas (validados 2026-05-08).
+# Los .gov.co históricamente NO publican RSS estable — Senado, Procuraduria,
+# Imprenta, SUIN-Juriscol, CNE, MinJusticia: todos 404 verificados.
+# Google News RSS está bloqueado en este VPS (503 + 0 entries).
+# Quedan: Bing News con queries por área temática (validado: 6-11 entries c/u).
 LEGAL_RSS_FEEDS = [
+    # Bing News — replaces Google News (Google bloqueado en VPS Oracle)
     {
-        "name": "Senado de Colombia",
-        "url": "https://www.senado.gov.co/index.php/component/content/?format=feed&type=rss",
-        "fuente": "Gaceta del Congreso",
+        "name": "Bing News - Reforma Electoral Colombia",
+        "url": "https://www.bing.com/news/search?q=reforma+electoral+Colombia+2026&format=rss&setLang=es",
+        "fuente": "Bing News (Electoral)",
     },
     {
-        "name": "Corte Constitucional",
-        "url": "https://www.corteconstitucional.gov.co/rss/rss.xml",
-        "fuente": "Corte Constitucional",
-    },
-    # NOTA: SUIN-Juriscol, Imprenta Nacional y CNE rss endpoints retornan
-    # CERTIFICATE_VERIFY_FAILED + 404 (validado 2026-04-17). Quedan removidos
-    # de la rotación para no contaminar logs. La cobertura legal queda con
-    # Senado, Corte Constitucional, Procuraduria y Google News fallbacks.
-    {
-        "name": "Diario Oficial (Imprenta Nacional)",
-        "url": "http://www.imprenta.gov.co/diariop/diario2.rss",
-        "fuente": "Diario Oficial de Colombia",
+        "name": "Bing News - CNE Resoluciones",
+        "url": "https://www.bing.com/news/search?q=CNE+Colombia+resolucion+2026&format=rss&setLang=es",
+        "fuente": "Bing News (CNE)",
     },
     {
-        "name": "Procuraduria General",
-        "url": "https://www.procuraduria.gov.co/rss.xml",
-        "fuente": "Procuraduria General de la Nacion",
-    },
-    # Google News RSS fallbacks — reliable and always available
-    {
-        "name": "Google News - Electoral Colombia",
-        "url": "https://news.google.com/rss/search?q=reforma+electoral+Colombia+2026&hl=es-419&gl=CO&ceid=CO:es-419",
-        "fuente": "Google News (Electoral)",
+        "name": "Bing News - Procuraduria Candidatos",
+        "url": "https://www.bing.com/news/search?q=Procuraduria+candidato+presidencial+2026+Colombia&format=rss&setLang=es",
+        "fuente": "Bing News (Procuraduria)",
     },
     {
-        "name": "Google News - Paloma Valencia Legal",
-        "url": "https://news.google.com/rss/search?q=Paloma+Valencia+juridico+OR+investigacion+OR+demanda+OR+tutela&hl=es-419&gl=CO&ceid=CO:es-419",
-        "fuente": "Google News (Paloma Legal)",
+        "name": "Bing News - Consejo Estado Electoral",
+        "url": "https://www.bing.com/news/search?q=Consejo+de+Estado+nulidad+electoral+Colombia+2026&format=rss&setLang=es",
+        "fuente": "Bing News (Consejo Estado)",
     },
     {
-        "name": "Google News - CNE Elecciones",
-        "url": "https://news.google.com/rss/search?q=CNE+elecciones+Colombia+2026+resolucion&hl=es-419&gl=CO&ceid=CO:es-419",
-        "fuente": "Google News (CNE)",
+        "name": "Bing News - Diario Oficial Decretos",
+        "url": "https://www.bing.com/news/search?q=Diario+Oficial+Colombia+decreto+ley+2026&format=rss&setLang=es",
+        "fuente": "Bing News (Diario Oficial)",
     },
     {
-        "name": "Google News - Proyectos de Ley Colombia",
-        "url": "https://news.google.com/rss/search?q=proyecto+de+ley+Colombia+2026+Congreso&hl=es-419&gl=CO&ceid=CO:es-419",
-        "fuente": "Google News (Legislativo)",
+        "name": "Bing News - Paloma Valencia Legal",
+        "url": "https://www.bing.com/news/search?q=%22Paloma+Valencia%22+investigacion+OR+demanda+OR+tutela+Colombia&format=rss&setLang=es",
+        "fuente": "Bing News (Paloma Legal)",
+    },
+    {
+        "name": "Bing News - Proyectos de Ley Congreso",
+        "url": "https://www.bing.com/news/search?q=proyecto+de+ley+Colombia+Congreso+2026&format=rss&setLang=es",
+        "fuente": "Bing News (Legislativo)",
+    },
+    {
+        "name": "Bing News - Inhabilidad Candidato",
+        "url": "https://www.bing.com/news/search?q=inhabilidad+candidato+presidencial+Colombia+2026&format=rss&setLang=es",
+        "fuente": "Bing News (Inhabilidad)",
     },
 ]
 
@@ -134,14 +132,54 @@ def _dedup_key(title: str, source: str) -> str:
     return f"{source}:{title[:80].lower().strip()}"
 
 
+def _strip_accents(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")
+
+
 def _is_relevant(text: str) -> bool:
-    """Check if text contains any legal keyword."""
-    text_lower = text.lower()
-    for kw in LEGAL_KEYWORDS:
-        if kw.lower() in text_lower:
-            return True
-    # Also check for generic legal terms relevant to the campaign
-    legal_terms = [
+    """Filtro relevancia legal con contexto colombiano obligatorio.
+
+    Lógica:
+      1. Si menciona México explícitamente → rechazar.
+      2. Si menciona un candidato/keyword legal CO específico → aceptar.
+      3. Si no hay contexto CO y no hay 2+ términos legales fuertes → rechazar.
+      4. Else: validar contra términos legales genéricos.
+    """
+    text_lower = _strip_accents(text.lower())
+
+    # 1. Hard reject: items mexicanos
+    es_mexico = any(m in text_lower for m in (
+        "mexico", "sheinbaum", "amlo", "diario oficial de la federacion",
+        "estados unidos mexicanos", "ciudad de mexico",
+    ))
+
+    # 2. Candidatos colombianos (LEGAL_KEYWORDS) o entidades CO-específicas
+    #    aceptan directamente (sin requerir más contexto)
+    co_candidates = [_strip_accents(kw.lower()) for kw in LEGAL_KEYWORDS]
+    for kw in co_candidates:
+        if kw in text_lower:
+            return False if es_mexico else True
+
+    # Contexto Colombia (palabras que delatan país)
+    es_co = any(c in text_lower for c in (
+        "colombia", "bogota", "petro", "uribe", "centro democratico",
+        "pacto historico", "consejo de estado", "registraduria",
+        "alianza verde", "cambio radical", "polo democratico",
+        "santos", "duque", "ivan duque", "gustavo petro",
+    ))
+    if es_mexico and not es_co:
+        return False
+
+    # 3. Sin contexto CO + sin candidato → exigir 2+ términos legales fuertes
+    if not es_co:
+        legal_strong = ("cne", "procuraduria", "consejo de estado",
+                        "corte constitucional", "registraduria", "fiscalia general")
+        if sum(1 for t in legal_strong if t in text_lower) < 2:
+            return False
+
+    # 4. Términos legales genéricos
+    legal_terms = (
         "campana presidencial", "elecciones 2026", "financiacion electoral",
         "ley de garantias", "nulidad inscripcion", "inhabilidad",
         "tutela", "derecho peticion", "procuraduria", "fiscalia",
@@ -149,12 +187,9 @@ def _is_relevant(text: str) -> bool:
         "diario oficial", "decreto ley", "resolucion cne",
         "consejo nacional electoral", "falta disciplinaria",
         "nulidad electoral", "sentencia consejo de estado",
-        "procuraduria general", "imprenta nacional",
-    ]
-    for term in legal_terms:
-        if term in text_lower:
-            return True
-    return False
+        "procuraduria general", "imprenta nacional", "registraduria",
+    )
+    return any(t in text_lower for t in legal_terms)
 
 
 # ---- RSS Collection ----
@@ -256,33 +291,46 @@ async def collect_rss_sources() -> list[dict]:
 # ---- Web Search Collection ----
 
 async def collect_web_search() -> list[dict]:
-    """Search for legal news via cadena multi-provider OSS."""
-    from clients.web_search_client import safe_ddg_news
+    """Búsqueda legal via Bing News RSS (DDG ratelimit, Google News bloqueado en VPS)."""
+    from urllib.parse import quote_plus
+    import feedparser
+
     items = []
+    loop = asyncio.get_running_loop()
     for query in LEGAL_SEARCH_QUERIES:
         try:
-            results = await safe_ddg_news(query, max_results=3, region="co-es")
-            for r in results:
-                title = r.get("title", "")
-                body = r.get("snippet") or r.get("body", "")
-                url = r.get("url") or r.get("href", "")
-                key = _dedup_key(title, "web_search")
+            url = f"https://www.bing.com/news/search?q={quote_plus(query)}&format=rss&setLang=es"
+            feed = await asyncio.wait_for(
+                loop.run_in_executor(None, feedparser.parse, url),
+                timeout=10.0,
+            )
+            for e in feed.entries[:5]:
+                title = e.get("title", "") or ""
+                summary = e.get("summary", "") or e.get("description", "") or ""
+                # Strip HTML
+                import re as _re
+                summary = _re.sub(r"<[^>]+>", "", summary).strip()
+                link = e.get("link", "") or ""
+                key = _dedup_key(title, "bing_legal")
                 if key in _seen_items:
                     continue
-                if not _is_relevant(f"{title} {body}"):
+                if not _is_relevant(f"{title} {summary}"):
                     continue
                 _seen_items.add(key)
+                fecha = e.get("published", "") or datetime.now(timezone.utc).isoformat()
                 items.append({
                     "titulo": title,
-                    "descripcion": body[:500],
-                    "enlace": url,
-                    "fecha": r.get("date", datetime.now(timezone.utc).isoformat()),
-                    "fuente": r.get("source", "Web"),
-                    "source_feed": "DuckDuckGo News",
+                    "descripcion": summary[:500],
+                    "enlace": link,
+                    "fecha": fecha,
+                    "fuente": "Bing News",
+                    "source_feed": f"Bing Legal: {query[:40]}",
                 })
+        except asyncio.TimeoutError:
+            logger.warning(f"[Legal Search] Bing News timeout: {query[:60]}")
         except Exception as e:
-            logger.error(f"[Legal Search] Error for '{query}': {e}", exc_info=True)
-        await asyncio.sleep(1)  # Rate limit
+            logger.warning(f"[Legal Search] Error '{query[:50]}': {e}")
+        await asyncio.sleep(1)
     return items
 
 

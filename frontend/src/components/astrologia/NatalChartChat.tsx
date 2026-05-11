@@ -59,6 +59,7 @@ export function NatalChartChat({ userId, subjectId, subjectName, className = "" 
           key={`${userId}-${subjectId || "self"}`}
           userId={userId}
           subjectId={subjectId}
+          subjectName={subjectName}
           pinAgent="urania"
           inputPlaceholder={
             subjectName

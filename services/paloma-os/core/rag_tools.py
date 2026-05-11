@@ -670,3 +670,104 @@ async def rag_search_legal_fiscal(
             lines.append(f"  {desc}")
 
     return "\n".join(lines)
+
+
+# ---- 8. Interviews (YouTube) ----
+
+async def rag_search_interviews(
+    candidate: str = "", query: str = "", limit: int = 5
+) -> str:
+    """
+    Busca entrevistas de YouTube ya analizadas en `interview_analyses`.
+    Devuelve posiciones, promesas, ataques a oponentes, contradicciones y tono.
+
+    Args:
+        candidate: slug del candidato (ej: 'paloma_valencia', 'ivan_cepeda'). Vacio = todos.
+        query: keywords a buscar dentro de positions/promises/attacks/title.
+        limit: maximo de entrevistas (default 5).
+    """
+    db = get_db()
+    if db is None:
+        return "Error: DB no disponible para consultar entrevistas."
+
+    mongo_query: dict = {}
+    if candidate:
+        mongo_query["candidate_id"] = candidate
+
+    docs: list[dict] = []
+    try:
+        cursor = (
+            db["interview_analyses"]
+            .find(mongo_query, {"_id": 0})
+            .sort("analyzed_at", -1)
+            .limit(max(limit * 4, 20))  # sobre-traemos para filtrar por query si aplica
+        )
+        async for doc in cursor:
+            if query:
+                bag = json.dumps(
+                    {
+                        "title": doc.get("title", ""),
+                        "positions": doc.get("positions", []),
+                        "promises": doc.get("promises", []),
+                        "opponent_attacks": doc.get("opponent_attacks", []),
+                        "contradictions": doc.get("contradictions", []),
+                        "key_points": doc.get("key_points", []),
+                    },
+                    ensure_ascii=False,
+                )
+                if not _matches_query(bag, query):
+                    continue
+            docs.append(doc)
+            if len(docs) >= limit:
+                break
+    except Exception as e:
+        return f"Error consultando interview_analyses: {e}"
+
+    if not docs:
+        scope = candidate or "todos"
+        q = f" (query: {query})" if query else ""
+        return f"No se encontraron entrevistas analizadas para {scope}{q}."
+
+    lines = [f"🎙️ **Entrevistas analizadas: {len(docs)}**\n"]
+    for d in docs:
+        cid = d.get("candidate_id", "?")
+        vid = d.get("video_id", "?")
+        title = d.get("title") or d.get("video_title") or vid
+        analyzed_at = (d.get("analyzed_at") or "")[:16]
+        tone = d.get("tone", "")
+        summary = d.get("summary", {}) if isinstance(d.get("summary"), dict) else {}
+        aggr = summary.get("aggressiveness", "?")
+        positions = d.get("positions", []) or []
+        promises = d.get("promises", []) or []
+        attacks = d.get("opponent_attacks", []) or []
+        contradictions = d.get("contradictions", []) or []
+        key_points = d.get("key_points", []) or []
+
+        lines.append(f"### {cid} — {title}")
+        lines.append(
+            f"  📅 {analyzed_at} | tono: {tone} | agresividad: {aggr} | "
+            f"https://youtube.com/watch?v={vid}"
+        )
+        if positions:
+            sample = "; ".join(
+                _truncate(str(p.get("topic") or p.get("text") or p), 120) for p in positions[:3]
+            )
+            lines.append(f"  🎯 Posiciones ({len(positions)}): {sample}")
+        if promises:
+            sample = "; ".join(
+                _truncate(str(p.get("text") or p), 120) for p in promises[:3]
+            )
+            lines.append(f"  ✅ Promesas ({len(promises)}): {sample}")
+        if attacks:
+            sample = "; ".join(
+                _truncate(str(p.get("text") or p.get("target") or p), 120) for p in attacks[:3]
+            )
+            lines.append(f"  ⚔️ Ataques ({len(attacks)}): {sample}")
+        if contradictions:
+            lines.append(f"  ⚠️ Contradicciones detectadas: {len(contradictions)}")
+        if key_points and not positions:
+            sample = "; ".join(_truncate(str(k), 120) for k in key_points[:3])
+            lines.append(f"  📌 Puntos clave: {sample}")
+        lines.append("")
+
+    return "\n".join(lines)

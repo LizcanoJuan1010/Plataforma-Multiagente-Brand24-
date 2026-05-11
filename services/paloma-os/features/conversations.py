@@ -94,6 +94,7 @@ async def save_conversation(
     title: str = "",
     user_id: str = "default",
     conv_id: str | None = None,
+    metadata: dict | None = None,
 ) -> str:
     """Persiste una conversación. Upsert por (user, agent, conv_id).
 
@@ -101,6 +102,11 @@ async def save_conversation(
     Si no, genera un UUID nuevo (chat nuevo). Antes este método siempre creaba
     un doc nuevo, generando duplicados en cada turno; ahora una conversación
     "activa" se mantiene en un solo documento que crece con cada turno.
+
+    `metadata` (opcional) permite asociar contexto del agente que dependa del
+    dominio: ej. astrología guarda `{subject_id, subject_name}` para que el
+    historial muestre qué persona se analizó. Se guarda como campo top-level
+    `metadata` en el doc — no se merge con metadata previo, se reemplaza.
     """
     is_new = conv_id is None
     if conv_id is None:
@@ -118,18 +124,21 @@ async def save_conversation(
     db = get_db()
     if db is not None:
         composite_id = f"{user_id}__{agent_id}_{conv_id}"
+        set_doc = {
+            "id": conv_id,
+            "agent_id": agent_id,
+            "user_id": user_id,
+            "title": title,
+            "messages": messages,
+            "updated_at": now,
+            "message_count": len(messages),
+        }
+        if metadata is not None:
+            set_doc["metadata"] = metadata
         await db["conversations"].update_one(
             {"_id": composite_id},
             {
-                "$set": {
-                    "id": conv_id,
-                    "agent_id": agent_id,
-                    "user_id": user_id,
-                    "title": title,
-                    "messages": messages,
-                    "updated_at": now,
-                    "message_count": len(messages),
-                },
+                "$set": set_doc,
                 "$setOnInsert": {"created_at": now},
             },
             upsert=True,
@@ -166,6 +175,8 @@ async def save_conversation(
             "updated_at": now,
             "message_count": len(messages),
         }
+        if metadata is not None:
+            conversation["metadata"] = metadata
         filepath.write_text(
             json.dumps(conversation, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -173,7 +184,7 @@ async def save_conversation(
         index = _load_index(user_id, agent_id)
         # Quitar entry vieja del índice si existe, luego prepend con datos frescos.
         index = [e for e in index if e.get("id") != conv_id]
-        index.insert(0, {
+        index_entry = {
             "id": conv_id,
             "agent_id": agent_id,
             "user_id": user_id,
@@ -181,7 +192,10 @@ async def save_conversation(
             "created_at": created_at,
             "updated_at": now,
             "message_count": len(messages),
-        })
+        }
+        if metadata is not None:
+            index_entry["metadata"] = metadata
+        index.insert(0, index_entry)
         _save_index(user_id, agent_id, index)
         if is_new:
             _cleanup_old_json(user_id, agent_id, index)

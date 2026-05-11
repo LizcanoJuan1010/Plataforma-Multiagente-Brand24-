@@ -496,6 +496,22 @@ export default function CentroDeAlertasPage() {
               <Radio size={10} className="animate-pulse" /> En vivo
             </div>
           )}
+          {/* Fase 1: Export CSV */}
+          <a
+            href={`/api/alerts/export?days=30${filterCat !== "all" ? `&category=${filterCat}` : ""}${candidateFilter[0] ? `&candidate=${candidateFilter[0]}` : ""}`}
+            className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+            title="Descargar CSV con filtros aplicados"
+            download
+          >
+            ⬇ CSV
+          </a>
+          <a
+            href="/briefing"
+            className="text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20 transition-colors"
+            title="Briefing del día"
+          >
+            📰 Briefing
+          </a>
         </div>
       </div>
 

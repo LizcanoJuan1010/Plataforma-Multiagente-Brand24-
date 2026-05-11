@@ -13,21 +13,37 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 FEEDS: dict[str, list[dict]] = {
     "eltiempo": [
-        {"name": "El Tiempo - Politica", "url": "https://www.eltiempo.com/rss/politica.xml"},
-        {"name": "El Tiempo - Colombia", "url": "https://www.eltiempo.com/rss/colombia.xml"},
+        {"name": "El Tiempo - Politica",            "url": "https://www.eltiempo.com/rss/politica.xml"},
+        {"name": "El Tiempo - Politica Gobierno",   "url": "https://www.eltiempo.com/rss/politica_gobierno.xml"},
+        {"name": "El Tiempo - Politica Congreso",   "url": "https://www.eltiempo.com/rss/politica_congreso.xml"},
+        {"name": "El Tiempo - Partidos Politicos",  "url": "https://www.eltiempo.com/rss/politica_partidos-politicos.xml"},
+        {"name": "El Tiempo - Elecciones 2026",     "url": "https://www.eltiempo.com/rss/elecciones-2026/senado-y-camara.xml"},
+        {"name": "El Tiempo - Justicia",            "url": "https://www.eltiempo.com/rss/justicia.xml"},
+        {"name": "El Tiempo - Colombia",            "url": "https://www.eltiempo.com/rss/colombia.xml"},
+        {"name": "El Tiempo - Opinion Editorial",   "url": "https://www.eltiempo.com/rss/opinion_editorial.xml"},
     ],
     "semana": [
-        {"name": "Semana - Nacion", "url": "https://www.semana.com/rss/nacion.xml"},
-        {"name": "Semana - Politica", "url": "https://www.semana.com/rss/politica.xml"},
+        {"name": "Semana - General",        "url": "https://www.semana.com/arc/outboundfeeds/rss/?outputType=xml"},
+        {"name": "Semana - Nacion",         "url": "https://www.semana.com/arc/outboundfeeds/rss/category/nacion/?outputType=xml"},
+        {"name": "Semana - Politica",       "url": "https://www.semana.com/arc/outboundfeeds/rss/category/politica/?outputType=xml"},
+        {"name": "Semana - Economia",       "url": "https://www.semana.com/arc/outboundfeeds/rss/category/economia/?outputType=xml"},
+        {"name": "Semana - Confidenciales", "url": "https://www.semana.com/arc/outboundfeeds/rss/category/confidenciales/?outputType=xml"},
     ],
-    "rcn": [
-        {"name": "RCN Radio - Colombia", "url": "https://www.rcnradio.com/rss/colombia.xml"},
+    "regionales": [
+        {"name": "El Colombiano - Colombia", "url": "https://www.elcolombiano.com/rss/colombia"},
+        {"name": "Vanguardia",               "url": "https://www.vanguardia.com/arc/outboundfeeds/rss/?outputType=xml"},
+        {"name": "El Heraldo",               "url": "https://www.elheraldo.co/arc/outboundfeeds/rss/?outputType=xml"},
     ],
-    "caracol": [
-        {"name": "Caracol Radio", "url": "https://caracol.com.co/rss/politica.xml"},
+    "analisis": [
+        {"name": "La Silla Vacia",  "url": "https://www.lasillavacia.com/feed/"},
+        {"name": "Las2Orillas",     "url": "https://www.las2orillas.co/feed/"},
+        {"name": "Razon Publica",   "url": "https://razonpublica.com/feed/"},
     ],
-    "google_news": [
-        {"name": "Google News Colombia", "url": "https://news.google.com/rss/search?q=colombia+politica&hl=es-419&gl=CO&ceid=CO:es-419"},
+    "internacional_co": [
+        {"name": "Infobae Colombia", "url": "https://www.infobae.com/arc/outboundfeeds/rss/category/colombia/?outputType=xml"},
+    ],
+    "economia": [
+        {"name": "Portafolio Economia", "url": "https://www.portafolio.co/rss/economia.xml"},
     ],
 }
 
@@ -119,9 +135,10 @@ def search_news(
     else:
         return f"Error: fuente '{source}' no valida. Opciones: all, {', '.join(FEEDS.keys())}"
 
-    # Also add Google News query-specific search
-    google_news_url = f"https://news.google.com/rss/search?q={query.replace(' ', '+')}+Colombia&hl=es-419&gl=CO&ceid=CO:es-419"
-    feed_list = feed_list + [{"name": f"Google News: {query}", "url": google_news_url}]
+    # Búsqueda específica vía Bing News RSS (Google News bloquea el IP del VPS).
+    from urllib.parse import quote_plus
+    bing_url = f"https://www.bing.com/news/search?q={quote_plus(query + ' Colombia')}&format=rss&setLang=es"
+    feed_list = feed_list + [{"name": f"Bing News: {query}", "url": bing_url}]
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     all_articles = []

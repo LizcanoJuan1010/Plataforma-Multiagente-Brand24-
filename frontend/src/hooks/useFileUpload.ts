@@ -24,11 +24,17 @@ const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
   "image/webp",
   "image/gif",
+  // Office: Excel + PowerPoint (backend extrae texto vía openpyxl / python-pptx)
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-powerpoint",
 ]);
 
 const ALLOWED_EXTENSIONS = new Set([
   ".pdf", ".docx", ".doc", ".txt", ".csv", ".md",
   ".png", ".jpg", ".jpeg", ".webp", ".gif",
+  ".xlsx", ".xls", ".pptx", ".ppt",
 ]);
 
 function getFileExtension(name: string): string {

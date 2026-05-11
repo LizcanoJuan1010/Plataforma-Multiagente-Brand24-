@@ -6,6 +6,7 @@ import { AuthGuard } from "@/components/layout/AuthGuard";
 import { Toaster } from "sonner";
 import MonitorToast from "@/components/monitor/MonitorToast";
 import { FloatingActionMenu } from "@/components/FloatingActionMenu";
+import { CommandPalette } from "@/components/inteligencia/CommandPalette";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -33,6 +34,7 @@ export default function RootLayout({
           <AuthGuard>
             {children}
             <FloatingActionMenu />
+            <CommandPalette />
           </AuthGuard>
         </Providers>
         <Toaster position="top-right" richColors closeButton />
