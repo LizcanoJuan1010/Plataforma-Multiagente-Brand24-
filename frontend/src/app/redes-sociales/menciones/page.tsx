@@ -38,13 +38,17 @@ function MencionesPageInner() {
   const initialAuthor = searchParams.get("author") || "";
   const initialNewsSource = searchParams.get("news_source") || "all";
   const initialDate = searchParams.get("date") || "";
+  const initialSourceType = searchParams.get("source_type") || "";
+  const initialSort = searchParams.get("sort") || "";
 
   const { comments: streamComments } = useSocialMediaStream();
   const [storedComments, setStoredComments] = useState<SocialComment[]>([]);
   const [selectedPlatform, setSelectedPlatform] = useState(initialPlatform);
   const [sentiment, setSentiment] = useState(initialSentiment);
   const [days, setDays] = useState(initialDays);
-  const [sortBy, setSortBy] = useState<"relevance" | "recent">("relevance");
+  const [sortBy, setSortBy] = useState<"relevance" | "recent">(
+    initialSort === "engagement" || initialSort === "recent" ? "recent" : "relevance"
+  );
 
   // Client-side free-text / hashtag / author / date filters (from URL or user)
   const [textFilters, setTextFilters] = useState({
@@ -56,7 +60,9 @@ function MencionesPageInner() {
 
   // Source type / news filtering
   const [sourceType, setSourceType] = useState<"all" | "social" | "news">(
-    initialNewsSource !== "all" ? "news" : "all"
+    initialSourceType === "social" || initialSourceType === "news"
+      ? (initialSourceType as "social" | "news")
+      : initialNewsSource !== "all" ? "news" : "all"
   );
   const [selectedNewspaper, setSelectedNewspaper] = useState(initialNewsSource);
   const [newspapers, setNewspapers] = useState<Record<string, number>>({});

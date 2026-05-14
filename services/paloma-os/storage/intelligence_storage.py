@@ -399,3 +399,112 @@ async def budget_history(entity_codigo: str, days: int = 60) -> list[dict]:
         return [r async for r in cursor]
     except Exception:
         return []
+
+
+# ---- PGN: alerts, ranking, entities (sub-pagina financiero/presupuesto-nacion) ----
+
+async def budget_alerts(
+    limit: int = 50,
+    severity: str | None = None,
+    sector: str | None = None,
+) -> list[dict]:
+    """Alertas de la colección unificada 'alerts' con category='budget'.
+
+    Soporta filtros opcionales por severity (info|warning|critical) y sector
+    (busqueda case-insensitive en el message).
+    """
+    db = get_db()
+    if db is None:
+        return []
+    query: dict = {"category": "budget"}
+    if severity in ("info", "warning", "critical"):
+        query["severity"] = severity
+    if sector:
+        query["message"] = {"$regex": sector, "$options": "i"}
+    try:
+        cursor = (
+            db["alerts"]
+            .find(query, {"_id": 0})
+            .sort("timestamp", -1)
+            .limit(max(1, min(limit, 500)))
+        )
+        return [r async for r in cursor]
+    except Exception:
+        return []
+
+
+async def budget_ranking(
+    order: str = "desc",
+    limit: int = 20,
+    min_apropiacion: float = 1_000_000_000.0,
+) -> list[dict]:
+    """Top/bottom entidades por % ejecución (compromisos/apropiacion).
+
+    order='desc' → ejecución más alta primero (acelerada)
+    order='asc'  → ejecución más baja primero (estancada)
+    Filtra entidades con apropiación menor a `min_apropiacion` para evitar
+    ruido (entidades chicas con porcentajes engañosos).
+    """
+    db = get_db()
+    if db is None:
+        return []
+    try:
+        latest = await db["presupuesto_ejecucion"].find_one(
+            sort=[("observed_date", -1)]
+        )
+        if not latest:
+            return []
+        cursor = db["presupuesto_ejecucion"].find(
+            {
+                "observed_date": latest["observed_date"],
+                "apropiacion_vigente": {"$gte": min_apropiacion},
+            },
+            {"_id": 0},
+        )
+        rows = [r async for r in cursor]
+        for r in rows:
+            apr = r.get("apropiacion_vigente", 0) or 0
+            com = r.get("compromisos", 0) or 0
+            obl = r.get("obligaciones", 0) or 0
+            pag = r.get("pagos", 0) or 0
+            r["ejecucion_pct"] = round((com / apr * 100) if apr > 0 else 0, 2)
+            r["obligado_pct"] = round((obl / apr * 100) if apr > 0 else 0, 2)
+            r["pagado_pct"] = round((pag / apr * 100) if apr > 0 else 0, 2)
+        reverse = order != "asc"
+        rows.sort(key=lambda r: r["ejecucion_pct"], reverse=reverse)
+        return rows[: max(1, min(limit, 200))]
+    except Exception:
+        return []
+
+
+async def budget_entities_search(q: str = "", limit: int = 20) -> list[dict]:
+    """Busca entidades del último snapshot por nombre o código (autocomplete)."""
+    db = get_db()
+    if db is None:
+        return []
+    try:
+        latest = await db["presupuesto_ejecucion"].find_one(
+            sort=[("observed_date", -1)]
+        )
+        if not latest:
+            return []
+        match: dict = {"observed_date": latest["observed_date"]}
+        q = (q or "").strip()
+        if q:
+            match["$or"] = [
+                {"nombre_entidad": {"$regex": q, "$options": "i"}},
+                {"codigo_entidad": {"$regex": q, "$options": "i"}},
+            ]
+        cursor = db["presupuesto_ejecucion"].find(
+            match,
+            {
+                "_id": 0,
+                "codigo_entidad": 1,
+                "nombre_entidad": 1,
+                "nombre_sector": 1,
+                "apropiacion_vigente": 1,
+            },
+        ).limit(max(1, min(limit, 100)))
+        return [r async for r in cursor]
+    except Exception:
+        return []

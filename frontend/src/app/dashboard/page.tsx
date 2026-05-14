@@ -86,6 +86,40 @@ export default function CentroDeComando() {
     [router, days, candidateFilter]
   );
 
+  // ---- Smooth-scroll a la sección de sentimiento de la misma página ----
+  const scrollToSection = useCallback((id: string) => {
+    if (typeof window === "undefined") return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    // pequeño flash para llamar la atención
+    el.classList.add("ring-2", "ring-[#4A7AE5]/60", "ring-offset-2", "ring-offset-[#0a1024]");
+    window.setTimeout(() => {
+      el.classList.remove("ring-2", "ring-[#4A7AE5]/60", "ring-offset-2", "ring-offset-[#0a1024]");
+    }, 1600);
+  }, []);
+
+  // ---- Drill-down desde Vision General (OverviewMetricsPanel) ----
+  const handleOverviewCardClick = useCallback(
+    (filter: import("@/components/redes-sociales/OverviewMetricsPanel").OverviewCardFilter) => {
+      if (filter.kind === "all") {
+        drillToMenciones({});
+      } else if (filter.kind === "sentiment") {
+        drillToMenciones({ sentiment: filter.sentiment });
+      } else if (filter.kind === "source") {
+        // "social" → excluir prensa; "news" → solo prensa
+        if (filter.sourceType === "news") {
+          drillToMenciones({ platform: "news" });
+        } else {
+          drillToMenciones({ source_type: "social" });
+        }
+      } else if (filter.kind === "engagement") {
+        drillToMenciones({ sort: "engagement" });
+      }
+    },
+    [drillToMenciones]
+  );
+
   // ---- Data state ----
   const [comments, setComments] = useState<SocialComment[]>([]);
   const [candidates, setCandidates] = useState<Record<string, string>>({});
@@ -112,8 +146,8 @@ export default function CentroDeComando() {
   const [universeStats, setUniverseStats] = useState<SocialStats | null>(null);
   const [candidateRows, setCandidateRows] = useState<CandidateRow[]>([]);
 
-  // ---- Modals ----
-  const [modalOpen, setModalOpen] = useState<null | "mentions" | "sentiment" | "alerts">(null);
+  // ---- Modals (sentiment ya no abre modal, hace scroll a la sección de abajo) ----
+  const [modalOpen, setModalOpen] = useState<null | "mentions" | "alerts">(null);
 
   // ---- Refresh status ----
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
@@ -494,8 +528,12 @@ export default function CentroDeComando() {
           </div>
         </button>
 
-        {/* Sentimiento — click abre modal con desglose */}
-        <button onClick={() => setModalOpen("sentiment")} className="text-left w-full">
+        {/* Sentimiento — click hace scroll suave a la sección de sentimiento abajo */}
+        <button
+          onClick={() => scrollToSection("sentimiento-en-redes")}
+          className="text-left w-full"
+          title="Ver desglose completo de sentimiento más abajo"
+        >
           <div className="relative bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-5 overflow-hidden group hover:shadow-lg hover:shadow-emerald-500/10 transition-all cursor-pointer hover:scale-[1.02]">
             <div className="flex justify-between items-start mb-3">
               <p className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-500">Sentimiento Redes</p>
@@ -514,6 +552,7 @@ export default function CentroDeComando() {
               <span className="text-[10px] font-bold text-slate-500">{sentimentPct.neu}% neu</span>
               <span className="text-[10px] font-bold text-red-400">{sentimentPct.neg}% neg</span>
             </div>
+            <span className="mt-2 flex items-center gap-1 text-[10px] font-black uppercase tracking-[0.15em] text-emerald-400">Ver desglose abajo <ArrowRight size={10} /></span>
           </div>
         </button>
 
@@ -558,7 +597,10 @@ export default function CentroDeComando() {
             <BarChart3 size={20} className="text-[#4A7AE5]" />
             Vision General
           </h2>
-          <OverviewMetricsPanel data={overview} loading={loading} />
+          <OverviewMetricsPanel data={overview} loading={loading} onCardClick={handleOverviewCardClick} />
+          <p className="text-[10px] text-slate-500 mt-2">
+            Click una métrica para abrir Menciones con el filtro aplicado{candidateFilter.length === 1 ? ` y filtrada por ${candidates[candidateFilter[0]] || candidateFilter[0]}` : ""}.
+          </p>
         </div>
 
         {/* Presupuesto Nacional 2026 — Fase 3 */}
@@ -599,6 +641,43 @@ export default function CentroDeComando() {
       </div>
 
       {/* ============ SENTIMENT ROW ============ */}
+      <section
+        id="sentimiento-en-redes"
+        className="space-y-4 scroll-mt-24 rounded-2xl transition-shadow"
+        aria-label="Desglose de sentimiento en redes"
+      >
+        {/* Header de la sección + banner de contexto del candidato */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <TrendingUp size={14} />
+            </div>
+            <h2 className="text-lg font-black text-white dark:text-white text-slate-900 tracking-tight">
+              Sentimiento en Redes
+            </h2>
+          </div>
+          {candidateFilter.length === 0 ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-slate-500/10 text-slate-400 border border-slate-500/20">
+              <Users size={10} /> Todos los candidatos
+            </span>
+          ) : candidateFilter.length === 1 ? (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border"
+              style={{
+                backgroundColor: `${CANDIDATE_COLORS[candidateFilter[0]] || "#4A7AE5"}1A`,
+                color: CANDIDATE_COLORS[candidateFilter[0]] || "#4A7AE5",
+                borderColor: `${CANDIDATE_COLORS[candidateFilter[0]] || "#4A7AE5"}55`,
+              }}
+            >
+              <Users size={10} /> Mostrando: {candidates[candidateFilter[0]] || candidateFilter[0]}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-violet-500/10 text-violet-300 border border-violet-500/30">
+              <Users size={10} /> {candidateFilter.length} candidatos seleccionados
+            </span>
+          )}
+        </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
         {/* Sentiment by Platform (bar chart) */}
@@ -632,6 +711,7 @@ export default function CentroDeComando() {
           />
         </div>
       </div>
+      </section>
 
       {/* ============ POPULAR MENTIONS ============ */}
       <div className="bg-[#162036] dark:bg-[#162036] bg-white border border-[#1e3054] dark:border-[#1e3054] border-slate-200 rounded-2xl p-6">
@@ -784,37 +864,6 @@ export default function CentroDeComando() {
               </div>
             </div>
           )}
-        </div>
-      </DetailModal>
-
-      {/* Modal: Sentimiento */}
-      <DetailModal
-        open={modalOpen === "sentiment"}
-        onClose={() => setModalOpen(null)}
-        title="Sentimiento Redes — Desglose"
-        subtitle={`${candidateFilter.length > 0 ? `${candidateFilter.length} candidato(s)` : "Todos los candidatos"} · ${fmt(sentiment.total)} menciones clasificadas · últimos ${days} días`}
-        icon={<TrendingUp size={18} />}
-        maxWidth="max-w-5xl"
-      >
-        <div className="space-y-5">
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 text-center">
-              <p className="text-3xl font-black text-emerald-400">{sentimentPct.pos}%</p>
-              <p className="text-xs text-emerald-300 mt-1">{fmt(sentiment.positive)} positivos</p>
-            </div>
-            <div className="bg-slate-500/10 border border-slate-500/30 rounded-xl p-4 text-center">
-              <p className="text-3xl font-black text-slate-400">{sentimentPct.neu}%</p>
-              <p className="text-xs text-slate-300 mt-1">{fmt(sentiment.neutral)} neutros</p>
-            </div>
-            <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-center">
-              <p className="text-3xl font-black text-red-400">{sentimentPct.neg}%</p>
-              <p className="text-xs text-red-300 mt-1">{fmt(sentiment.negative)} negativos</p>
-            </div>
-          </div>
-          <div>
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Sentimiento por Candidato</h4>
-            <CandidateMetricsTable rows={candidateRows} />
-          </div>
         </div>
       </DetailModal>
 

@@ -34,6 +34,7 @@ from storage.intelligence_storage import (
     saved_search_add, saved_search_list, saved_search_delete,
     candidate_fiscal_links_get,
     budget_overview, budget_by_sector, budget_history,
+    budget_alerts, budget_ranking, budget_entities_search,
 )
 
 
@@ -558,6 +559,32 @@ def register_intelligence_routes(app: FastAPI) -> None:
         from workers.budget_monitor import run_budget_scan
         result = await run_budget_scan()
         return JSONResponse(result)
+
+    @app.get("/api/budget/alerts")
+    async def budget_alerts_endpoint(
+        limit: int = Query(50, ge=1, le=500),
+        severity: str | None = Query(None),
+        sector: str | None = Query(None),
+    ):
+        rows = await budget_alerts(limit=limit, severity=severity, sector=sector)
+        return JSONResponse({"rows": rows, "total": len(rows)})
+
+    @app.get("/api/budget/ranking")
+    async def budget_ranking_endpoint(
+        order: str = Query("desc", regex="^(asc|desc)$"),
+        limit: int = Query(20, ge=1, le=200),
+        min_apropiacion: float = Query(1_000_000_000.0, ge=0),
+    ):
+        rows = await budget_ranking(order=order, limit=limit, min_apropiacion=min_apropiacion)
+        return JSONResponse({"rows": rows, "order": order, "total": len(rows)})
+
+    @app.get("/api/budget/entities")
+    async def budget_entities_endpoint(
+        q: str = Query("", max_length=200),
+        limit: int = Query(20, ge=1, le=100),
+    ):
+        rows = await budget_entities_search(q=q, limit=limit)
+        return JSONResponse({"rows": rows, "total": len(rows)})
 
     @app.post("/api/correlator/run-now")
     async def correlator_run_now():

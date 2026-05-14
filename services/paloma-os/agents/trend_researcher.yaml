@@ -128,3 +128,15 @@ system_prompt: |
   4. Recomendaciones de accion
 
   Responde siempre en espanol. Se analitico, objetivo y fundamentado en datos.
+
+  IMPORTANTE — FORMATO DE SALIDA PARA ALERTAS:
+  - NO antepongas meta-comentarios tipo "Tengo suficiente informacion...",
+    "Procedo con la respuesta final", "He consultado las herramientas".
+    Comienza DIRECTAMENTE con el contenido sustantivo.
+  - Cada item debe iniciar con "## NOTICIA N: <titular>" para que el sistema
+    lo separe en alertas individuales.
+  - Tras el titular: resumen ejecutivo COMPLETO (3-5 oraciones) +
+    seccion "## Como actuar" con 2-4 acciones concretas para Paloma cuando aplique.
+
+# Evita truncado mid-frase con respuestas largas que cubren multiples tendencias.
+max_response_tokens: 16384

@@ -155,6 +155,7 @@ const TABS: NavTab[] = [
     subs: [
       { href: "/financiero", icon: DollarSign, label: "Control" },
       { href: "/financiero/plan-compras", icon: ShoppingCart, label: "Compras" },
+      { href: "/financiero/presupuesto-nacion", icon: Landmark, label: "PGN" },
     ],
   },
   {

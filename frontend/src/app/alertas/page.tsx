@@ -1,13 +1,14 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle, Shield, Clock, Radio, Target,
   Newspaper, BarChart3, Search, ExternalLink, Siren,
   TrendingDown, TrendingUp, Minus, Calendar, Hash,
   MessageSquare, Twitter, Youtube, Instagram, Facebook,
-  Video, Sparkles, Copy, Check, Loader2, X, ChevronDown,
-  Scale, Eye, Zap, FileText, Send,
+  Video, Sparkles, Copy, Check, Loader2, X, ChevronRight,
+  Scale, Eye, Zap, FileText, Send, Filter,
 } from "lucide-react";
 import type { CrisisAlert } from "@/types/whatsapp";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
@@ -99,6 +100,7 @@ function mapAlert(raw: Record<string, unknown>): CrisisAlert {
     severity = sevStr === "critical" ? 5 : sevStr === "warning" ? 3 : 2;
   }
   const mapped: CrisisAlert & { _source?: string } = {
+    id: raw.id ? String(raw.id) : undefined,
     timestamp: String(raw.timestamp || raw.created_at || raw.fecha || ""),
     severity,
     sourceGroup: String(raw._source || raw.source_group || raw.sourceGroup || raw.group_jid || raw.category || ""),
@@ -126,6 +128,18 @@ function mapAlert(raw: Record<string, unknown>): CrisisAlert {
 /* ─── Page ─── */
 
 export default function CentroDeAlertasPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Cargando alertas…</div>}>
+      <CentroDeAlertasPageInner />
+    </Suspense>
+  );
+}
+
+function CentroDeAlertasPageInner() {
+  const searchParams = useSearchParams();
+  const queryId = searchParams.get("id") || "";
+  const queryCategory = searchParams.get("category") || "";
+  const queryCandidate = searchParams.get("candidate") || "";
   const [alerts, setAlerts] = useState<CrisisAlert[]>([]);
   const [modalAlert, setModalAlert] = useState<CrisisAlert | null>(null);
   const [connected, setConnected] = useState(false);
@@ -220,6 +234,19 @@ export default function CentroDeAlertasPage() {
       setLoadingMore(false);
     }
   }
+
+  // Aplicar filtros pre-seleccionados desde la URL (deep-link desde dashboard)
+  useEffect(() => {
+    if (queryCategory) setFilterCat(queryCategory);
+    if (queryCandidate) setCandidateFilter([queryCandidate]);
+  }, [queryCategory, queryCandidate]);
+
+  // Cuando llega ?id=X y ya están cargadas las alertas, abrir esa alerta automáticamente
+  useEffect(() => {
+    if (!queryId || alerts.length === 0 || modalAlert) return;
+    const target = alerts.find((a) => a.id && a.id === queryId);
+    if (target) setModalAlert(target);
+  }, [queryId, alerts, modalAlert]);
 
   useEffect(() => {
     fetchInitialAlerts.current();
@@ -515,109 +542,192 @@ export default function CentroDeAlertasPage() {
         </div>
       </div>
 
-      {/* ─── Category Counters ─── */}
-      <div className="flex gap-2 flex-wrap">
-        <button
-          onClick={() => setFilterCat("all")}
-          className={`px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-            filterCat === "all"
-              ? "bg-campaign-primary text-white shadow-md"
-              : "bg-white dark:bg-[#162036] border border-gray-100 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:border-campaign-primary/30"
-          }`}
-        >
-          Todas ({alerts.length})
-        </button>
-        {Object.entries(categoryCounts)
-          .sort((a, b) => b[1] - a[1])
-          .map(([cat, count]) => {
-            const conf = categoryConfig[cat] || categoryConfig.neutral;
-            const CatIcon = conf.icon;
-            return (
-              <button
-                key={cat}
-                onClick={() => setFilterCat(filterCat === cat ? "all" : cat)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                  filterCat === cat
-                    ? `${conf.bg} ${conf.text} shadow-md ring-1 ring-current/20`
-                    : "bg-white dark:bg-[#162036] border border-gray-100 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:border-campaign-primary/30"
-                }`}
-              >
-                <CatIcon size={12} />
-                {conf.label}
-                <span className={`ml-1 px-1.5 py-0.5 rounded-md text-[10px] font-black ${filterCat === cat ? "bg-white/20" : "bg-gray-100 dark:bg-gray-800"}`}>
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-      </div>
-
-      {/* ─── Filtro por Candidato ─── */}
-      <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] p-4">
-        <div className="flex items-center justify-between mb-3">
+      {/* ─── Bloque unificado de Filtros ─── */}
+      <div className="bg-white dark:bg-[#162036] rounded-2xl border border-gray-100 dark:border-[#1e3054] divide-y divide-gray-100 dark:divide-[#1e3054]">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2">
-            <Users size={14} className="text-violet-500" />
-            <span className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500">
-              Filtrar por Candidato
-            </span>
-            {candidateFilter.length > 0 && (
-              <span className="text-[9px] font-bold px-2 py-0.5 rounded-full bg-violet-500/10 text-violet-500 border border-violet-500/20">
-                {candidateFilter.length} activo{candidateFilter.length > 1 ? "s" : ""}
+            <div className="p-1.5 rounded-lg bg-campaign-primary/10 text-campaign-primary border border-campaign-primary/20">
+              <Filter size={12} />
+            </div>
+            <h2 className="text-sm font-black text-campaign-text dark:text-white tracking-tight">Filtros</h2>
+            {(filterCat !== "all" || candidateFilter.length > 0 || keywordFilter) && (
+              <span className="text-[9px] font-black px-2 py-0.5 rounded-full bg-campaign-primary text-white">
+                {(filterCat !== "all" ? 1 : 0) + (candidateFilter.length > 0 ? 1 : 0) + (keywordFilter ? 1 : 0)} activo{((filterCat !== "all" ? 1 : 0) + (candidateFilter.length > 0 ? 1 : 0) + (keywordFilter ? 1 : 0)) > 1 ? "s" : ""}
               </span>
             )}
+            <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
+              · {filtered.length} de {alerts.length}
+            </span>
           </div>
-          {candidateFilter.length > 0 && (
+          {(filterCat !== "all" || candidateFilter.length > 0 || keywordFilter) && (
             <button
-              onClick={() => setCandidateFilter([])}
-              className="text-[10px] font-bold text-campaign-primary hover:underline"
+              onClick={() => { setFilterCat("all"); setCandidateFilter([]); setKeywordFilter(""); }}
+              className="text-[10px] font-bold text-campaign-primary hover:underline flex items-center gap-1"
             >
-              Mostrar todas
+              <X size={10} /> Limpiar todo
             </button>
           )}
         </div>
-        <CandidateSelector
-          candidates={{
-            paloma_valencia: "Paloma Valencia",
-            clara_lopez: "Clara Lopez",
-            oscar_lizcano: "Oscar Lizcano",
-            raul_botero: "Raul Botero",
-            miguel_uribe: "Miguel Uribe",
-            sondra_macollins: "Sondra Macollins",
-            ivan_cepeda: "Ivan Cepeda",
-            abelardo_espriella: "Abelardo Espriella",
-            claudia_lopez: "Claudia Lopez",
-            sergio_fajardo: "Sergio Fajardo",
-            roy_barreras: "Roy Barreras",
-            pipe_cordoba: "Pipe Cordoba",
-          }}
-          selected={candidateFilter}
-          onToggle={(id) => setCandidateFilter(prev =>
-            prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
-          )}
-        />
-        {candidateFilter.length === 0 && (
-          <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-2">
-            Selecciona un candidato para ver solo alertas que lo mencionan
-          </p>
-        )}
+
+        {/* Búsqueda por texto */}
+        <div className="px-4 py-3">
+          <label className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500 flex items-center gap-1 mb-2">
+            <Search size={11} /> Buscar en título o contenido
+          </label>
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-campaign-text-sec/40 dark:text-slate-500" />
+            <input
+              type="text"
+              value={keywordFilter}
+              onChange={(e) => setKeywordFilter(e.target.value)}
+              placeholder="Ej: corrupción, Paloma, fraude…"
+              className="w-full pl-9 pr-9 py-2 rounded-xl bg-gray-50 dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] text-sm text-campaign-text dark:text-white placeholder:text-campaign-text-sec/40 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-campaign-primary/40 focus:border-campaign-primary/40 transition-all"
+            />
+            {keywordFilter && (
+              <button
+                onClick={() => setKeywordFilter("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md hover:bg-gray-200 dark:hover:bg-gray-700 text-campaign-text-sec dark:text-slate-400"
+                aria-label="Borrar búsqueda"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Categorías */}
+        <div className="px-4 py-3">
+          <label className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500 flex items-center gap-1 mb-2">
+            <BarChart3 size={11} /> Categoría
+          </label>
+          <div className="flex gap-2 flex-wrap">
+            <button
+              onClick={() => setFilterCat("all")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                filterCat === "all"
+                  ? "bg-campaign-primary text-white shadow-md ring-2 ring-campaign-primary/30"
+                  : "bg-gray-50 dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:border-campaign-primary/40 hover:bg-campaign-primary/5"
+              }`}
+            >
+              Todas
+              <span className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-black ${filterCat === "all" ? "bg-white/20" : "bg-gray-200 dark:bg-gray-800"}`}>
+                {alerts.length}
+              </span>
+            </button>
+            {Object.entries(categoryCounts)
+              .sort((a, b) => b[1] - a[1])
+              .map(([cat, count]) => {
+                const conf = categoryConfig[cat] || categoryConfig.neutral;
+                const CatIcon = conf.icon;
+                const active = filterCat === cat;
+                return (
+                  <button
+                    key={cat}
+                    onClick={() => setFilterCat(active ? "all" : cat)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                      active
+                        ? `${conf.bg} ${conf.text} shadow-md ring-2 ring-current/20`
+                        : "bg-gray-50 dark:bg-[#0f1729] border border-gray-200 dark:border-[#1e3054] text-campaign-text-sec dark:text-slate-400 hover:border-campaign-primary/40 hover:bg-campaign-primary/5"
+                    }`}
+                    title={`Filtrar por ${conf.label}`}
+                  >
+                    <CatIcon size={12} />
+                    {conf.label}
+                    <span className={`ml-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-black ${active ? "bg-white/20" : "bg-gray-200 dark:bg-gray-800"}`}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+
+        {/* Candidatos */}
+        <div className="px-4 py-3">
+          <div className="flex items-center justify-between mb-2">
+            <label className="text-[10px] font-black uppercase tracking-[0.15em] text-campaign-text-sec dark:text-slate-500 flex items-center gap-1">
+              <Users size={11} /> Candidato
+              {candidateFilter.length > 0 && (
+                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-500 border border-violet-500/30 ml-1">
+                  {candidateFilter.length}
+                </span>
+              )}
+            </label>
+            {candidateFilter.length > 0 && (
+              <button
+                onClick={() => setCandidateFilter([])}
+                className="text-[10px] font-bold text-campaign-primary hover:underline"
+              >
+                Todos
+              </button>
+            )}
+          </div>
+          <CandidateSelector
+            candidates={{
+              paloma_valencia: "Paloma Valencia",
+              clara_lopez: "Clara Lopez",
+              oscar_lizcano: "Oscar Lizcano",
+              raul_botero: "Raul Botero",
+              miguel_uribe: "Miguel Uribe",
+              sondra_macollins: "Sondra Macollins",
+              ivan_cepeda: "Ivan Cepeda",
+              abelardo_espriella: "Abelardo Espriella",
+              claudia_lopez: "Claudia Lopez",
+              sergio_fajardo: "Sergio Fajardo",
+              roy_barreras: "Roy Barreras",
+              pipe_cordoba: "Pipe Cordoba",
+            }}
+            selected={candidateFilter}
+            onToggle={(id) => setCandidateFilter(prev =>
+              prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
+            )}
+          />
+        </div>
       </div>
 
-      {/* ─── Keyword filter pill ─── */}
-      {keywordFilter && (
-        <div className="flex items-center gap-2 px-4 py-3 bg-campaign-primary/10 border border-campaign-primary/30 rounded-xl">
-          <Hash size={14} className="text-campaign-primary" />
-          <span className="text-[10px] font-black uppercase tracking-wider text-campaign-primary">
-            Filtrando por keyword:
+      {/* ─── Active Filters Bar (chips removibles) ─── */}
+      {(filterCat !== "all" || candidateFilter.length > 0 || keywordFilter) && (
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/70 dark:text-slate-500">
+            Aplicado:
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-campaign-primary/20 text-[11px] font-bold text-campaign-primary">
-            {keywordFilter}
-            <button onClick={() => setKeywordFilter("")} className="ml-0.5 hover:opacity-70" aria-label="Quitar filtro">
-              <X size={10} />
-            </button>
-          </span>
-          <span className="text-[10px] text-campaign-text-sec dark:text-slate-500 ml-auto">
-            {filtered.length} alerta{filtered.length !== 1 ? "s" : ""} coinciden
-          </span>
+          {filterCat !== "all" && (() => {
+            const conf = categoryConfig[filterCat] || categoryConfig.neutral;
+            return (
+              <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${conf.bg} ${conf.text} border border-current/20`}>
+                <conf.icon size={10} /> {conf.label}
+                <button onClick={() => setFilterCat("all")} className="ml-0.5 hover:opacity-70" aria-label="Quitar filtro de categoría">
+                  <X size={10} />
+                </button>
+              </span>
+            );
+          })()}
+          {candidateFilter.map((cid) => {
+            const color = CANDIDATE_COLORS[cid] || "#8b5cf6";
+            const label = cid.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+            return (
+              <span
+                key={cid}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border"
+                style={{ backgroundColor: `${color}15`, color, borderColor: `${color}55` }}
+              >
+                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: color }} />
+                {label}
+                <button onClick={() => setCandidateFilter(prev => prev.filter(x => x !== cid))} className="ml-0.5 hover:opacity-70" aria-label={`Quitar ${label}`}>
+                  <X size={10} />
+                </button>
+              </span>
+            );
+          })}
+          {keywordFilter && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-campaign-primary/15 text-campaign-primary border border-campaign-primary/30">
+              <Search size={10} /> &ldquo;{keywordFilter}&rdquo;
+              <button onClick={() => setKeywordFilter("")} className="ml-0.5 hover:opacity-70" aria-label="Quitar búsqueda">
+                <X size={10} />
+              </button>
+            </span>
+          )}
         </div>
       )}
 
@@ -758,25 +868,32 @@ export default function CentroDeAlertasPage() {
         </div>
       )}
 
-      {/* ─── Alerts Table ─── */}
+      {/* ─── Alerts List ─── */}
       <div className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] overflow-hidden">
-        {/* Table header */}
-        <div className="grid grid-cols-12 gap-2 px-5 py-3 border-b border-gray-100 dark:border-[#1e3054] text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-600">
-          <div className="col-span-1">Sev</div>
-          <div className="col-span-1">Tipo</div>
-          <div className="col-span-4">Titulo</div>
-          <div className="col-span-2">Fuente</div>
-          <div className="col-span-1">Sentimiento</div>
-          <div className="col-span-2">Keywords</div>
-          <div className="col-span-1 text-right">Tiempo</div>
+        {/* List header (solo en md+) */}
+        <div className="hidden md:flex items-center justify-between px-5 py-3 border-b border-gray-100 dark:border-[#1e3054]">
+          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/60 dark:text-slate-500">
+            Alertas · {sortedFiltered.length} resultado{sortedFiltered.length !== 1 ? "s" : ""}
+          </span>
+          <span className="text-[10px] text-campaign-text-sec/50 dark:text-slate-500 flex items-center gap-1">
+            Click una alerta para ver detalles <ChevronRight size={11} />
+          </span>
         </div>
 
-        {/* Table rows */}
+        {/* List rows */}
         <div className="max-h-[calc(100vh-300px)] overflow-y-auto divide-y divide-gray-50 dark:divide-[#1e3054]/50">
           {sortedFiltered.length === 0 ? (
             <div className="p-12 text-center">
               <Shield size={32} className="mx-auto text-campaign-text-sec/20 mb-3" />
-              <p className="text-sm text-campaign-text-sec dark:text-slate-400">Sin alertas en esta categoría</p>
+              <p className="text-sm text-campaign-text-sec dark:text-slate-400">Sin alertas que coincidan con los filtros</p>
+              {(filterCat !== "all" || candidateFilter.length > 0 || keywordFilter) && (
+                <button
+                  onClick={() => { setFilterCat("all"); setCandidateFilter([]); setKeywordFilter(""); }}
+                  className="mt-3 text-xs font-bold text-campaign-primary hover:underline"
+                >
+                  Limpiar filtros
+                </button>
+              )}
             </div>
           ) : sortedFiltered.map((alert, i) => {
             const sev = severityColors[alert.severity] || severityColors[3];
@@ -787,85 +904,97 @@ export default function CentroDeAlertasPage() {
               <button
                 key={`${alert.timestamp}-${i}`}
                 onClick={() => setModalAlert(alert)}
-                className="w-full text-left grid grid-cols-12 gap-2 px-5 py-3.5 hover:bg-gray-50 dark:hover:bg-[#1c2a47] transition-colors items-center"
+                className="group relative w-full text-left flex items-stretch gap-0 cursor-pointer hover:bg-gradient-to-r hover:from-gray-50 hover:to-transparent dark:hover:from-[#1c2a47] dark:hover:to-transparent transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-campaign-primary focus-visible:ring-inset"
+                title="Click para ver detalle completo"
               >
-                {/* Severity */}
-                <div className="col-span-1 flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${sev.dot}`} />
-                  <span className={`text-[10px] font-black ${sev.text}`}>{alert.severity}</span>
-                </div>
+                {/* Barra de severidad lateral (affordance vertical) */}
+                <span
+                  className={`shrink-0 w-1 ${sev.dot} opacity-50 group-hover:opacity-100 transition-opacity`}
+                  aria-hidden
+                />
 
-                {/* Category */}
-                <div className="col-span-1">
-                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg text-[10px] font-bold ${catConf.bg} ${catConf.text}`}>
-                    <catConf.icon size={9} />
-                    {catConf.label}
-                  </span>
-                </div>
-
-                {/* Title */}
-                <div className="col-span-4">
-                  <p className="text-sm font-bold text-campaign-text dark:text-white truncate">
-                    {cleanTitle(alert.triggerMessage)}
-                  </p>
-                </div>
-
-                {/* Source */}
-                <div className="col-span-2">
-                  <span className="text-xs text-campaign-text-sec dark:text-slate-500 truncate block">
-                    {alert.source_name || alert.senderName || "—"}
-                  </span>
-                </div>
-
-                {/* Sentiment */}
-                <div className="col-span-1">
-                  {alert.sentiment ? (
-                    <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold ${
-                      alert.sentiment === "positive" ? "text-green-500" :
-                      alert.sentiment === "negative" ? "text-red-500" : "text-gray-400"
-                    }`}>
-                      {alert.sentiment === "positive" ? <TrendingUp size={9} /> :
-                       alert.sentiment === "negative" ? <TrendingDown size={9} /> : <Minus size={9} />}
-                      {alert.sentiment === "positive" ? "Pos" : alert.sentiment === "negative" ? "Neg" : "Neu"}
+                {/* Contenido */}
+                <div className="flex-1 min-w-0 px-4 sm:px-5 py-3.5 grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 items-center">
+                  {/* Sev + Categoría (juntos) */}
+                  <div className="md:col-span-2 flex flex-wrap items-center gap-1.5">
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider ${sev.bg} ${sev.text} border ${sev.border}`}>
+                      Sev {alert.severity}
                     </span>
-                  ) : (
-                    <span className="text-[10px] text-campaign-text-sec/30">—</span>
-                  )}
-                </div>
-
-                {/* Candidatos / Keywords */}
-                <div className="col-span-2 flex gap-1 overflow-hidden">
-                  {alert.entities && alert.entities.length > 0 ? (
-                    alert.entities.slice(0, 2).map((eid, ei) => {
-                      const color = CANDIDATE_COLORS[eid] || "#6B7280";
-                      const label = eid.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-                      const isPaloma = eid === "paloma_valencia";
-                      return (
-                        <span
-                          key={ei}
-                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold truncate max-w-[90px] ${isPaloma ? "ring-1 ring-violet-400/50" : ""}`}
-                          style={{ backgroundColor: `${color}15`, color }}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
-                          {label}
-                        </span>
-                      );
-                    })
-                  ) : (alert.keywords || alert.monitor_keywords || []).slice(0, 2).map((kw, ki) => (
-                    <span key={ki} className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gray-100 dark:bg-gray-800 text-campaign-text-sec dark:text-slate-400 truncate max-w-[80px]">
-                      {kw}
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold ${catConf.bg} ${catConf.text}`}>
+                      <catConf.icon size={9} />
+                      {catConf.label}
                     </span>
-                  ))}
-                  {!alert.entities?.length && !(alert.keywords?.length || alert.monitor_keywords?.length) && (
-                    <span className="text-[10px] text-campaign-text-sec/30">—</span>
-                  )}
+                  </div>
+
+                  {/* Title */}
+                  <div className="md:col-span-5 min-w-0">
+                    <p className="text-sm font-bold text-campaign-text dark:text-white group-hover:text-campaign-primary dark:group-hover:text-blue-400 transition-colors line-clamp-2 md:truncate">
+                      {cleanTitle(alert.triggerMessage)}
+                    </p>
+                    <div className="md:hidden flex items-center gap-2 mt-1 text-[10px] text-campaign-text-sec/60 dark:text-slate-500">
+                      <span className="flex items-center gap-1"><Clock size={9} /> {timeAgo(alert.timestamp)}</span>
+                      {(alert.source_name || alert.senderName) && (
+                        <span className="truncate">· {alert.source_name || alert.senderName}</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Source (desktop) */}
+                  <div className="hidden md:block md:col-span-2 min-w-0">
+                    <span className="text-xs text-campaign-text-sec dark:text-slate-500 truncate block">
+                      {alert.source_name || alert.senderName || "—"}
+                    </span>
+                  </div>
+
+                  {/* Sentiment + Candidatos */}
+                  <div className="md:col-span-2 flex items-center gap-1.5 flex-wrap min-w-0">
+                    {alert.sentiment && (
+                      <span className={`inline-flex items-center gap-0.5 text-[10px] font-bold ${
+                        alert.sentiment === "positive" ? "text-green-500" :
+                        alert.sentiment === "negative" ? "text-red-500" : "text-gray-400"
+                      }`}>
+                        {alert.sentiment === "positive" ? <TrendingUp size={9} /> :
+                         alert.sentiment === "negative" ? <TrendingDown size={9} /> : <Minus size={9} />}
+                        {alert.sentiment === "positive" ? "Pos" : alert.sentiment === "negative" ? "Neg" : "Neu"}
+                      </span>
+                    )}
+                    {alert.entities && alert.entities.length > 0
+                      ? alert.entities.slice(0, 2).map((eid, ei) => {
+                          const color = CANDIDATE_COLORS[eid] || "#6B7280";
+                          const label = eid.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+                          const isPaloma = eid === "paloma_valencia";
+                          return (
+                            <span
+                              key={ei}
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold truncate max-w-[100px] ${isPaloma ? "ring-1 ring-violet-400/50" : ""}`}
+                              style={{ backgroundColor: `${color}15`, color }}
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
+                              {label}
+                            </span>
+                          );
+                        })
+                      : (alert.keywords || alert.monitor_keywords || []).slice(0, 2).map((kw, ki) => (
+                          <span key={ki} className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gray-100 dark:bg-gray-800 text-campaign-text-sec dark:text-slate-400 truncate max-w-[80px]">
+                            {kw}
+                          </span>
+                        ))}
+                  </div>
+
+                  {/* Time + chevron (desktop) */}
+                  <div className="hidden md:flex md:col-span-1 items-center justify-end gap-2">
+                    <span className="text-[10px] text-campaign-text-sec/60 dark:text-slate-500 flex items-center gap-1 whitespace-nowrap">
+                      <Clock size={9} /> {timeAgo(alert.timestamp)}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Time */}
-                <div className="col-span-1 text-right">
-                  <span className="text-[10px] text-campaign-text-sec/60 dark:text-slate-500 flex items-center gap-1 justify-end">
-                    <Clock size={9} /> {timeAgo(alert.timestamp)}
+                {/* Chevron / "Ver detalle" — affordance clara de click */}
+                <div className="shrink-0 flex items-center gap-1 pr-4 sm:pr-5 text-campaign-text-sec/40 dark:text-slate-500 group-hover:text-campaign-primary transition-colors">
+                  <span className="hidden md:inline text-[10px] font-bold uppercase tracking-wider opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
+                    Ver detalle
                   </span>
+                  <ChevronRight size={16} className="group-hover:translate-x-0.5 transition-transform" />
                 </div>
               </button>
             );

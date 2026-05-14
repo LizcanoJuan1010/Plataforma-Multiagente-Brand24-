@@ -173,6 +173,7 @@ const NAV_CONFIG: NavSection[] = [
     items: [
       { href: "/financiero", icon: DollarSign, label: "Control Financiero" },
       { href: "/financiero/plan-compras", icon: Receipt, label: "Plan de Compras" },
+      { href: "/financiero/presupuesto-nacion", icon: Landmark, label: "Presupuesto Nación" },
     ],
   },
   {

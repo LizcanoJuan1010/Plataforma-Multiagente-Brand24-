@@ -61,6 +61,7 @@ const SEARCH_INDEX: SearchItem[] = [
   // Financiero
   { href: "/financiero", label: "Control Financiero", section: "Financiero", icon: DollarSign, keywords: "finanzas financiero ingresos gastos balance dinero" },
   { href: "/financiero/plan-compras", label: "Plan de Compras", section: "Financiero", icon: Receipt, keywords: "compras plan presupuesto adquisiciones" },
+  { href: "/financiero/presupuesto-nacion", label: "Presupuesto Nación", section: "Financiero", icon: Landmark, keywords: "pgn presupuesto nacion gobierno ejecucion fiscal sectores entidades minhacienda anomalias" },
   // Admin
   { href: "/seguridad", label: "Seguridad y Accesos", section: "Admin", icon: ShieldAlert, keywords: "seguridad accesos usuarios roles permisos" },
   { href: "/seguridad/cuentas", label: "Conexion de Cuentas", section: "Admin", icon: Link2, keywords: "cuentas conexion api tokens plataformas" },

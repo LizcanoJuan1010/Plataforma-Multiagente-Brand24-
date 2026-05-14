@@ -475,14 +475,19 @@ async def dispatch_brief(
 # limpiamos antes de formatear.
 
 _PREAMBLE_PATTERNS = [
-    re.compile(r"^\s*tengo informaci[oó]n suficiente[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*procedo con (la )?respuesta[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*voy a (proceder|generar|responder)[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*he consultado[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*tras consultar[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*bas[aá]ndome en (las herramientas|la informaci[oó]n)[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*de acuerdo (a|con) (las herramientas|los resultados)[^\n]*\n?", re.IGNORECASE),
-    re.compile(r"^\s*con la informaci[oó]n (obtenida|disponible)[^\n]*\n?", re.IGNORECASE),
+    # "Tengo información suficiente..." / "Tengo suficiente información..."
+    re.compile(r"^\s*tengo\s+(?:suficiente\s+)?informaci[oó]n(?:\s+suficiente)?[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*(?:ya\s+)?cuento\s+con\s+(?:suficiente\s+)?informaci[oó]n[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*procedo\s+con\s+(?:la\s+)?respuesta[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*procedo\s+a\s+(?:generar|elaborar|responder|entregar)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*voy\s+a\s+(?:proceder|generar|responder|entregar|elaborar|presentar)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*he\s+consultado[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*tras\s+consultar[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*bas[aá]ndome\s+en\s+(?:las\s+herramientas|la\s+informaci[oó]n|los\s+datos)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*de\s+acuerdo\s+(?:a|con)\s+(?:las\s+herramientas|los\s+resultados|la\s+informaci[oó]n)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*con\s+la\s+informaci[oó]n\s+(?:obtenida|disponible|recolectada)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*(?:a\s+continuaci[oó]n[, ]?\s*)?(?:presento|entrego|comparto|elaboro)\s+(?:el|la|mi)\s+(?:an[aá]lisis|respuesta|informe)[^\n]*\n?", re.IGNORECASE),
+    re.compile(r"^\s*an[aá]lisis\s+completo\s*[:\.]?[^\n]*\n?", re.IGNORECASE),
 ]
 
 _TITLE_TAG_RX = re.compile(r"^\s*\[(crisis|oportunidad|tendencia|menci[oó]n)\]\s*", re.IGNORECASE)
@@ -584,10 +589,19 @@ def _clean_alert_title(title: str, message: str) -> str:
         if not s or len(s) < 8:
             return True
         low = s.lower()
-        # Banner tipo "RADAR POLÍTICO — DD de mes" o preámbulo del LLM.
-        if low.startswith(("radar pol", "tengo informaci", "procedo con", "voy a ",
-                            "he consultado", "tras consultar", "basándome", "basandome",
-                            "an[áa]lisis de inteligencia")):
+        # Preámbulos del LLM (varias variantes que ha emitido en producción).
+        noise_starts = (
+            "radar pol", "tengo informaci", "tengo suficiente",
+            "ya cuento con", "cuento con", "procedo con", "procedo a",
+            "voy a ", "he consultado", "tras consultar",
+            "basándome", "basandome", "de acuerdo a", "de acuerdo con",
+            "con la información", "con la informacion",
+            "a continuación", "a continuacion",
+            "presento", "entrego el ", "comparto el ", "elaboro el ",
+            "análisis completo", "analisis completo",
+            "análisis de inteligencia", "analisis de inteligencia",
+        )
+        if any(low.startswith(p) for p in noise_starts):
             return True
         # Heading puramente "fecha + días para elección" sin sustancia.
         if re.fullmatch(r"[A-ZÁÉÍÓÚÑ \-—|0-9]{8,}", s):

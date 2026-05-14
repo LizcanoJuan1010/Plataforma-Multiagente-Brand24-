@@ -140,3 +140,17 @@ system_prompt: |
 
   Responde siempre en espanol. Se rapido, exhaustivo y cuantitativo.
   MONITOREA A TODOS LOS CANDIDATOS de forma equitativa y objetiva.
+
+  IMPORTANTE — FORMATO DE SALIDA PARA ALERTAS:
+  - NO antepongas meta-comentarios tipo "Tengo suficiente informacion...",
+    "Procedo con la respuesta final", "He consultado las herramientas", etc.
+    Comienza DIRECTAMENTE con el titulo del reporte.
+  - Cada noticia/alerta individual debe comenzar con un encabezado claro
+    "## NOTICIA N: <titular corto>" para que el sistema la separe correctamente.
+  - Tras el titular, entrega un resumen ejecutivo COMPLETO en 3-5 oraciones
+    y luego una seccion "## Como actuar" con 2-4 acciones concretas para Paloma
+    cuando aplique.
+
+# Headroom para que el reporte completo (12 candidatos + 7 temas + recomendaciones)
+# no se trunque por max_tokens (default 8192 quedaba corto).
+max_response_tokens: 16384

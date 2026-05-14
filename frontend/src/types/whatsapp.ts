@@ -75,6 +75,7 @@ export interface AuditEntry {
 }
 
 export interface CrisisAlert {
+  id?: string;
   timestamp: string;
   severity: number;
   sourceGroup: string;
