@@ -178,9 +178,12 @@ function normalizePlanet(name: string | undefined): string {
   return name.toLowerCase().replace(/\s+/g, "_");
 }
 
+// Resultado del clasificador: un mismo aspecto puede contribuir a 1 o 2
+// áreas. Caso típico: A's Venus cuadra B's Saturno → afecta romance (Venus)
+// Y compromiso (Saturno). Antes solo se contaba la primera, perdiendo
+// información. Ahora reparte el peso entre las dos áreas (no duplica).
 function classifyAspect(asp: SynastryAspect): {
-  area: AreaId | null;
-  net: number;
+  contributions: Array<{ area: AreaId; net: number }>;
   isHarmonic: boolean;
   isTense: boolean;
 } {
@@ -189,41 +192,79 @@ function classifyAspect(asp: SynastryAspect): {
   const orb = asp.orbit ?? 5;
   const aspect = (asp.aspect || "").toLowerCase();
   const meta = ASPECT_DISPLAY[aspect];
-  if (!meta) return { area: null, net: 0, isHarmonic: false, isTense: false };
+  const empty = { contributions: [], isHarmonic: false, isTense: false };
+  if (!meta) return empty;
 
-  // Determinar el área: ambos planetas deben pertenecer al área. Si solo
-  // uno pertenece, también se cuenta (con peso menor). Para Venus/Marte
-  // cruzados, el área es "romance" si los dos están en {venus, mars}.
-  let bestArea: AreaId | null = null;
-  let bothMatch = false;
+  // Encontrar qué área(s) involucran este aspecto:
+  //  - Si ambos planetas caen en la MISMA área → 1 contribución completa.
+  //  - Si cada planeta cae en áreas distintas → 2 contribuciones (cruz-área),
+  //    cada una con el 70% del peso (el aspecto pertenece "más o menos" a
+  //    cada lado pero no es exclusivo).
+  //  - Si solo 1 planeta cae en alguna área (el otro fuera del set) →
+  //    1 contribución con el 80% (peso casi completo: un planeta clave del
+  //    área está siendo aspectado).
+  const p1Areas: AreaId[] = [];
+  const p2Areas: AreaId[] = [];
   for (const area of AREAS) {
     const inP1 = (area.planets as readonly string[]).includes(p1);
     const inP2 = (area.planets as readonly string[]).includes(p2);
-    if (inP1 && inP2) {
-      bestArea = area.id;
-      bothMatch = true;
-      break;
-    }
-    if ((inP1 || inP2) && bestArea === null) {
-      bestArea = area.id;
-    }
+    if (inP1) p1Areas.push(area.id);
+    if (inP2) p2Areas.push(area.id);
   }
-  if (!bestArea) return { area: null, net: 0, isHarmonic: false, isTense: false };
+  if (p1Areas.length === 0 && p2Areas.length === 0) return empty;
 
-  // Peso por exactitud (más cerca al orbe 0 = mayor peso).
+  // Peso base por exactitud (más cerca al orbe 0 = mayor peso).
+  // Multiplicador por naturaleza:
+  //   harmonic: 1.0
+  //   neutral (conjunción): 0.85
+  //   tense: -0.55 (resta, pero menos que armónico suma — coherente con que
+  //     las tensiones también construyen)
   const base = Math.max(0, 10 - orb);
-  let net = 0;
-  if (meta.nature === "harmonic") net = bothMatch ? base : base * 0.6;
-  else if (meta.nature === "neutral") net = (bothMatch ? base : base * 0.6) * 0.8;
-  else net = -(bothMatch ? base : base * 0.6) * 0.5; // tenso descuenta menos que arma suma
+  const natureMult =
+    meta.nature === "harmonic" ? 1.0 :
+    meta.nature === "neutral" ? 0.85 :
+    -0.55;
+
+  const sharedArea = p1Areas.find((a) => p2Areas.includes(a));
+  const contributions: Array<{ area: AreaId; net: number }> = [];
+  if (sharedArea) {
+    // Ambos planetas en la misma área → contribución completa
+    contributions.push({ area: sharedArea, net: base * natureMult });
+  } else if (p1Areas.length > 0 && p2Areas.length > 0) {
+    // Cruz-área: contribuye a las DOS áreas con 70% cada una
+    const w = base * natureMult * 0.7;
+    contributions.push({ area: p1Areas[0], net: w });
+    contributions.push({ area: p2Areas[0], net: w });
+  } else {
+    // Sólo un planeta está en un área conocida (el otro es uno externo)
+    const onlyArea = p1Areas[0] || p2Areas[0];
+    contributions.push({ area: onlyArea, net: base * natureMult * 0.8 });
+  }
 
   return {
-    area: bestArea,
-    net,
+    contributions,
     isHarmonic: meta.nature === "harmonic",
     isTense: meta.nature === "tense",
   };
 }
+
+// Denominador por área para normalizar a 0-100%. Calibrado por:
+//  - cantidad de planetas asignados al área (más planetas = más techo)
+//  - "peso astrológico" (un trígono Sol-Sol satura más identidad que un
+//    trígono Mercurio-Mercurio satura comunicación porque Sol es más
+//    dominante en lecturas tradicionales).
+// Valores escogidos para que un par "muy compatible" (Discepolo ≥ 20) se
+// vea como ~70-85% en sus áreas dominantes, NO 100% (que solo se alcanza
+// con múltiples aspectos armónicos con orbe muy bajo).
+const AREA_DENOMINATORS: Record<AreaId, number> = {
+  identidad: 30,      // 3 planetas (Sol, Asc, MC) — alto techo
+  emocional: 22,      // 2 planetas (Luna, IC) — medio-alto
+  comunicacion: 14,   // 1 planeta (Mercurio) — bajo
+  romance: 24,        // 2 planetas (Venus, Marte) — alto (cruzamientos típicos)
+  crecimiento: 14,    // 1 planeta (Júpiter) — bajo
+  compromiso: 14,     // 1 planeta (Saturno) — bajo
+  karma: 28,          // 4 planetas (Plutón, Quirón, 2 nodos) — alto pero los 4 son lentos
+};
 
 export function AffinityBreakdownPanel({
   pair,
@@ -244,15 +285,26 @@ export function AffinityBreakdownPanel({
     for (const area of AREAS) map[area.id] = { net: 0, aspects: [] };
     for (const asp of pair.aspects || []) {
       const c = classifyAspect(asp);
-      if (!c.area) continue;
-      map[c.area].net += c.net;
-      map[c.area].aspects.push({ aspect: asp, net: c.net, isHarmonic: c.isHarmonic, isTense: c.isTense });
+      if (c.contributions.length === 0) continue;
+      // Un aspecto puede contribuir a 1 o 2 áreas (cruz-área).
+      for (const contrib of c.contributions) {
+        map[contrib.area].net += contrib.net;
+        map[contrib.area].aspects.push({
+          aspect: asp,
+          net: contrib.net,
+          isHarmonic: c.isHarmonic,
+          isTense: c.isTense,
+        });
+      }
     }
-    // Normalizamos a 0-100%: cap superior a 30 (similar a Discepolo) y
-    // cap inferior a 0 (tenso fuerte sigue mostrándose como bajo, no negativo).
+    // Normalizamos por área usando un denominador específico (calibrado por
+    // # de planetas + peso astrológico) en vez de un /25 fijo. Esto hace
+    // comparables los % entre áreas — "Comunicación 70%" ahora significa
+    // lo mismo que "Karma 70%" en términos de saturación relativa.
     return AREAS.map((area) => {
       const data = map[area.id];
-      const pct = Math.max(0, Math.min(100, Math.round((data.net / 25) * 100)));
+      const denominator = AREA_DENOMINATORS[area.id] || 25;
+      const pct = Math.max(0, Math.min(100, Math.round((data.net / denominator) * 100)));
       // Top 3 aspectos por |peso|
       const top = [...data.aspects]
         .sort((a, b) => Math.abs(b.net) - Math.abs(a.net))
@@ -339,12 +391,15 @@ export function AffinityBreakdownPanel({
 
           {/* Pie */}
           <div className="px-5 py-3 border-t border-purple-500/15 text-[10px] text-slate-500 leading-relaxed">
-            <strong className="text-purple-300">Cómo leer:</strong> cada área
-            suma puntos por aspectos armónicos (trígonos, sextiles), pondera
-            las conjunciones (intensifican el tema) y resta — con peso menor —
-            por aspectos tensos (cuadraturas, oposiciones). Una barra alta no
-            es &ldquo;mejor&rdquo;: las tensiones también construyen vínculos
-            transformadores. Click en cualquier área para preguntar a Eros.
+            <strong className="text-purple-300">Cómo leer:</strong> cada % es
+            la <em>saturación</em> de esa área para este par, no un &ldquo;qué
+            tan compatibles son&rdquo;. Suma trígonos / sextiles (armonía),
+            conjunciones (intensidad neutra) y descuenta — con peso menor —
+            cuadraturas / oposiciones. Un aspecto cruz-área (ej. Venus de A
+            cuadra Saturno de B) cuenta en las DOS áreas con 70% de peso cada
+            una. Una barra alta no es &ldquo;mejor&rdquo;: tensiones también
+            construyen vínculos transformadores. Click en cualquier área para
+            preguntar a Eros.
           </div>
         </motion.div>
       </div>

@@ -20,6 +20,7 @@ import {
   Compass as CompassIcon,
 } from "lucide-react";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { InfoPopover } from "./InfoPopover";
 import type {
   NatalInsightsResponse,
   NatalChartSnapshot,
@@ -276,6 +277,7 @@ function BigThreeCard({
       icon={<Sun size={14} />}
       title="Tu Big Three"
       subtitle="Sol + Luna + Ascendente: el ABC de tu carta"
+      infoTooltip="Los 3 puntos más importantes de tu carta natal. El Sol es tu esencia (cómo brillas), la Luna tu mundo emocional (qué te conforta) y el Ascendente la máscara con que te presentas al mundo. Conocerlos te explica el 70% del 'cómo eres'."
       askPrompt={
         sun && moon
           ? `Soy ${sun.sign} solar, ${moon.sign} lunar${asc?.sign ? `, ${asc.sign} ascendente` : ""}. Explícame en lenguaje cotidiano cómo se combinan estas 3 energías en mi día a día.`
@@ -456,6 +458,7 @@ function ElementBalanceCard({
       icon={META[dominant].icon}
       title="Balance elemental"
       subtitle={`Tu energía dominante: ${META[dominant].label}`}
+      infoTooltip="Cada signo pertenece a un elemento: Fuego (acción, entusiasmo), Tierra (pragmatismo, recursos), Aire (ideas, comunicación) o Agua (emoción, intuición). Contamos cuántos de tus 10 planetas principales caen en cada elemento. El dominante es tu modo natural; el más bajo, una zona de aprendizaje."
       askPrompt={
         minimal.length > 0
           ? `Mi elemento dominante es ${META[dominant].label} (${counts[dominant]} planetas) y tengo poca presencia en ${minimal.map((m) => META[m].label).join(" y ")}. ¿Qué significa esto y cómo equilibro lo que me falta?`
@@ -540,6 +543,7 @@ function ModalityBalanceCard({
       icon={<Compass size={14} />}
       title="Modalidades"
       subtitle="Cómo arrancas, sostienes y cierras ciclos"
+      infoTooltip="Cardinal (Aries, Cáncer, Libra, Capricornio) inicia y abre ciclos. Fijo (Tauro, Leo, Escorpio, Acuario) sostiene y profundiza. Mutable (Géminis, Virgo, Sagitario, Piscis) adapta y cierra. Mucho cardinal = arrancas proyectos rápido. Mucho fijo = perseveras pero te cuesta cambiar. Mucho mutable = flexible pero indeciso."
       askPrompt={`Mi modalidad dominante es ${META[dominant].label} (${counts[dominant]} planetas). ¿Cómo se traduce esto en cómo arranco proyectos, sostengo compromisos y cierro etapas?`}
       onAsk={onAsk}
     >
@@ -651,6 +655,7 @@ function HemisphereCard({
       icon={<CompassIcon size={14} />}
       title="Hemisferios"
       subtitle="Dónde se concentra tu energía"
+      infoTooltip="Tu carta natal se divide en 4 cuadrantes. Norte (debajo del horizonte, casas 1-6) = vida íntima y desarrollo personal. Sur (sobre el horizonte, casas 7-12) = vida pública y relacional. Este (izquierda, casas 1-3 y 10-12) = iniciativa y autodirección. Oeste (derecha, casas 4-9) = receptividad y relaciones. Predominio en un hemisferio te dice si tu vida pide mirar adentro o afuera, actuar o responder."
       askPrompt={`En mi carta tengo más planetas en el hemisferio ${dominantNS === "north" ? "norte (bajo el horizonte)" : "sur (sobre el horizonte)"} y en el ${dominantEW === "east" ? "oriental" : "occidental"}. ¿Qué dice esto sobre mi forma de moverme en la vida?`}
       onAsk={onAsk}
     >
@@ -724,6 +729,7 @@ function PatternsCard({
           ? "No se detectaron patrones notables"
           : `${total} ${total === 1 ? "patrón detectado" : "patrones detectados"}`
       }
+      infoTooltip="Configuraciones geométricas que forman varios planetas a la vez. Stellium = 3+ planetas en el mismo signo/casa (concentración temática). Gran Trígono = 3 planetas en trígono (talento natural). T-cuadrada = 2 en oposición + uno cuadra a ambos (tensión motora). Yod = 'dedo de Dios', destino específico. Tenerlos o no marca regiones donde tu carta es especialmente concentrada o equilibrada."
       askPrompt={
         total > 0
           ? "Explícame en profundidad cada patrón geométrico detectado en mi carta y qué significa para mi vida."
@@ -806,6 +812,7 @@ function TraditionalCard({
       subtitle={`Carta ${
         traditional.sect === "diurnal" ? "diurna ☀" : "nocturna ☽"
       }`}
+      infoTooltip="Mirada de astrología clásica (siglos II al XVII). Dignidades: 'fortaleza' de cada planeta según el signo donde está (domicilio, exaltación, caída, etc.). Almuten Figuris: planeta más fuerte de toda la carta, gobernante implícito. Regente del Ascendente: el planeta que rige tu signo asciendente — es como tu 'representante personal'. Estos puntos son la base de la interpretación pre-moderna."
       askPrompt={`Mi almuten figuris es ${traditional.almuten_figuris?.almuten} y mi regente del Ascendente es ${traditional.chart_ruler?.planet}. ¿Qué significa esto en mi carta natal? Sé profundo.`}
       onAsk={onAsk}
     >
@@ -941,6 +948,7 @@ function ArabicPartsCard({
       icon={<Compass size={14} />}
       title="Partes Árabes"
       subtitle={`12 partes calculadas · carta ${isDiurnal ? "diurna" : "nocturna"}`}
+      infoTooltip="Las Partes Árabes son puntos calculados (no planetas) que la astrología medieval árabe-helenística usaba para precisar áreas de vida. Parte de Fortuna = Asc + Luna − Sol (recursos materiales, suerte). Parte de Spiritus = Asc + Sol − Luna (vocación, propósito). Hay 12 partes que cubren amor, hijos, enemigos, viajes, etc. Cada una se ubica en un signo y casa, y se lee como una etiqueta narrativa adicional."
       askPrompt="Explícame qué dice mi Parte de Fortuna sobre mis recursos materiales y suerte tangible."
       onAsk={onAsk}
     >
@@ -1014,6 +1022,7 @@ function FixedStarsCard({
           ? "Sin conjunciones dentro de 1.5°"
           : `${sortedConj.length} ${sortedConj.length === 1 ? "conjunción detectada" : "conjunciones detectadas"}`
       }
+      infoTooltip="Estrellas reales (no planetas) que coinciden por longitud eclíptica con un punto de tu carta — orbe ≤1.5°. Reales = Aldebarán, Regulus, Antares, Fomalhaut (las 4 'guardianas'). Cada una se asocia con una cualidad: liderazgo, ambición, espiritualidad, etc. Si una estrella se 'pega' a tu Sol o Asc, su tema se vuelve parte de tu identidad. Si no hay conjunciones, simplemente no hay ese tipo de amplificación en tu carta — no es malo."
       askPrompt={
         sortedConj.length > 0
           ? `Tengo conjunción con ${sortedConj.slice(0, 3).map((c) => c.star).join(", ")}. Explícame qué significa cada una en mi vida.`
@@ -1075,6 +1084,7 @@ function Card({
   children,
   askPrompt,
   onAsk,
+  infoTooltip,
 }: {
   icon: React.ReactNode;
   title: string;
@@ -1082,6 +1092,10 @@ function Card({
   children: React.ReactNode;
   askPrompt?: string;
   onAsk?: (prompt: string) => void;
+  // Si viene, agrega un botón (?) que abre un popover con esta explicación.
+  // Útil para definir "qué es Big Three / Balance elemental / etc." sin
+  // saturar el subtitle.
+  infoTooltip?: string;
 }) {
   return (
     <div className="rounded-2xl border border-purple-500/15 bg-gradient-to-br from-purple-500/[0.04] to-amber-500/[0.02] p-3 sm:p-4 flex flex-col">
@@ -1091,7 +1105,10 @@ function Card({
             {icon}
           </span>
           <div className="min-w-0">
-            <h3 className="text-sm font-bold text-white truncate">{title}</h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="text-sm font-bold text-white truncate">{title}</h3>
+              {infoTooltip && <InfoPopover content={infoTooltip} label={title} />}
+            </div>
             {subtitle && (
               <p className="text-[10px] text-slate-500 truncate">{subtitle}</p>
             )}
@@ -1112,6 +1129,7 @@ function Card({
     </div>
   );
 }
+
 
 function EmptyMicro({ children }: { children: React.ReactNode }) {
   return (

@@ -387,7 +387,12 @@ export function ComparisonView({
 
           {/* TAB: Cartas natales */}
           {compareData && !loading && !error && tab === "charts" && (
-            <NatalChartCompare data={compareData} onAskAgent={handleAskAgent} />
+            <NatalChartCompare
+              data={compareData}
+              userId={userId}
+              subjectIds={subjectIds}
+              onAskAgent={handleAskAgent}
+            />
           )}
 
           {/* TAB: Timeline (tránsitos por sujeto) */}

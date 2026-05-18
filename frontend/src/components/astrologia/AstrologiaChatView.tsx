@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Send, Trash2, Sparkles, Plus, Clock, Brain, FileText } from "lucide-react";
+import { Send, Trash2, Sparkles, Plus, Clock, Brain, FileText, Download } from "lucide-react";
 import { MarkdownRenderer } from "../paloma-os/MarkdownRenderer";
 import type { AgentStep, ToolExecution, ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
@@ -9,6 +9,7 @@ import { useFileUpload } from "@/hooks/useFileUpload";
 import { HistoryPanel } from "../paloma-os/HistoryPanel";
 import { AstroMemoryPanel } from "./AstroMemoryPanel";
 import { AstrologyReport } from "./comparison/AstrologyReport";
+import { ChatMessagesPdfExportModal } from "./ChatMessagesPdfExportModal";
 import type { BirthProfileMinimal } from "./comparison/types";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import {
@@ -488,6 +489,9 @@ export function AstrologiaChatView({
   const [showReport, setShowReport] = useState(false);
   const [reportSubject, setReportSubject] = useState<BirthProfileMinimal | null>(null);
   const [loadingReportProfile, setLoadingReportProfile] = useState(false);
+  // Modal de export PDF parametrizado (último/s mensaje/s). Distinto del
+  // reporte completo: este es liviano, exporta solo lo que se ve en el chat.
+  const [showMessagesExport, setShowMessagesExport] = useState(false);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -860,9 +864,24 @@ export function AstrologiaChatView({
               onClick={handleOpenReport}
               disabled={loadingReportProfile}
               className="p-2 rounded-lg text-slate-500 hover:text-amber-300 hover:bg-amber-500/10 transition-colors disabled:opacity-50"
-              title="Generar reporte PDF de esta conversación"
+              title="Generar reporte PDF completo (carta natal + análisis)"
             >
               <FileText size={15} />
+            </button>
+          )}
+          {/* Export rápido del último/s mensaje(s) del chat — siempre que
+              haya al menos una respuesta del agente con contenido. Es un
+              PDF más ligero que el reporte completo: solo mensajes
+              seleccionados, sin portada natal. Útil cuando el usuario
+              solo quiere guardar/compartir lo que el oráculo acaba de
+              responder. */}
+          {messages.some((m) => m.role === "assistant" && (m.content || m.agentSteps?.length)) && (
+            <button
+              onClick={() => setShowMessagesExport(true)}
+              className="p-2 rounded-lg text-slate-500 hover:text-amber-300 hover:bg-amber-500/10 transition-colors"
+              title="Exportar últimos mensajes a PDF"
+            >
+              <Download size={15} />
             </button>
           )}
           {/* Botón Memoria — replica el patrón de ChatView (paloma-os) con
@@ -1161,6 +1180,28 @@ export function AstrologiaChatView({
             setShowReport(false);
             setReportSubject(null);
           }}
+        />
+      )}
+
+      {/* Modal de export PDF parametrizado del chat — última/s respuesta(s)
+          del agente con opción de incluir las preguntas. Más liviano que
+          el reporte completo: no requiere subjectId, no fetchea perfil
+          natal, simplemente toma `messages` ya cargados. */}
+      {showMessagesExport && (
+        <ChatMessagesPdfExportModal
+          messages={messages}
+          onClose={() => setShowMessagesExport(false)}
+          title={
+            subjectName
+              ? `Conversación astrológica · ${subjectName}`
+              : "Conversación con el oráculo"
+          }
+          filenamePrefix={
+            subjectName
+              ? `oraculo-${subjectName.replace(/[^a-zA-Z0-9-_]/g, "")}`
+              : "oraculo-conversacion"
+          }
+          accent="purple"
         />
       )}
     </DropZone>

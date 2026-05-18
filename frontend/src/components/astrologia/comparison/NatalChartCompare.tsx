@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Sparkles, Flame, Wind, Droplets, Mountain, Info } from "lucide-react";
 import type { CompareResponse, SubjectChartData } from "./types";
+import { NatalChartSVG } from "../NatalChartSVG";
 
 /**
  * NatalChartCompare — la "tab Cartas Natales" en la vista de comparación.
@@ -86,10 +87,21 @@ const PLANET_KEYS = [
 
 interface NatalChartCompareProps {
   data: CompareResponse;
+  /** user_id para resolver las SVGs de cada carta via /api/astrology/charts/natal/svg */
+  userId?: string;
+  /** subject_ids en el mismo orden que data.subjects[] — necesario para
+   *  cargar la SVG de cada uno. Si no viene, el componente sigue mostrando
+   *  los dashboards de datos pero no renderiza las ruedas visuales. */
+  subjectIds?: string[];
   onAskAgent?: (prompt: string) => void;
 }
 
-export function NatalChartCompare({ data, onAskAgent }: NatalChartCompareProps) {
+export function NatalChartCompare({
+  data,
+  userId,
+  subjectIds,
+  onAskAgent,
+}: NatalChartCompareProps) {
   const prefersReduced = useReducedMotion();
   const subjects = data.subjects;
 
@@ -121,6 +133,45 @@ export function NatalChartCompare({ data, onAskAgent }: NatalChartCompareProps) 
           aspectos cruzados.
         </p>
       </div>
+
+      {/* Sección 0: Ruedas natales SVG side-by-side ────────────────────
+          Reusa el componente NatalChartSVG (fetchea de
+          /api/astrology/charts/natal/svg). Cada rueda se carga en paralelo.
+          La grilla se adapta: 1 col en mobile, 2 en sm+, 3 en lg+ (capeado al
+          # de sujetos). */}
+      {userId && subjectIds && subjectIds.length > 0 && (
+        <Section
+          title="Ruedas natales"
+          subtitle="La imagen completa de cada carta — planetas, casas y aspectos"
+        >
+          <div
+            className={`grid grid-cols-1 ${
+              subjects.length >= 2 ? "lg:grid-cols-2" : ""
+            } ${subjects.length >= 3 ? "xl:grid-cols-3" : ""} gap-3`}
+          >
+            {subjects.map((s, i) => {
+              const sid = subjectIds[i];
+              return (
+                <div
+                  key={`chart-${sid || i}`}
+                  className="flex flex-col gap-2"
+                >
+                  <div className="flex items-baseline justify-between gap-2 px-1">
+                    <h4 className="text-sm font-bold text-white truncate">
+                      {s.name}
+                    </h4>
+                    <p className="text-[10px] text-slate-500 shrink-0">
+                      {s.birth_date}
+                      {s.birth_time && ` · ${s.birth_time}`}
+                    </p>
+                  </div>
+                  <NatalChartSVG userId={userId} subjectId={sid} />
+                </div>
+              );
+            })}
+          </div>
+        </Section>
+      )}
 
       {/* Sección 1: Big Three side-by-side */}
       <Section

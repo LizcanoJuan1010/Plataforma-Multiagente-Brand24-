@@ -27,6 +27,7 @@ import {
   Cell,
 } from "recharts";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
+import { InfoPopover } from "./InfoPopover";
 import type {
   PersonalTimelineResponse,
   TransitAspectEntry,
@@ -266,7 +267,13 @@ export function PersonalTimelinePanel({
           <div className="flex items-center gap-2">
             <Activity size={14} className="text-purple-300" />
             <div>
-              <h3 className="text-sm font-bold text-white">Tránsitos del momento</h3>
+              <div className="flex items-center gap-1.5">
+                <h3 className="text-sm font-bold text-white">Tránsitos del momento</h3>
+                <InfoPopover
+                  label="tránsitos"
+                  content="Los tránsitos son los planetas REALES moviéndose en el cielo hoy y formando ángulos con tu carta natal (la del momento en que naciste). Un tránsito 'activo' significa que un planeta del cielo de hoy está aspectando alguno de tus planetas natales. Más cercano al ángulo exacto (orbe bajo) = efecto más fuerte. Los planetas lentos (Saturno, Urano, Neptuno, Plutón) duran semanas o meses; los rápidos (Luna, Mercurio, Venus) horas o días."
+                />
+              </div>
               <p className="text-[10px] text-slate-500">
                 {totalAspects} aspectos activos · top 12 por exactitud
               </p>
@@ -409,6 +416,7 @@ export function PersonalTimelinePanel({
           icon={<Cake size={12} />}
           data={data.solar_return}
           accent="amber"
+          tooltip="El día exacto cada año en que el Sol vuelve a la posición que tenía cuando naciste. Es tu 'reset astrológico anual' — la carta del momento exacto del retorno predice los temas del año entrante. Importante: no es el cumpleaños calendario, sino un instante astronómico (puede ser unas horas antes o después)."
           onAsk={onAskAgent}
           askPromptTemplate={(date) =>
             `Mi próximo retorno solar es el ${date}. ¿Qué temas se activan para mi siguiente año de vida?`
@@ -420,6 +428,7 @@ export function PersonalTimelinePanel({
           icon={<Timer size={12} />}
           data={data.lunar_return}
           accent="slate"
+          tooltip="La Luna vuelve a su posición natal cada ~27.3 días. Cada retorno lunar marca un 'mini-ciclo emocional' de un mes: cómo van a fluir tus emociones, dónde estará tu sensibilidad. Astrólogos lo usan para predecir el clima emocional del mes."
           onAsk={onAskAgent}
           askPromptTemplate={(date) =>
             `Mi próximo retorno lunar es el ${date}. ¿Qué temas emocionales destacan este ciclo?`
@@ -431,6 +440,7 @@ export function PersonalTimelinePanel({
           icon={<Timer size={12} />}
           data={data.saturn_return}
           accent="stone"
+          tooltip="Saturno tarda 29-30 años en volver a su posición natal. Tres momentos clave en la vida: a los ~29 (primer retorno: maduración adulta), ~58 (segundo: balance de vida), ~88 (tercero: sabiduría). Suelen ser períodos de crisis transformadoras donde tu vida se reorganiza: carrera, identidad, compromisos."
           onAsk={onAskAgent}
           askPromptTemplate={(date, years) =>
             `Mi Saturn return será el ${date} (en ~${years} años). ¿Qué debo trabajar antes y qué viene después?`
@@ -442,6 +452,7 @@ export function PersonalTimelinePanel({
           icon={<Timer size={12} />}
           data={data.jupiter_return}
           accent="violet"
+          tooltip="Júpiter retorna cada ~12 años, abriendo ciclos de expansión, oportunidades y crecimiento. Suele coincidir con saltos profesionales, mudanzas, viajes importantes o etapas educativas. Es la 'fortuna mayor' de la astrología tradicional: lo que se siembra en este momento tiende a multiplicarse."
           onAsk={onAskAgent}
           askPromptTemplate={(date, years) =>
             `Mi Jupiter return será el ${date} (en ~${years} años). ¿Qué oportunidades se abren?`
@@ -620,6 +631,7 @@ function ReturnCard({
   accent,
   onAsk,
   askPromptTemplate,
+  tooltip,
 }: {
   title: string;
   subtitle: string;
@@ -628,6 +640,9 @@ function ReturnCard({
   accent: "amber" | "slate" | "stone" | "violet";
   onAsk?: (prompt: string) => void;
   askPromptTemplate?: (date: string, years?: number) => string;
+  /** Texto explicativo del concepto astronómico. Si viene, se muestra
+   *  un botón (?) junto al título que abre un popover. */
+  tooltip?: string;
 }) {
   const accents = {
     amber: { border: "border-amber-500/30", text: "text-amber-200", bg: "bg-amber-500/[0.06]" },
@@ -650,6 +665,7 @@ function ReturnCard({
         <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
           {title}
         </p>
+        {tooltip && <InfoPopover label={title.toLowerCase()} content={tooltip} />}
       </div>
       <p className="text-[10px] text-slate-500 mb-2 leading-tight">{subtitle}</p>
       {data?.error ? (
