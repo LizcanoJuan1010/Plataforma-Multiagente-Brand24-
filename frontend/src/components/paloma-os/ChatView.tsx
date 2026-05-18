@@ -299,7 +299,7 @@ export function ChatView({ selectedAgent, initialMessage }: ChatViewProps) {
 
       {/* Memory Panel (overlay) */}
       {showMemory && selectedAgent && (
-        <MemoryPanel agentId={selectedAgent.id} onClose={() => setShowMemory(false)} />
+        <MemoryPanel agentId={selectedAgent.id} userId={user?.id} onClose={() => setShowMemory(false)} />
       )}
 
       {/* History Panel (overlay) — historial de conversaciones por agente */}

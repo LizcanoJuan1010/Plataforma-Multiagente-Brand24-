@@ -15,11 +15,14 @@ const CATEGORIES = [
 
 interface MemoryPanelProps {
   agentId: string;
+  /** ID del usuario autenticado — particiona las memorias (fix 2026-05).
+   *  Sin esto el panel muestra vacío por seguridad. */
+  userId?: string;
   onClose: () => void;
 }
 
-export function MemoryPanel({ agentId, onClose }: MemoryPanelProps) {
-  const { memories, isLoading, saveMemory, clearMemories } = useMemory(agentId);
+export function MemoryPanel({ agentId, userId, onClose }: MemoryPanelProps) {
+  const { memories, isLoading, saveMemory, clearMemories } = useMemory(agentId, userId);
   const [text, setText] = useState("");
   const [category, setCategory] = useState("decision");
   const [saving, setSaving] = useState(false);
