@@ -429,6 +429,13 @@ interface AstrologiaChatViewProps {
   // el user lo edita y manda con Enter). Cuando cambia, el chat se
   // re-monta (key) para limpiar estado.
   initialPrompt?: string;
+  // Versión que incrementa el padre cada vez que dispara una nueva
+  // "carga de prompt" (incluso si el string es el mismo que antes). Sin
+  // esto, el useEffect solo dispara cuando initialPrompt cambia de valor
+  // — si el user clickea "Profundizar" 2 veces seguidas con el mismo
+  // prompt, la segunda no aplicaba. NO causa remount del chat: solo se
+  // usa como dependencia del effect.
+  initialPromptVersion?: number;
   // Callback opcional para que el padre tenga acceso al estado de mensajes
   // (markdown crudo). Lo usa ComparisonView para extraer el transcript
   // estructurado y pasarlo al reporte PDF (que necesita tablas, headers,
@@ -450,6 +457,7 @@ export function AstrologiaChatView({
   onSelectSubject,
   hideHistoryControls,
   initialPrompt,
+  initialPromptVersion,
   onMessagesChange,
 }: AstrologiaChatViewProps = {}) {
   // Modo multi-comparación: requiere ≥2 subject_ids. Cuando está activo,
@@ -464,17 +472,15 @@ export function AstrologiaChatView({
   // inteligente: el widget del dashboard pre-rellena un prompt sugerido).
   // El usuario puede editarlo antes de enviar.
   const [inputText, setInputText] = useState(initialPrompt || "");
-  // Si el padre pasa un nuevo prompt sin que se haya remontado el chat (por
-  // ej. el usuario está ya en la tab chat y vuelve a una tab del dashboard
-  // para clickear otra "Profundizar"), `useState` no se reinicializa. Este
-  // efecto sincroniza prop → state cuando initialPrompt cambia. Sólo
-  // sobreescribe si hay un prompt nuevo no vacío para no pisar texto que el
-  // usuario está tipeando.
+  // Sincroniza initialPrompt → inputText. La dependencia incluye
+  // initialPromptVersion para que un mismo prompt enviado dos veces
+  // (mismo string, segundo click en Profundizar) también dispare el
+  // effect. NO remontamos el chat — la conversación con Eros se preserva.
   useEffect(() => {
     if (initialPrompt && initialPrompt.trim()) {
       setInputText(initialPrompt);
     }
-  }, [initialPrompt]);
+  }, [initialPrompt, initialPromptVersion]);
   const [showHistory, setShowHistory] = useState(false);
   // Panel de memoria persistente del agente activo. Patrón replicado de
   // ChatView (paloma-os/ChatView.tsx) — el chat general usa exactamente este

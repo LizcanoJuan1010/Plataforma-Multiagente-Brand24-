@@ -336,12 +336,30 @@ export function AstrologyReport({
           /* Resetear transforms/opacity que framer-motion deja aplicados
              después de animar. Sin esto, si window.print() se dispara antes
              de que la animación termine, el snapshot impreso queda
-             transladado o transparente y se pierden bloques enteros. */
+             transladado o transparente y se pierden bloques enteros.
+             Aplicamos en CASCADA: overlay → motion-wrapper intermedio →
+             printable y todos sus descendientes. La cascada del intermedio
+             es crítica porque ahí vive el cardAnim (scale/y) que era el
+             motivo principal por el que la impresión "solo sacaba la
+             primera parte" — la página 2+ quedaba bajo un transform que
+             la corría fuera de la página A4. */
+          .astro-report-overlay,
+          .astro-report-overlay *,
           .astro-report-printable,
           .astro-report-printable * {
             transform: none !important;
             opacity: 1 !important;
             filter: none !important;
+            animation: none !important;
+          }
+          /* Y forzamos min-height: 0 a cualquier wrapper interno con
+             min-h-screen para que el contenido pueda extenderse a varias
+             páginas (el min-h-screen original limita la altura del wrapper
+             a 100vh = 1 página A4). */
+          .astro-report-overlay [class*="min-h-screen"],
+          .astro-report-overlay [class*="min-h-full"] {
+            min-height: 0 !important;
+            height: auto !important;
           }
           /* Cualquier contenedor scrollable interno (max-h-* + overflow)
              se desbloquea en print para que las páginas A4 muestren el total. */

@@ -20,6 +20,7 @@ import type { CompareResponse, PairwiseComparison, GroupDynamics } from "./types
 import { AffinityBreakdownPanel } from "./AffinityBreakdownPanel";
 import { AffinityAreaCards } from "./AffinityAreaCards";
 import type { RelationshipAnalysisType } from "./MultiSubjectSelectorModal";
+import { scoreToMotor, MOTOR_COLOR_STYLES } from "./motorRelacional";
 
 /**
  * Sección de scores + group dynamics. Lo que renderiza:
@@ -156,8 +157,6 @@ export function ComparisonScores({ data, userId, subjectIds, analysisType = "gen
         {breakdownPair && (
           <AffinityBreakdownPanel
             pair={breakdownPair}
-            userId={userId}
-            subjectIds={subjectIds}
             onClose={() => setBreakdownPair(null)}
             onAsk={onAskAgent}
           />
@@ -238,6 +237,8 @@ function ScoreBigCard({
   const score = pair.score.score_value ?? 0;
   const cat = getCategory(pair.score.score_description);
   const pct = scoreToPct(score);
+  const motor = scoreToMotor(score);
+  const motorStyles = MOTOR_COLOR_STYLES[motor.color];
 
   const motionProps = reduce
     ? {}
@@ -252,29 +253,29 @@ function ScoreBigCard({
       {...motionProps}
       onClick={onClick}
       type="button"
-      className={`w-full text-left rounded-2xl border ${cat.border} ${cat.bg} p-4 sm:p-5 transition-all hover:scale-[1.005] hover:border-opacity-80 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400/40`}
-      title="Ver desglose de afinidad por área (identidad, romance, comunicación…)"
+      className={`w-full text-left rounded-2xl border-2 ${motorStyles.border} ${motorStyles.bg} p-4 sm:p-5 transition-all hover:scale-[1.005] hover:border-opacity-80 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400/40`}
+      title="Click: ver explicación de este motor"
     >
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-        {/* Score numérico */}
+        {/* Motor emoji + categoría */}
         <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-          <div
-            className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-3xl sm:text-4xl font-black ${cat.color}`}
-          >
-            {score}
+          <div className="text-5xl sm:text-6xl leading-none" aria-hidden>
+            {motor.emoji}
           </div>
           <div>
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-0.5">
-              Score Discepolo
+            <p className={`text-[10px] font-black uppercase tracking-[0.2em] ${motorStyles.text} mb-0.5`}>
+              {motor.tagline}
             </p>
-            <p className={`text-sm font-bold ${cat.color} flex items-center gap-1.5`}>
-              <span aria-hidden="true">{cat.emoji}</span>
-              <span>{cat.label}</span>
+            <p className="text-base sm:text-lg font-bold text-white leading-tight">
+              {motor.name}
+            </p>
+            <p className="text-[10px] text-slate-500 mt-1 font-mono">
+              {score}/30 · Discepolo {cat.label}
             </p>
           </div>
         </div>
 
-        {/* Pareja + barra */}
+        {/* Pareja + barra de intensidad */}
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-white truncate mb-2">
             {pair.a_name} ↔ {pair.b_name}
@@ -284,22 +285,14 @@ function ScoreBigCard({
               initial={reduce ? false : { width: 0 }}
               animate={{ width: `${pct}%` }}
               transition={reduce ? undefined : { duration: 0.6, ease: "easeOut" }}
-              className={`h-full rounded-full ${
-                cat.label === "Excepcional" || cat.label === "Rara Excepcional"
-                  ? "bg-gradient-to-r from-purple-500 to-amber-400"
-                  : cat.label === "Muy Importante"
-                  ? "bg-violet-500"
-                  : cat.label === "Importante"
-                  ? "bg-purple-500"
-                  : "bg-slate-500"
-              }`}
+              className={`h-full rounded-full ${motorStyles.bar}`}
             />
           </div>
-          <p className="text-[10px] text-slate-500 mt-1.5 flex items-center gap-1.5">
-            <span>{score} / 30 puntos · Método Ciro Discepolo (oficial)</span>
-            <span className="ml-auto flex items-center gap-1 text-amber-400/80 font-bold">
-              <MousePointerClick size={9} /> Desglose por área
-            </span>
+          <p className="text-[11px] text-slate-300 mt-2 leading-snug">
+            {motor.tagline}. {motor.long.split(". ")[0]}.
+          </p>
+          <p className="text-[10px] text-amber-400/80 font-bold mt-1.5 flex items-center gap-1">
+            <MousePointerClick size={9} /> Click para ver explicación completa
           </p>
         </div>
       </div>
@@ -330,19 +323,18 @@ function ScoreCompactRow({
         transition: { delay, duration: 0.25 },
       };
 
+  const motor = scoreToMotor(score);
+  const motorStyles = MOTOR_COLOR_STYLES[motor.color];
   return (
     <motion.button
       {...motionProps}
       onClick={onClick}
       type="button"
-      className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl border ${cat.border} ${cat.bg} transition-all hover:border-opacity-80 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-400/40`}
-      title="Ver desglose por área"
+      className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl border-2 ${motorStyles.border} ${motorStyles.bg} transition-all hover:border-opacity-80 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-400/40`}
+      title="Click: ver explicación de este motor"
     >
-      <span
-        className={`text-base ${cat.color} shrink-0 w-5 text-center`}
-        aria-hidden="true"
-      >
-        {cat.emoji}
+      <span className="text-2xl shrink-0 w-7 text-center" aria-hidden="true">
+        {motor.emoji}
       </span>
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2 mb-1">
@@ -350,8 +342,8 @@ function ScoreCompactRow({
             {pair.a_name} <span className="text-slate-500">↔</span> {pair.b_name}
           </p>
           <div className="flex items-baseline gap-1 shrink-0">
-            <span className={`text-sm font-black ${cat.color}`}>{score}</span>
-            <span className="text-[9px] text-slate-600">/30</span>
+            <span className={`text-sm font-bold ${motorStyles.text}`}>{motor.name}</span>
+            <span className="text-[9px] text-slate-500 font-mono">{score}/30</span>
           </div>
         </div>
         <div className="h-1.5 rounded-full bg-slate-800/60 overflow-hidden">
@@ -359,20 +351,12 @@ function ScoreCompactRow({
             initial={reduce ? false : { width: 0 }}
             animate={{ width: `${pct}%` }}
             transition={reduce ? undefined : { duration: 0.5, delay: delay + 0.1 }}
-            className={`h-full rounded-full ${
-              cat.label === "Excepcional" || cat.label === "Rara Excepcional"
-                ? "bg-gradient-to-r from-purple-500 to-amber-400"
-                : cat.label === "Muy Importante"
-                ? "bg-violet-500"
-                : cat.label === "Importante"
-                ? "bg-purple-500"
-                : "bg-slate-500"
-            }`}
+            className={`h-full rounded-full ${motorStyles.bar}`}
           />
         </div>
       </div>
-      <span className={`text-[9px] font-bold uppercase tracking-wider ${cat.color} hidden sm:inline`}>
-        {cat.label}
+      <span className={`text-[9px] font-bold uppercase tracking-wider ${motorStyles.text} hidden sm:inline`}>
+        {motor.tagline}
       </span>
       <MousePointerClick size={10} className="text-slate-500 shrink-0" />
     </motion.button>

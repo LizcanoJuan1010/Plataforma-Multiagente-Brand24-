@@ -184,17 +184,18 @@ export function ComparisonView({
   // Helper para que cualquier widget (HouseOverlayMatrix, AffinityBreakdown,
   // NatalChartCompare, SynastryTimeline) pueda inyectar un prompt al chat:
   // cambia a la tab "chat" y rellena el textarea cuando aparezca.
-  // pendingPrompt + promptKey: contador que incrementa con cada
-  // "Profundizar" para forzar remount del chat. Sin esto, la prop
-  // initialPrompt pasada al chat solo se sincroniza una vez (useState
-  // toma el valor inicial). El remount via key resetea el estado y
-  // useState arranca con el nuevo prompt — patrón espejo del que usa
-  // /astrologia/page.tsx para el mismo problema.
+  // pendingPrompt: prompt a inyectar en el chat al cambiar de tab.
+  // Importante: NO remontamos el chat al cambiar pendingPrompt — eso
+  // borraba la conversación previa con Eros. En su lugar el chat tiene
+  // un useEffect que sincroniza initialPrompt → inputText cuando la prop
+  // cambia, sin reset del estado. Por eso bumpeamos pendingPromptVersion
+  // (no key) para que React vea que la prop cambió aunque el string
+  // sea distinto al previo.
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
-  const [promptKey, setPromptKey] = useState(0);
+  const [pendingPromptVersion, setPendingPromptVersion] = useState(0);
   const handleAskAgent = useCallback((prompt: string) => {
     setPendingPrompt(prompt);
-    setPromptKey((k) => k + 1);
+    setPendingPromptVersion((v) => v + 1);
     setTab("chat");
     toast.info("Pregunta cargada en el chat", { duration: 1500 });
   }, []);
@@ -427,13 +428,13 @@ export function ComparisonView({
               className="mx-3 sm:mx-5 my-3 rounded-2xl border border-purple-500/15 bg-[#0B1120] overflow-hidden flex flex-col flex-1 min-h-0"
             >
               <AstrologiaChatView
-                key={`compare-chat-${promptKey}`}
                 userId={userId}
                 subjectIds={subjectIds}
                 subjectName={`Comparación · ${subjects.length} personas`}
                 pinAgent="eros"
                 relationshipType={analysisType}
                 initialPrompt={pendingPrompt || undefined}
+                initialPromptVersion={pendingPromptVersion}
                 inputPlaceholder={
                   analysisType === "general"
                     ? `Pregúntale a Eros sobre la dinámica entre estas ${subjects.length} personas…`

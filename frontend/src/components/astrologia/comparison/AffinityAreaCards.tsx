@@ -412,12 +412,13 @@ function UnifiedExploreCTA({
 
   const handleClick = () => {
     const typeName = ANALYSIS_LABEL[analysisType];
+    // Prompt general — no menciona áreas específicas ni "1-5 estrellas".
+    // El agente decide cómo estructurar su respuesta. Esto evita que el
+    // chat se sienta como un formulario rígido.
     onAskAgent(
-      `Quiero explorar a fondo el ${typeName} entre ${pair.a_name} y ${pair.b_name}. ` +
-        `Dame para cada área (identidad, emocional, comunicación, romance, crecimiento, ` +
-        `compromiso, transformación) una valoración 1-5 con explicación breve, citando ` +
-        `aspectos reales de la sinastría. Al final, dame consejos prácticos para mantener ` +
-        `lo que funciona y trabajar lo que tensa.`,
+      `Quiero entender a fondo el ${typeName} entre ${pair.a_name} y ${pair.b_name}. ` +
+        `Cuéntame cómo es realmente la dinámica entre ellos, qué hace especial este vínculo, ` +
+        `qué cosas pueden trabajar y cómo aprovechar mejor lo que tienen en común.`,
     );
   };
 
@@ -435,10 +436,10 @@ function UnifiedExploreCTA({
             Profundizar con Eros
           </p>
           <p className="text-base sm:text-lg font-bold text-white leading-tight mt-0.5">
-            Explorá todas las áreas de este vínculo
+            Explorá este vínculo en el chat
           </p>
           <p className="text-[11px] text-slate-300/80 mt-0.5">
-            Análisis completo en el chat con interpretación de cada área y consejos prácticos.
+            Conversación abierta con Eros para entender la dinámica y recibir consejos.
           </p>
         </div>
         <ArrowRight
@@ -461,11 +462,14 @@ function GeneralBigCTA({
 }) {
   if (!onAskAgent) return null;
   const handleClick = () => {
+    // Prompt general — sin mencionar áreas específicas, sin pedir
+    // ratings ni listas. Le pasamos el contexto y dejamos que Eros
+    // estructure naturalmente. Mantiene el chat conversacional y
+    // evita que se sienta como un formulario.
     onAskAgent(
-      `Quiero saber la compatibilidad de ${pair.a_name} y ${pair.b_name} en TODAS las áreas: ` +
-        `identidad, emocional, comunicación, romance, crecimiento, compromiso y transformación. ` +
-        `Para cada una, dame valoración 1-5 estrellas, breve explicación citando aspectos reales, ` +
-        `y un consejo concreto. Al final, conclusión global.`,
+      `Cuéntame cómo es la compatibilidad real entre ${pair.a_name} y ${pair.b_name}. ` +
+        `Quiero entender cómo se conectan, qué dinámicas se generan, qué pueden disfrutar ` +
+        `juntos y qué les puede traer fricción. Hablame con ejemplos concretos.`,
     );
   };
   return (
@@ -479,17 +483,17 @@ function GeneralBigCTA({
         </div>
         <div className="flex-1 text-left min-w-0">
           <p className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300/80">
-            Descubrí cada área
+            Descubrí cada área de su vínculo
           </p>
           <p className="text-lg sm:text-xl font-bold text-white leading-tight mt-0.5">
-            Explorá las 7 áreas con Eros
+            Conversá con Eros sobre esta compatibilidad
           </p>
           <p className="text-[12px] text-slate-300/80 mt-1 leading-relaxed">
             <span className="font-bold text-white">{pair.a_name}</span>{" "}
             <span className="text-purple-400">↔</span>{" "}
             <span className="font-bold text-white">{pair.b_name}</span>
             {" — "}
-            En el chat, Eros lee tus cartas y te da valoración + explicación + consejos para cada área.
+            Conversación abierta en el chat con interpretación natural y consejos prácticos.
           </p>
         </div>
         <ArrowRight

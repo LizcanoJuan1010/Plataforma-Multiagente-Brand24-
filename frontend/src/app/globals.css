@@ -385,6 +385,13 @@ body {
   color: #475569 !important;
 }
 
+/* --- Banner de cuenta regresiva electoral: blindar el bg en light mode.
+   Algunos overrides genéricos pueden estarle pegando un tinte oscuro;
+   este selector específico gana por especificidad. */
+:root:not(.dark) .election-countdown-bar {
+  background-color: #ffffff !important;
+}
+
 /* --- Botones con bgs muy oscuros: el "text-white" interno ya quedó ajustado.
    Asegurar que `text-amber-200`/`text-purple-200` (usados como acentos)
    no se vean lavados sobre fondo blanco. */
