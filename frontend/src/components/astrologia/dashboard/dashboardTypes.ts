@@ -114,10 +114,37 @@ export interface FixedStarsBundle {
   error?: string;
 }
 
+export interface NatalChartSnapshot {
+  name?: string;
+  birth_date?: string;
+  birth_time?: string;
+  city?: string;
+  planets?: Record<
+    string,
+    {
+      name?: string;
+      sign?: string;
+      position: number;
+      abs_pos?: number;
+      house?: string;
+      retrograde?: boolean;
+    }
+  >;
+  houses?: Record<string, { sign: string; position: number }>;
+  zodiac_type?: string;
+  house_system?: string;
+  lunar_phase?: {
+    name: string;
+    moon_emoji?: string;
+  };
+  error?: string;
+}
+
 export interface NatalInsightsResponse {
   user_id: string;
   subject_id?: string;
   subject_name?: string;
+  chart?: NatalChartSnapshot;
   patterns: PatternsBundle;
   traditional: TraditionalBundle;
   arabic_parts: ArabicPartsBundle;

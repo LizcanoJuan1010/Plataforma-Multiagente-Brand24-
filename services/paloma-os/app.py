@@ -1516,7 +1516,7 @@ async def api_natal_insights(req: dict):
         return JSONResponse({"error": "user_id requerido"}, status_code=400)
 
     from core.astrology_storage import get_birth_profile
-    from core.astrology.engine import build_subject
+    from core.astrology.engine import build_subject, subject_to_dict
     from core.astrology.patterns import detect_patterns
     from core.astrology.traditional import analyze_traditional
     from core.astrology.parts import calculate_parts
@@ -1532,7 +1532,7 @@ async def api_natal_insights(req: dict):
         logger.error(f"[Astro/insights] build_subject falló: {e}")
         return JSONResponse({"error": f"build_subject: {e}"}, status_code=500)
 
-    # Las 4 secciones son independientes; aislamos errores para que un fallo
+    # Las secciones son independientes; aislamos errores para que un fallo
     # parcial no rompa todo el bundle.
     def _safe(label, fn):
         try:
@@ -1541,10 +1541,16 @@ async def api_natal_insights(req: dict):
             logger.warning(f"[Astro/insights] {label} falló: {e}")
             return {"error": str(e)}
 
+    # Snapshot de la carta natal (planets + houses) — el frontend lo usa
+    # para construir tarjetas de "Big Three", "Balance elemental", etc.
+    # sin tener que hacer una segunda llamada.
+    chart = _safe("chart", lambda: subject_to_dict(subject, include_minor_points=False))
+
     return JSONResponse(content={
         "user_id": user_id,
         "subject_id": profile.get("subject_id"),
         "subject_name": profile.get("name"),
+        "chart": chart,
         "patterns": _safe("patterns", lambda: detect_patterns(subject)),
         "traditional": _safe("traditional", lambda: analyze_traditional(subject)),
         "arabic_parts": _safe("arabic_parts", lambda: calculate_parts(subject)),

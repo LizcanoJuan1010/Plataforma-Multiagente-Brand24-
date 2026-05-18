@@ -10,6 +10,10 @@ import {
   RefreshCw,
   AlertCircle,
   Loader2,
+  LayoutDashboard,
+  Sparkles,
+  Timer,
+  MessageCircle,
 } from "lucide-react";
 import { AstrologiaChatView } from "../AstrologiaChatView";
 import { ComparisonHeader } from "./ComparisonHeader";
@@ -17,6 +21,8 @@ import { ComparisonScores } from "./ComparisonScores";
 import { AstrologyReport } from "./AstrologyReport";
 import { HouseOverlayMatrix } from "./HouseOverlayMatrix";
 import { CompositeCard } from "./CompositeCard";
+import { NatalChartCompare } from "./NatalChartCompare";
+import { SynastryTimeline } from "./SynastryTimeline";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import type { ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import type { BirthProfileMinimal, CompareResponse } from "./types";
@@ -60,6 +66,8 @@ interface ComparisonViewProps {
   onEditSelection: () => void;
 }
 
+type ComparisonTab = "overview" | "charts" | "timeline" | "chat";
+
 export function ComparisonView({
   userId,
   subjectIds,
@@ -74,6 +82,7 @@ export function ComparisonView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showReport, setShowReport] = useState(false);
+  const [tab, setTab] = useState<ComparisonTab>("overview");
 
   // Snapshot de los mensajes del chat (markdown crudo). Se actualiza vía
   // callback `onMessagesChange` del AstrologiaChatView — fuente de verdad
@@ -172,6 +181,33 @@ export function ComparisonView({
         transition: { duration: 0.2 },
       };
 
+  // Helper para que cualquier widget (HouseOverlayMatrix, AffinityBreakdown,
+  // NatalChartCompare, SynastryTimeline) pueda inyectar un prompt al chat:
+  // cambia a la tab "chat" y rellena el textarea cuando aparezca.
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
+  const handleAskAgent = useCallback((prompt: string) => {
+    setPendingPrompt(prompt);
+    setTab("chat");
+    toast.info("Pregunta cargada en el chat", { duration: 1500 });
+  }, []);
+
+  // Cuando el chat ya está montado y aparece un pendingPrompt, lo
+  // inyectamos en el textarea y limpiamos el pending.
+  useEffect(() => {
+    if (!pendingPrompt || tab !== "chat") return;
+    // Pequeño delay para que el textarea esté en el DOM.
+    const t = setTimeout(() => {
+      const el = chatContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+      if (el) {
+        el.value = pendingPrompt;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.focus();
+      }
+      setPendingPrompt(null);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [pendingPrompt, tab]);
+
   return (
     <motion.div
       {...overlayAnim}
@@ -236,16 +272,52 @@ export function ComparisonView({
         </div>
       </div>
 
+      {/* Tabs */}
+      {compareData && !loading && !error && (
+        <div className="shrink-0 border-b border-purple-500/10 bg-[#0B1120]/60">
+          <div className="max-w-6xl mx-auto px-3 sm:px-5 flex gap-1 overflow-x-auto">
+            <ComparisonTabBtn
+              active={tab === "overview"}
+              onClick={() => setTab("overview")}
+              icon={<LayoutDashboard size={12} />}
+              label="Resumen"
+              hint="Scores y dinámica"
+            />
+            <ComparisonTabBtn
+              active={tab === "charts"}
+              onClick={() => setTab("charts")}
+              icon={<Sparkles size={12} />}
+              label="Cartas natales"
+              hint="Big Three y balances"
+            />
+            <ComparisonTabBtn
+              active={tab === "timeline"}
+              onClick={() => setTab("timeline")}
+              icon={<Timer size={12} />}
+              label="Timeline"
+              hint="Tránsitos y retornos"
+            />
+            <ComparisonTabBtn
+              active={tab === "chat"}
+              onClick={() => setTab("chat")}
+              icon={<MessageCircle size={12} />}
+              label="Oráculo"
+              hint="Pregunta a Eros"
+            />
+          </div>
+        </div>
+      )}
+
       {/* Contenido */}
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-6xl mx-auto">
-          {/* Cards de los sujetos seleccionados */}
+          {/* Header SIEMPRE visible: cards de los sujetos */}
           <ComparisonHeader
             subjects={subjects}
             astroData={compareData?.subjects}
           />
 
-          {/* Sección de scores */}
+          {/* Loading */}
           {loading && (
             <div className="px-5 py-8 flex flex-col items-center gap-3 text-slate-400">
               <Loader2 size={28} className="animate-spin text-purple-400" />
@@ -260,6 +332,7 @@ export function ComparisonView({
             </div>
           )}
 
+          {/* Error */}
           {error && (
             <div className="mx-3 sm:mx-5 my-4 rounded-xl border border-red-500/30 bg-red-500/5 p-4 flex flex-col sm:flex-row items-start gap-3">
               <AlertCircle size={18} className="text-red-400 shrink-0 mt-0.5" />
@@ -279,63 +352,63 @@ export function ComparisonView({
             </div>
           )}
 
-          {compareData && !loading && !error && (
-            <ComparisonScores data={compareData} />
+          {/* TAB: Resumen — scores + overlays + composite */}
+          {compareData && !loading && !error && tab === "overview" && (
+            <>
+              <ComparisonScores data={compareData} onAskAgent={handleAskAgent} />
+
+              {/* House overlays bidireccionales */}
+              {compareData.pairwise.length > 0 && (
+                <div className="px-3 sm:px-5 pb-3">
+                  <div className="flex items-center gap-2 mb-2.5">
+                    <p className="text-[10px] font-black uppercase tracking-[0.25em] text-purple-300/80">
+                      House overlays (planetas en casas del otro)
+                    </p>
+                  </div>
+                  <HouseOverlayMatrix
+                    pairs={compareData.pairwise}
+                    subjects={compareData.subjects}
+                    onAskAgent={handleAskAgent}
+                  />
+                </div>
+              )}
+
+              {/* Carta compuesta — solo N=2 */}
+              {compareData.n_subjects === 2 && compareData.pairwise[0] && (
+                <div className="px-3 sm:px-5 pb-5">
+                  <CompositeCard
+                    pair={compareData.pairwise[0]}
+                    onAskAgent={handleAskAgent}
+                  />
+                </div>
+              )}
+            </>
           )}
 
-          {/* House overlays bidireccionales — materia narrativa más rica
-              de la sinastría clásica. */}
-          {compareData && !loading && !error && compareData.pairwise.length > 0 && (
-            <div className="px-3 sm:px-5 pb-3">
-              <div className="flex items-center gap-2 mb-2.5">
-                <p className="text-[10px] font-black uppercase tracking-[0.25em] text-purple-300/80">
-                  House overlays (planetas en casas del otro)
-                </p>
-              </div>
-              <HouseOverlayMatrix
-                pairs={compareData.pairwise}
-                onAskAgent={(prompt) => {
-                  // Inyectamos en el chat — el ref del chat ya está montado abajo
-                  const el = chatContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea");
-                  if (el) {
-                    el.value = prompt;
-                    el.dispatchEvent(new Event("input", { bubbles: true }));
-                    el.focus();
-                  }
-                }}
-              />
-            </div>
+          {/* TAB: Cartas natales */}
+          {compareData && !loading && !error && tab === "charts" && (
+            <NatalChartCompare data={compareData} onAskAgent={handleAskAgent} />
           )}
 
-          {/* Carta compuesta — solo para N=2 (composite N-way no aplica) */}
-          {compareData && compareData.n_subjects === 2 && compareData.pairwise[0] && (
-            <div className="px-3 sm:px-5 pb-3">
-              <CompositeCard
-                pair={compareData.pairwise[0]}
-                onAskAgent={(prompt) => {
-                  const el = chatContainerRef.current?.querySelector<HTMLTextAreaElement>("textarea");
-                  if (el) {
-                    el.value = prompt;
-                    el.dispatchEvent(new Event("input", { bubbles: true }));
-                    el.focus();
-                  }
-                }}
-              />
-            </div>
+          {/* TAB: Timeline (tránsitos por sujeto) */}
+          {compareData && !loading && !error && tab === "timeline" && (
+            <SynastryTimeline
+              userId={userId}
+              subjects={subjects}
+              onAskAgent={handleAskAgent}
+            />
           )}
 
-          {/* Chat embebido con Eros multi-subject */}
-          {!loading && !error && compareData && (
+          {/* TAB: Oráculo (chat embebido) */}
+          {compareData && !loading && !error && tab === "chat" && (
             <div
               ref={chatContainerRef}
-              className="mx-3 sm:mx-5 mb-5 rounded-2xl border border-purple-500/15 bg-[#0B1120] overflow-hidden flex flex-col"
+              className="mx-3 sm:mx-5 my-3 rounded-2xl border border-purple-500/15 bg-[#0B1120] overflow-hidden flex flex-col"
               style={{ minHeight: 480, height: "min(70vh, 720px)" }}
             >
               <AstrologiaChatView
                 userId={userId}
                 subjectIds={subjectIds}
-                // subjectName muestra el "header del chat" la etiqueta de
-                // qué comparación está activa (ej. "Comparación · 3 personas").
                 subjectName={`Comparación · ${subjects.length} personas`}
                 pinAgent="eros"
                 relationshipType={analysisType}
@@ -345,9 +418,6 @@ export function ComparisonView({
                     : `Análisis ${typeMeta.label.toLowerCase()} entre ${subjects.length} personas — pregúntale a Eros`
                 }
                 onMessagesChange={setChatMessages}
-                // Historial visible: el chat se autoguarda con metadata
-                // {mode:"comparison", subject_ids:[...], analysis_type} y el
-                // HistoryPanel muestra esa metadata como badge "Comparación · N".
               />
             </div>
           )}
@@ -366,5 +436,34 @@ export function ComparisonView({
         )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+function ComparisonTabBtn({
+  active,
+  onClick,
+  icon,
+  label,
+  hint,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`shrink-0 flex items-center gap-1.5 px-3 py-2 border-b-2 transition-colors text-xs font-semibold ${
+        active
+          ? "border-amber-400 text-amber-200"
+          : "border-transparent text-slate-400 hover:text-purple-200 hover:border-purple-500/40"
+      }`}
+      title={hint}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
   );
 }

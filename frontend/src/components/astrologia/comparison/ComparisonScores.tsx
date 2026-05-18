@@ -1,13 +1,13 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { useState } from "react";
+import { motion, useReducedMotion, AnimatePresence } from "framer-motion";
 import {
   Heart,
-  Zap,
   Sparkles,
   Activity,
-  TrendingUp,
   AlertTriangle,
+  MousePointerClick,
 } from "lucide-react";
 import {
   PieChart,
@@ -17,6 +17,7 @@ import {
   Tooltip,
 } from "recharts";
 import type { CompareResponse, PairwiseComparison, GroupDynamics } from "./types";
+import { AffinityBreakdownPanel } from "./AffinityBreakdownPanel";
 
 /**
  * Sección de scores + group dynamics. Lo que renderiza:
@@ -30,6 +31,9 @@ import type { CompareResponse, PairwiseComparison, GroupDynamics } from "./types
 
 interface ComparisonScoresProps {
   data: CompareResponse;
+  /** Callback opcional: cuando se hace click en cualquier área del
+   *  desglose, mandamos un prompt a Eros. */
+  onAskAgent?: (prompt: string) => void;
 }
 
 // Mapping de categorías Discepolo a colores y emoji
@@ -92,22 +96,33 @@ function scoreToPct(score: number): number {
   return Math.min(100, Math.round((score / 30) * 100));
 }
 
-export function ComparisonScores({ data }: ComparisonScoresProps) {
+export function ComparisonScores({ data, onAskAgent }: ComparisonScoresProps) {
   const prefersReduced = useReducedMotion();
   const isMultiGroup = data.n_subjects >= 3;
   const gd = isMultiGroup ? (data.group_dynamics as GroupDynamics) : null;
+  // Pair sobre el que está abierto el modal de breakdown (null = cerrado).
+  const [breakdownPair, setBreakdownPair] = useState<PairwiseComparison | null>(null);
 
   return (
     <div className="px-3 sm:px-5 py-4 sm:py-5 space-y-5">
       {/* Sección A — Scores Discepolo */}
       <section>
-        <SectionTitle icon={<Heart size={12} />} accent="amber">
-          Compatibilidad por pares (Score Discepolo)
-        </SectionTitle>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <SectionTitle icon={<Heart size={12} />} accent="amber">
+            Compatibilidad por pares (Score Discepolo)
+          </SectionTitle>
+          <p className="hidden sm:flex items-center gap-1 text-[9px] text-slate-500 italic">
+            <MousePointerClick size={9} /> Click en el score para ver desglose por área
+          </p>
+        </div>
 
         {data.pairwise.length === 1 ? (
           // N=2: card grande
-          <ScoreBigCard pair={data.pairwise[0]} reduce={!!prefersReduced} />
+          <ScoreBigCard
+            pair={data.pairwise[0]}
+            reduce={!!prefersReduced}
+            onClick={() => setBreakdownPair(data.pairwise[0])}
+          />
         ) : (
           // N>=3: tabla compacta
           <div className="grid grid-cols-1 gap-1.5">
@@ -117,11 +132,23 @@ export function ComparisonScores({ data }: ComparisonScoresProps) {
                 pair={p}
                 delay={prefersReduced ? 0 : i * 0.05}
                 reduce={!!prefersReduced}
+                onClick={() => setBreakdownPair(p)}
               />
             ))}
           </div>
         )}
       </section>
+
+      {/* Modal: breakdown por área del par seleccionado */}
+      <AnimatePresence>
+        {breakdownPair && (
+          <AffinityBreakdownPanel
+            pair={breakdownPair}
+            onClose={() => setBreakdownPair(null)}
+            onAsk={onAskAgent}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Sección B — Group dynamics (solo N>=3) */}
       {isMultiGroup && gd && (
@@ -175,9 +202,11 @@ function SectionTitle({
 function ScoreBigCard({
   pair,
   reduce,
+  onClick,
 }: {
   pair: PairwiseComparison;
   reduce: boolean;
+  onClick?: () => void;
 }) {
   const score = pair.score.score_value ?? 0;
   const cat = getCategory(pair.score.score_description);
@@ -192,9 +221,12 @@ function ScoreBigCard({
       };
 
   return (
-    <motion.div
+    <motion.button
       {...motionProps}
-      className={`rounded-2xl border ${cat.border} ${cat.bg} p-4 sm:p-5`}
+      onClick={onClick}
+      type="button"
+      className={`w-full text-left rounded-2xl border ${cat.border} ${cat.bg} p-4 sm:p-5 transition-all hover:scale-[1.005] hover:border-opacity-80 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-400/40`}
+      title="Ver desglose de afinidad por área (identidad, romance, comunicación…)"
     >
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
         {/* Score numérico */}
@@ -236,12 +268,15 @@ function ScoreBigCard({
               }`}
             />
           </div>
-          <p className="text-[10px] text-slate-500 mt-1.5">
-            {score} / 30 puntos · Método Ciro Discepolo (oficial)
+          <p className="text-[10px] text-slate-500 mt-1.5 flex items-center gap-1.5">
+            <span>{score} / 30 puntos · Método Ciro Discepolo (oficial)</span>
+            <span className="ml-auto flex items-center gap-1 text-amber-400/80 font-bold">
+              <MousePointerClick size={9} /> Desglose por área
+            </span>
           </p>
         </div>
       </div>
-    </motion.div>
+    </motion.button>
   );
 }
 
@@ -249,10 +284,12 @@ function ScoreCompactRow({
   pair,
   delay,
   reduce,
+  onClick,
 }: {
   pair: PairwiseComparison;
   delay: number;
   reduce: boolean;
+  onClick?: () => void;
 }) {
   const score = pair.score.score_value ?? 0;
   const cat = getCategory(pair.score.score_description);
@@ -267,9 +304,12 @@ function ScoreCompactRow({
       };
 
   return (
-    <motion.div
+    <motion.button
       {...motionProps}
-      className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border ${cat.border} ${cat.bg}`}
+      onClick={onClick}
+      type="button"
+      className={`w-full text-left flex items-center gap-3 px-3 py-2.5 rounded-xl border ${cat.border} ${cat.bg} transition-all hover:border-opacity-80 cursor-pointer focus:outline-none focus:ring-2 focus:ring-purple-400/40`}
+      title="Ver desglose por área"
     >
       <span
         className={`text-base ${cat.color} shrink-0 w-5 text-center`}
@@ -307,7 +347,8 @@ function ScoreCompactRow({
       <span className={`text-[9px] font-bold uppercase tracking-wider ${cat.color} hidden sm:inline`}>
         {cat.label}
       </span>
-    </motion.div>
+      <MousePointerClick size={10} className="text-slate-500 shrink-0" />
+    </motion.button>
   );
 }
 

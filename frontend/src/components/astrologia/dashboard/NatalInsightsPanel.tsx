@@ -10,10 +10,19 @@ import {
   Zap,
   Loader2,
   AlertCircle,
+  Sun,
+  Moon,
+  ArrowUp,
+  Flame,
+  Mountain,
+  Wind,
+  Droplets,
+  Compass as CompassIcon,
 } from "lucide-react";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import type {
   NatalInsightsResponse,
+  NatalChartSnapshot,
   PatternEntry,
   ArabicPart,
   FixedStarConjunction,
@@ -69,6 +78,39 @@ const PLANET_SYMBOLS: Record<string, string> = {
   Jupiter: "♃", Saturn: "♄", Uranus: "♅", Neptune: "♆", Pluto: "♇",
   Chiron: "⚷",
 };
+
+const ZODIAC_LAY: Record<string, string> = {
+  Aries: "iniciador, valiente, impulsivo",
+  Taurus: "estable, sensorial, paciente",
+  Gemini: "curioso, conversador, versátil",
+  Cancer: "sensible, protector, hogareño",
+  Leo: "expresivo, generoso, líder",
+  Virgo: "analítico, servicial, perfeccionista",
+  Libra: "diplomático, estético, social",
+  Scorpio: "intenso, transformador, profundo",
+  Sagittarius: "aventurero, filósofo, optimista",
+  Capricorn: "estratega, responsable, ambicioso",
+  Aquarius: "innovador, libre, colectivo",
+  Pisces: "soñador, empático, místico",
+};
+
+const SIGN_TO_ELEMENT: Record<string, "fire" | "earth" | "air" | "water"> = {
+  Aries: "fire", Leo: "fire", Sagittarius: "fire",
+  Taurus: "earth", Virgo: "earth", Capricorn: "earth",
+  Gemini: "air", Libra: "air", Aquarius: "air",
+  Cancer: "water", Scorpio: "water", Pisces: "water",
+};
+
+const SIGN_TO_MODALITY: Record<string, "cardinal" | "fixed" | "mutable"> = {
+  Aries: "cardinal", Cancer: "cardinal", Libra: "cardinal", Capricorn: "cardinal",
+  Taurus: "fixed", Leo: "fixed", Scorpio: "fixed", Aquarius: "fixed",
+  Gemini: "mutable", Virgo: "mutable", Sagittarius: "mutable", Pisces: "mutable",
+};
+
+const MAIN_PLANETS = [
+  "sun", "moon", "mercury", "venus", "mars",
+  "jupiter", "saturn", "uranus", "neptune", "pluto",
+];
 
 export function NatalInsightsPanel({
   userId,
@@ -131,29 +173,482 @@ export function NatalInsightsPanel({
       };
 
   return (
-    <motion.div
-      {...motionProps}
-      className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4"
-    >
-      <PatternsCard
-        patterns={data.patterns}
-        total={totalPatterns}
-        onAsk={onAskAgent}
-      />
-      <TraditionalCard
-        traditional={data.traditional}
-        onAsk={onAskAgent}
-      />
-      <ArabicPartsCard
-        parts={data.arabic_parts?.parts || []}
-        isDiurnal={!!data.arabic_parts?.is_diurnal}
-        onAsk={onAskAgent}
-      />
-      <FixedStarsCard
-        conjunctions={data.fixed_stars?.conjunctions || []}
-        onAsk={onAskAgent}
-      />
+    <motion.div {...motionProps} className="space-y-4">
+      {/* SECCIÓN 1: Lo accesible para todos — Big Three + balances */}
+      {data.chart && !data.chart.error && (
+        <>
+          <SectionLabel>Lo esencial — lenguaje cotidiano</SectionLabel>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
+            <BigThreeCard chart={data.chart} onAsk={onAskAgent} />
+            <ElementBalanceCard chart={data.chart} onAsk={onAskAgent} />
+            <ModalityBalanceCard chart={data.chart} onAsk={onAskAgent} />
+            <HemisphereCard chart={data.chart} onAsk={onAskAgent} />
+          </div>
+        </>
+      )}
+
+      {/* SECCIÓN 2: Profundización — patrones + tradicional + partes + estrellas */}
+      <SectionLabel>Para profundizar — astrología técnica</SectionLabel>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
+        <PatternsCard
+          patterns={data.patterns}
+          total={totalPatterns}
+          onAsk={onAskAgent}
+        />
+        <TraditionalCard
+          traditional={data.traditional}
+          onAsk={onAskAgent}
+        />
+        <ArabicPartsCard
+          parts={data.arabic_parts?.parts || []}
+          isDiurnal={!!data.arabic_parts?.is_diurnal}
+          onAsk={onAskAgent}
+        />
+        <FixedStarsCard
+          conjunctions={data.fixed_stars?.conjunctions || []}
+          onAsk={onAskAgent}
+        />
+      </div>
     </motion.div>
+  );
+}
+
+function SectionLabel({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center gap-2">
+      <div className="h-px flex-1 bg-gradient-to-r from-transparent via-purple-500/30 to-transparent" />
+      <p className="text-[10px] font-black uppercase tracking-[0.3em] text-amber-300/70">
+        {children}
+      </p>
+      <div className="h-px flex-1 bg-gradient-to-l from-transparent via-purple-500/30 to-transparent" />
+    </div>
+  );
+}
+
+// ─── Card: Big Three (Sol / Luna / ASC) ───
+
+function BigThreeCard({
+  chart,
+  onAsk,
+}: {
+  chart: NatalChartSnapshot;
+  onAsk?: (prompt: string) => void;
+}) {
+  const sun = chart.planets?.sun;
+  const moon = chart.planets?.moon;
+  const asc = chart.planets?.ascendant;
+
+  return (
+    <Card
+      icon={<Sun size={14} />}
+      title="Tu Big Three"
+      subtitle="Sol + Luna + Ascendente: el ABC de tu carta"
+      askPrompt={
+        sun && moon
+          ? `Soy ${sun.sign} solar, ${moon.sign} lunar${asc?.sign ? `, ${asc.sign} ascendente` : ""}. Explícame en lenguaje cotidiano cómo se combinan estas 3 energías en mi día a día.`
+          : undefined
+      }
+      onAsk={onAsk}
+    >
+      <div className="space-y-2">
+        <BigThreeRow
+          icon={<Sun size={11} />}
+          label="Sol"
+          tag="cómo brillas / quién eres en esencia"
+          sign={sun?.sign}
+          position={sun?.position}
+          house={sun?.house}
+          color="amber"
+          onAsk={
+            onAsk && sun?.sign
+              ? () =>
+                  onAsk(
+                    `Tengo el Sol en ${sun.sign} ${sun.house ? `en mi ${sun.house}` : ""}. Explícame en lenguaje del día a día qué significa esto sobre mi forma de ser, dónde brilla mi luz.`
+                  )
+              : undefined
+          }
+        />
+        <BigThreeRow
+          icon={<Moon size={11} />}
+          label="Luna"
+          tag="cómo sientes / qué te conforta"
+          sign={moon?.sign}
+          position={moon?.position}
+          house={moon?.house}
+          color="slate"
+          onAsk={
+            onAsk && moon?.sign
+              ? () =>
+                  onAsk(
+                    `Tengo la Luna en ${moon.sign} ${moon.house ? `en mi ${moon.house}` : ""}. Explícame qué dice esto sobre mis emociones, lo que me da seguridad y mi mundo interno.`
+                  )
+              : undefined
+          }
+        />
+        <BigThreeRow
+          icon={<ArrowUp size={11} />}
+          label="Ascendente"
+          tag="cómo te ves / qué proyectas"
+          sign={asc?.sign}
+          position={asc?.position}
+          color="purple"
+          onAsk={
+            onAsk && asc?.sign
+              ? () =>
+                  onAsk(
+                    `Tengo Ascendente en ${asc.sign}. ¿Cómo me ven los demás cuando me conocen? ¿Cómo me presento al mundo?`
+                  )
+              : undefined
+          }
+        />
+      </div>
+    </Card>
+  );
+}
+
+function BigThreeRow({
+  icon,
+  label,
+  tag,
+  sign,
+  position,
+  house,
+  color,
+  onAsk,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  tag: string;
+  sign?: string;
+  position?: number;
+  house?: string;
+  color: "amber" | "slate" | "purple";
+  onAsk?: () => void;
+}) {
+  const colorStyles = {
+    amber: "border-amber-500/30 bg-amber-500/[0.06]",
+    slate: "border-slate-500/30 bg-slate-500/[0.06]",
+    purple: "border-purple-500/30 bg-purple-500/[0.06]",
+  }[color];
+  const textColor = {
+    amber: "text-amber-300",
+    slate: "text-slate-200",
+    purple: "text-purple-300",
+  }[color];
+
+  if (!sign) {
+    return (
+      <div className={`rounded-lg border ${colorStyles} p-2.5 opacity-50`}>
+        <p className="text-[10px] font-bold text-slate-500">{label} — sin datos</p>
+        <p className="text-[10px] text-slate-600">{tag}</p>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      onClick={onAsk}
+      disabled={!onAsk}
+      className={`w-full text-left rounded-lg border ${colorStyles} p-2.5 transition-all ${
+        onAsk ? "hover:border-opacity-70 hover:scale-[1.01] cursor-pointer" : "cursor-default"
+      }`}
+    >
+      <div className="flex items-baseline justify-between gap-2 mb-1">
+        <span className={`flex items-center gap-1.5 ${textColor}`}>
+          {icon}
+          <span className="text-xs font-bold">{label}</span>
+        </span>
+        <span className="text-xs font-mono text-white">
+          {sign}
+          {position !== undefined && (
+            <span className="text-slate-500 ml-1">{Math.floor(position)}°</span>
+          )}
+          {house && (
+            <span className={`${textColor} ml-1.5 text-[10px]`}>· {house}</span>
+          )}
+        </span>
+      </div>
+      <p className="text-[10px] text-slate-400 leading-tight">{tag}</p>
+      <p className={`text-[10px] ${textColor} italic leading-tight mt-0.5`}>
+        Tu {sign.toLowerCase()}: {ZODIAC_LAY[sign] || ""}.
+      </p>
+    </button>
+  );
+}
+
+// ─── Card: Balance elemental ───
+
+function ElementBalanceCard({
+  chart,
+  onAsk,
+}: {
+  chart: NatalChartSnapshot;
+  onAsk?: (prompt: string) => void;
+}) {
+  const counts = { fire: 0, earth: 0, air: 0, water: 0 };
+  for (const k of MAIN_PLANETS) {
+    const s = chart.planets?.[k]?.sign;
+    if (!s) continue;
+    const el = SIGN_TO_ELEMENT[s];
+    if (el) counts[el]++;
+  }
+  const total = counts.fire + counts.earth + counts.air + counts.water;
+  const dominant = (Object.entries(counts) as Array<[keyof typeof counts, number]>).reduce(
+    (acc, [k, v]) => (v > acc[1] ? [k, v] : acc),
+    ["fire", 0] as [keyof typeof counts, number]
+  )[0];
+  const minimal = (Object.entries(counts) as Array<[keyof typeof counts, number]>)
+    .filter(([, v]) => v <= 1)
+    .map(([k]) => k);
+
+  const META = {
+    fire: { label: "Fuego", icon: <Flame size={11} />, color: "text-orange-300", bar: "bg-orange-500/70", lay: "acción, entusiasmo, liderazgo" },
+    earth: { label: "Tierra", icon: <Mountain size={11} />, color: "text-green-300", bar: "bg-green-500/70", lay: "pragmatismo, cuerpo, recursos" },
+    air: { label: "Aire", icon: <Wind size={11} />, color: "text-cyan-300", bar: "bg-cyan-500/70", lay: "ideas, comunicación, sociabilidad" },
+    water: { label: "Agua", icon: <Droplets size={11} />, color: "text-blue-300", bar: "bg-blue-500/70", lay: "emoción, intuición, vínculo" },
+  } as const;
+
+  return (
+    <Card
+      icon={META[dominant].icon}
+      title="Balance elemental"
+      subtitle={`Tu energía dominante: ${META[dominant].label}`}
+      askPrompt={
+        minimal.length > 0
+          ? `Mi elemento dominante es ${META[dominant].label} (${counts[dominant]} planetas) y tengo poca presencia en ${minimal.map((m) => META[m].label).join(" y ")}. ¿Qué significa esto y cómo equilibro lo que me falta?`
+          : `Mi carta natal tiene un balance equilibrado de elementos. ¿Cómo se traduce esto en mi día a día?`
+      }
+      onAsk={onAsk}
+    >
+      <div className="space-y-1.5">
+        {(Object.keys(counts) as Array<keyof typeof counts>).map((k) => {
+          const meta = META[k];
+          const pct = total > 0 ? Math.round((counts[k] / total) * 100) : 0;
+          return (
+            <button
+              key={k}
+              onClick={
+                onAsk
+                  ? () =>
+                      onAsk(
+                        `Tengo ${counts[k]} planetas en ${meta.label.toLowerCase()} (${pct}%). ¿Qué dice esto sobre mí en términos cotidianos?`
+                      )
+                  : undefined
+              }
+              disabled={!onAsk}
+              className="w-full rounded-lg border border-purple-500/10 bg-[#080E1A] px-2.5 py-1.5 hover:border-purple-500/30 transition-colors text-left disabled:cursor-default disabled:hover:border-purple-500/10"
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <span className={`flex items-center gap-1 ${meta.color}`}>
+                  {meta.icon}
+                  <span className="text-[11px] font-bold">{meta.label}</span>
+                </span>
+                <span className="text-[10px] text-slate-500">{meta.lay}</span>
+                <span className="ml-auto text-[11px] font-mono text-white">
+                  {counts[k]} <span className="text-slate-600">·{pct}%</span>
+                </span>
+              </div>
+              <div className="h-1 rounded-full bg-slate-800/60 overflow-hidden">
+                <motion.div
+                  initial={{ width: 0 }}
+                  animate={{ width: `${pct}%` }}
+                  transition={{ duration: 0.5 }}
+                  className={`h-full ${meta.bar}`}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+// ─── Card: Modalidades ───
+
+function ModalityBalanceCard({
+  chart,
+  onAsk,
+}: {
+  chart: NatalChartSnapshot;
+  onAsk?: (prompt: string) => void;
+}) {
+  const counts = { cardinal: 0, fixed: 0, mutable: 0 };
+  for (const k of MAIN_PLANETS) {
+    const s = chart.planets?.[k]?.sign;
+    if (!s) continue;
+    const m = SIGN_TO_MODALITY[s];
+    if (m) counts[m]++;
+  }
+  const total = counts.cardinal + counts.fixed + counts.mutable;
+  const dominant = (Object.entries(counts) as Array<[keyof typeof counts, number]>).reduce(
+    (acc, [k, v]) => (v > acc[1] ? [k, v] : acc),
+    ["cardinal", 0] as [keyof typeof counts, number]
+  )[0];
+
+  const META = {
+    cardinal: { label: "Cardinal", lay: "Inician y abren ciclos. Líderes naturales." },
+    fixed: { label: "Fijo", lay: "Persisten y profundizan. Estables y leales." },
+    mutable: { label: "Mutable", lay: "Adaptan y cierran ciclos. Flexibles." },
+  } as const;
+
+  return (
+    <Card
+      icon={<Compass size={14} />}
+      title="Modalidades"
+      subtitle="Cómo arrancas, sostienes y cierras ciclos"
+      askPrompt={`Mi modalidad dominante es ${META[dominant].label} (${counts[dominant]} planetas). ¿Cómo se traduce esto en cómo arranco proyectos, sostengo compromisos y cierro etapas?`}
+      onAsk={onAsk}
+    >
+      <div className="grid grid-cols-3 gap-1.5">
+        {(Object.keys(counts) as Array<keyof typeof counts>).map((k) => {
+          const meta = META[k];
+          const pct = total > 0 ? Math.round((counts[k] / total) * 100) : 0;
+          const isDom = k === dominant;
+          return (
+            <button
+              key={k}
+              onClick={
+                onAsk
+                  ? () =>
+                      onAsk(
+                        `Tengo ${counts[k]} planetas en signos ${meta.label.toLowerCase()}s (${pct}%). Explícame qué implica para mi forma de moverme y comprometerme.`
+                      )
+                  : undefined
+              }
+              disabled={!onAsk}
+              className={`rounded-lg border p-2 text-left transition-colors disabled:cursor-default ${
+                isDom
+                  ? "border-amber-500/40 bg-amber-500/[0.07] hover:bg-amber-500/[0.10]"
+                  : "border-purple-500/15 bg-[#080E1A] hover:border-purple-500/30"
+              }`}
+            >
+              <p className={`text-[10px] font-bold uppercase tracking-wider ${isDom ? "text-amber-300" : "text-purple-300/80"}`}>
+                {meta.label}
+              </p>
+              <p className="text-base font-black text-white leading-tight mt-0.5">
+                {counts[k]}
+              </p>
+              <p className="text-[9px] text-slate-500">{pct}%</p>
+              <p className="text-[9px] text-slate-400 leading-tight mt-1">
+                {meta.lay}
+              </p>
+            </button>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
+// ─── Card: Hemisferios ───
+
+function HemisphereCard({
+  chart,
+  onAsk,
+}: {
+  chart: NatalChartSnapshot;
+  onAsk?: (prompt: string) => void;
+}) {
+  // Hemisferios calculados desde el house de cada planeta:
+  //   1-6 = bajo el horizonte (subjetivo, interior, hogar)
+  //   7-12 = sobre el horizonte (objetivo, social, público)
+  //   1-3 y 10-12 = oriental (yo-construido)
+  //   4-9 = occidental (los demás)
+  const counts = { north: 0, south: 0, east: 0, west: 0 };
+  // Parsear "First_House" / "house_1" / "first" / "1" → número
+  const houseToNum = (s?: string): number => {
+    if (!s) return 0;
+    const map: Record<string, number> = {
+      first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6,
+      seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12,
+    };
+    const k = s.toLowerCase().replace("_house", "").replace("house_", "").trim();
+    if (map[k]) return map[k];
+    const n = parseInt(k, 10);
+    return n >= 1 && n <= 12 ? n : 0;
+  };
+
+  for (const k of MAIN_PLANETS) {
+    const houseNum = houseToNum(chart.planets?.[k]?.house);
+    if (!houseNum) continue;
+    if (houseNum >= 1 && houseNum <= 6) counts.north++; // bajo horizonte
+    else counts.south++;
+    if (houseNum >= 1 && houseNum <= 3) counts.east++;
+    else if (houseNum >= 10 && houseNum <= 12) counts.east++;
+    else counts.west++;
+  }
+  const total = counts.north + counts.south;
+  const dominantNS = counts.north > counts.south ? "north" : "south";
+  const dominantEW = counts.east > counts.west ? "east" : "west";
+
+  // Si no tenemos houses (faltó hora natal exacta) — mostramos un mensaje
+  if (total === 0) {
+    return (
+      <Card icon={<CompassIcon size={14} />} title="Hemisferios" subtitle="Distribución de planetas en tu carta">
+        <p className="text-[11px] text-slate-500 italic py-3 leading-relaxed">
+          Los hemisferios necesitan la hora exacta de nacimiento para
+          calcular las casas. Edita tu perfil natal para añadirla.
+        </p>
+      </Card>
+    );
+  }
+
+  const NS_META = {
+    north: { label: "Norte (Casas 1-6)", lay: "Energía hacia adentro: vida íntima, familia, autodesarrollo. Más reservado o introspectivo." },
+    south: { label: "Sur (Casas 7-12)", lay: "Energía hacia afuera: relaciones, sociedad, carrera pública. Más extrovertido o social." },
+  };
+  const EW_META = {
+    east: { label: "Oriente", lay: "Auto-determinación: construyes tu destino con voluntad propia." },
+    west: { label: "Occidente", lay: "Co-creación: tu camino se moldea con y por los demás." },
+  };
+
+  return (
+    <Card
+      icon={<CompassIcon size={14} />}
+      title="Hemisferios"
+      subtitle="Dónde se concentra tu energía"
+      askPrompt={`En mi carta tengo más planetas en el hemisferio ${dominantNS === "north" ? "norte (bajo el horizonte)" : "sur (sobre el horizonte)"} y en el ${dominantEW === "east" ? "oriental" : "occidental"}. ¿Qué dice esto sobre mi forma de moverme en la vida?`}
+      onAsk={onAsk}
+    >
+      <div className="space-y-2">
+        <div className="rounded-lg border border-purple-500/15 bg-[#080E1A] p-2.5">
+          <div className="flex items-baseline justify-between gap-2 mb-1">
+            <p className="text-[11px] font-bold text-amber-300">
+              {NS_META[dominantNS].label}
+            </p>
+            <p className="text-[11px] font-mono text-white">
+              {counts[dominantNS]}/{total}
+            </p>
+          </div>
+          <div className="h-1 rounded-full bg-slate-800/60 overflow-hidden">
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${Math.round((counts[dominantNS] / total) * 100)}%` }}
+              transition={{ duration: 0.5 }}
+              className="h-full bg-gradient-to-r from-purple-500 to-amber-500"
+            />
+          </div>
+          <p className="text-[10px] text-slate-400 leading-tight mt-1.5">
+            {NS_META[dominantNS].lay}
+          </p>
+        </div>
+
+        <div className="rounded-lg border border-purple-500/15 bg-[#080E1A] p-2.5">
+          <div className="flex items-baseline justify-between gap-2 mb-1">
+            <p className="text-[11px] font-bold text-purple-300">
+              {EW_META[dominantEW].label}
+            </p>
+            <p className="text-[11px] font-mono text-white">
+              {counts[dominantEW]}/{counts.east + counts.west || 1}
+            </p>
+          </div>
+          <p className="text-[10px] text-slate-400 leading-tight">
+            {EW_META[dominantEW].lay}
+          </p>
+        </div>
+      </div>
+    </Card>
   );
 }
 

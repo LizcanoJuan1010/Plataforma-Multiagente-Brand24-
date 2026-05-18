@@ -10,6 +10,11 @@ import {
   RefreshCw,
   AlertCircle,
   Loader2,
+  Info,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  Compass,
 } from "lucide-react";
 import {
   BarChart,
@@ -54,12 +59,48 @@ const PLANET_SYMBOLS: Record<string, string> = {
   Chiron: "⚷",
 };
 
-const ASPECT_COLORS: Record<string, string> = {
-  conjunction: "#A78BFA", // violet
-  sextile: "#34D399", // emerald
-  trine: "#10B981", // green
-  square: "#F87171", // red
-  opposition: "#EF4444", // red-strong
+const PLANET_LABEL_ES: Record<string, string> = {
+  Sun: "Sol", Moon: "Luna", Mercury: "Mercurio", Venus: "Venus", Mars: "Marte",
+  Jupiter: "Júpiter", Saturn: "Saturno", Uranus: "Urano", Neptune: "Neptuno",
+  Pluto: "Plutón", Chiron: "Quirón",
+};
+
+// Significado simple de cada planeta natal — para usar en frases narrativas
+// tipo "Saturno se mueve sobre tu Venus natal (afecto, valores)".
+const NATAL_PLANET_TOPIC: Record<string, string> = {
+  Sun: "tu esencia / identidad",
+  Moon: "tus emociones / hogar",
+  Mercury: "tu mente / palabra",
+  Venus: "tu afecto / valores",
+  Mars: "tu deseo / acción",
+  Jupiter: "tu expansión / suerte",
+  Saturn: "tu estructura / límites",
+  Uranus: "tu libertad / quiebres",
+  Neptune: "tus sueños / espiritualidad",
+  Pluto: "tu poder / transformación",
+  Chiron: "tu herida / sanación",
+};
+
+const TRANSIT_PLANET_MOTIF: Record<string, string> = {
+  Sun: "ilumina y vitaliza",
+  Moon: "matiza emocionalmente",
+  Mercury: "agita la mente sobre",
+  Venus: "endulza y embellece",
+  Mars: "activa con fuerza",
+  Jupiter: "expande y abre",
+  Saturn: "estructura y pone a prueba",
+  Uranus: "sacude y libera",
+  Neptune: "disuelve e idealiza",
+  Pluto: "transforma profundamente",
+  Chiron: "duele para sanar",
+};
+
+const ASPECT_LABEL_ES: Record<string, { es: string; verb: string; nature: "harmonic" | "tense" | "neutral" }> = {
+  conjunction: { es: "conjunción", verb: "se fusiona con", nature: "neutral" },
+  sextile: { es: "sextil", verb: "facilita", nature: "harmonic" },
+  trine: { es: "trígono", verb: "armoniza con", nature: "harmonic" },
+  square: { es: "cuadratura", verb: "tensiona", nature: "tense" },
+  opposition: { es: "oposición", verb: "polariza con", nature: "tense" },
 };
 
 const ASPECT_NATURE: Record<string, "harmonious" | "tense" | "neutral"> = {
@@ -136,6 +177,19 @@ export function PersonalTimelinePanel({
       });
   }, [data]);
 
+  // Tránsitos de planetas LENTOS (Saturno+) que están activos — son los
+  // que definen "la estación" de la vida del usuario. Los rápidos (Sol,
+  // Luna, Mercurio) entran y salen en días, los lentos pesan meses/años.
+  // Lo computamos ANTES del early return para no romper reglas de hooks.
+  const slowTransits = useMemo(() => {
+    const aspects = data?.transits_now?.transit_aspects || [];
+    const slowPlanets = ["Jupiter", "Saturn", "Uranus", "Neptune", "Pluto", "Chiron"];
+    return aspects
+      .filter((a) => slowPlanets.includes(a.transit_planet) && a.orb <= 5)
+      .sort((a, b) => a.orb - b.orb)
+      .slice(0, 3);
+  }, [data]);
+
   if (loading && !data) return <LoadingSkeleton />;
   if (error || !data) return <ErrorBox message={error || "Sin datos"} retry={fetchTimeline} />;
 
@@ -172,6 +226,38 @@ export function PersonalTimelinePanel({
         >
           <RefreshCw size={11} />
         </button>
+      </div>
+
+      {/* Resumen narrativo: ¿qué está pasando ahora? */}
+      <NowSummary
+        slowTransits={slowTransits}
+        retrogrades={retrogrades}
+        onAskAgent={onAskAgent}
+      />
+
+      {/* Leyenda explicativa */}
+      <div className="rounded-2xl border border-purple-500/15 bg-gradient-to-br from-purple-500/[0.04] to-amber-500/[0.02] p-3">
+        <div className="flex items-start gap-2 mb-1.5">
+          <Info size={12} className="text-amber-300 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-slate-300 leading-snug">
+            <strong className="text-amber-300">¿Cómo leer esto?</strong>{" "}
+            Los <strong>tránsitos</strong> son los planetas moviéndose en el
+            cielo HOY que tocan tu carta natal de nacimiento. Los{" "}
+            <strong>retornos</strong> son fechas en que un planeta vuelve a
+            su posición original — momentos clave de inicio de ciclo.
+          </p>
+        </div>
+        <div className="flex items-center gap-3 flex-wrap text-[10px] text-slate-500 mt-1.5 pl-5">
+          <span className="flex items-center gap-1">
+            <TrendingUp size={9} className="text-emerald-400" /> Armónico (fluye)
+          </span>
+          <span className="flex items-center gap-1">
+            <Minus size={9} className="text-violet-400" /> Conjunción (intensifica)
+          </span>
+          <span className="flex items-center gap-1">
+            <TrendingDown size={9} className="text-rose-400" /> Tenso (presiona)
+          </span>
+        </div>
       </div>
 
       {/* Gráfica de tránsitos */}
@@ -363,6 +449,166 @@ export function PersonalTimelinePanel({
         />
       </div>
     </motion.div>
+  );
+}
+
+// ─── Resumen narrativo "qué está pasando ahora" ───
+
+function NowSummary({
+  slowTransits,
+  retrogrades,
+  onAskAgent,
+}: {
+  slowTransits: TransitAspectEntry[];
+  retrogrades: Array<{ planet: string; sign: string; degree_in_sign: number }>;
+  onAskAgent?: (prompt: string) => void;
+}) {
+  // Si no hay tránsitos lentos significativos, mostramos un mensaje calmado.
+  if (slowTransits.length === 0 && retrogrades.length === 0) {
+    return (
+      <div className="rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-500/[0.04] to-purple-500/[0.02] p-4">
+        <div className="flex items-center gap-2 mb-1">
+          <Compass size={14} className="text-emerald-300" />
+          <p className="text-sm font-bold text-emerald-200">
+            Período tranquilo
+          </p>
+        </div>
+        <p className="text-[11px] text-slate-300 leading-relaxed">
+          No hay tránsitos exactos de planetas lentos ni retrogradaciones
+          activas. Es un buen momento para integrar lo aprendido en ciclos
+          anteriores. Aprovecha la calma para enraizar hábitos y proyectos.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/[0.07] to-purple-500/[0.04] p-4">
+      <div className="flex items-center gap-2 mb-2.5">
+        <Compass size={14} className="text-amber-300" />
+        <p className="text-sm font-bold text-amber-200">
+          Qué se está moviendo en tu vida ahora
+        </p>
+      </div>
+      {slowTransits.length > 0 && (
+        <ul className="space-y-2">
+          {slowTransits.map((t, i) => (
+            <NarrativeTransitItem
+              key={i}
+              transit={t}
+              onAskAgent={onAskAgent}
+            />
+          ))}
+        </ul>
+      )}
+      {retrogrades.length > 0 && (
+        <div className={`${slowTransits.length > 0 ? "mt-3 pt-3 border-t border-amber-500/15" : ""}`}>
+          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300/80 mb-1.5">
+            Retrogradaciones activas en el cielo
+          </p>
+          <p className="text-[11px] text-slate-300 leading-relaxed mb-1.5">
+            Cuando un planeta está retrógrado <span className="text-amber-300 italic">(parece moverse hacia atrás)</span>,
+            sus temas se viven hacia adentro: revisión, repaso, reencuentro.
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {retrogrades.map((r, i) => {
+              const label = PLANET_LABEL_ES[r.planet] || r.planet;
+              const topic = NATAL_PLANET_TOPIC[r.planet] || "";
+              return (
+                <button
+                  key={i}
+                  onClick={
+                    onAskAgent
+                      ? () =>
+                          onAskAgent(
+                            `${label} está retrógrado en ${r.sign}. ¿Qué áreas de mi vida tendría que revisar o reconsiderar durante este período?`
+                          )
+                      : undefined
+                  }
+                  disabled={!onAskAgent}
+                  className="text-[10px] px-2 py-1 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-200 hover:bg-amber-500/20 transition-colors disabled:cursor-default"
+                  title={topic}
+                >
+                  {PLANET_SYMBOLS[r.planet] || ""} {label} Rx{" "}
+                  <span className="text-slate-500">{r.sign}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NarrativeTransitItem({
+  transit,
+  onAskAgent,
+}: {
+  transit: TransitAspectEntry;
+  onAskAgent?: (prompt: string) => void;
+}) {
+  const tp = transit.transit_planet;
+  const np = transit.natal_planet;
+  const tpLabel = PLANET_LABEL_ES[tp] || tp;
+  const npLabel = PLANET_LABEL_ES[np] || np;
+  const tpMotif = TRANSIT_PLANET_MOTIF[tp] || "afecta";
+  const npTopic = NATAL_PLANET_TOPIC[np] || "tu carta";
+  const aspectMeta = ASPECT_LABEL_ES[transit.aspect.toLowerCase()];
+  const nature = aspectMeta?.nature || "neutral";
+
+  const Icon =
+    nature === "harmonic" ? TrendingUp : nature === "tense" ? TrendingDown : Minus;
+  const iconColor =
+    nature === "harmonic"
+      ? "text-emerald-400"
+      : nature === "tense"
+      ? "text-rose-400"
+      : "text-violet-400";
+
+  const handleClick = () => {
+    if (!onAskAgent) return;
+    onAskAgent(
+      `${tpLabel} en tránsito está haciendo ${aspectMeta?.es || "aspecto"} con mi ${npLabel} natal (orbe ${transit.orb.toFixed(1)}°${transit.applying ? ", acercándose" : ", alejándose"}). Explícame qué se está activando en mi vida concretamente y qué puedo hacer con esta energía.`
+    );
+  };
+
+  return (
+    <li>
+      <button
+        onClick={handleClick}
+        disabled={!onAskAgent}
+        className="w-full text-left rounded-lg border border-purple-500/15 bg-[#080E1A] p-2.5 hover:border-purple-500/40 hover:bg-purple-500/[0.04] transition-colors disabled:cursor-default disabled:hover:border-purple-500/15"
+      >
+        <div className="flex items-start gap-2 mb-1">
+          <Icon size={12} className={`${iconColor} shrink-0 mt-0.5`} />
+          <p className="text-[12px] text-white leading-snug flex-1">
+            <strong className="text-amber-300">
+              {PLANET_SYMBOLS[tp]} {tpLabel}
+            </strong>{" "}
+            <span className="text-slate-400">{tpMotif}</span>{" "}
+            <strong className="text-purple-200">
+              {PLANET_SYMBOLS[np]} {npLabel} natal
+            </strong>
+          </p>
+          <span className="text-[9px] font-mono text-slate-500 shrink-0">
+            {transit.orb.toFixed(1)}°
+          </span>
+        </div>
+        <p className="text-[10px] text-slate-400 pl-5 leading-tight">
+          <em className="text-slate-300">{aspectMeta?.verb || transit.aspect}</em>{" "}
+          <span className="text-purple-300">{npTopic}</span>.{" "}
+          {transit.applying ? (
+            <span className="text-amber-300">↗ Intensidad subiendo</span>
+          ) : (
+            <span className="text-slate-500">↘ Intensidad bajando</span>
+          )}
+          {onAskAgent && (
+            <span className="ml-1 text-purple-400 italic">· click para profundizar</span>
+          )}
+        </p>
+      </button>
+    </li>
   );
 }
 
