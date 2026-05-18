@@ -1,12 +1,15 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Send, Trash2, Sparkles, Plus, Clock } from "lucide-react";
+import { Send, Trash2, Sparkles, Plus, Clock, Brain, FileText } from "lucide-react";
 import { MarkdownRenderer } from "../paloma-os/MarkdownRenderer";
 import type { AgentStep, ToolExecution, ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
 import { useFileUpload } from "@/hooks/useFileUpload";
 import { HistoryPanel } from "../paloma-os/HistoryPanel";
+import { AstroMemoryPanel } from "./AstroMemoryPanel";
+import { AstrologyReport } from "./comparison/AstrologyReport";
+import type { BirthProfileMinimal } from "./comparison/types";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import {
   FileAttachmentButton,
@@ -395,10 +398,20 @@ interface AstrologiaChatViewProps {
   // Nombre del sujeto activo — se persiste en metadata de la conversación
   // para que el HistoryPanel pueda mostrar a quién se analizó.
   subjectName?: string;
+  // MULTI-COMPARACIÓN: cuando viene una lista de subject_ids (≥2), el chat
+  // entra en modo comparativo. El backend recibe `?subject_ids=csv` e inyecta
+  // un bloque [PERFILES_EN_COMPARACION] que dispara al agente Eros a llamar
+  // `ephemeris_compare_subjects` sin pedir datos al usuario.
+  // Cuando este prop viene definido y tiene ≥2 ids, ignoramos `subjectId`.
+  subjectIds?: string[];
   // pinAgent fuerza al orquestador a usar un agente específico (ej: "urania" en
   // la pestaña Carta natal). El backend lo recibe como query y lo prefija al
   // mensaje para que Hermes lo respete.
   pinAgent?: string;
+  // Tipo de análisis comparativo (solo aplica en modo multi). Se manda al
+  // backend como `?relationship_type=` y se inyecta como contexto adicional
+  // para que Eros adapte la lectura (amoroso, familiar, negocios, etc.).
+  relationshipType?: "general" | "amoroso" | "familiar" | "amistad" | "negocios" | "karmico";
   inputPlaceholder?: string;
   // Oculta el diagrama de orquestación + suggested chips del estado vacío
   // (útil cuando el chat va embebido junto al SVG en la tab "Carta natal").
@@ -410,6 +423,16 @@ interface AstrologiaChatViewProps {
   // Oculta los botones Plus/Clock del header — útil cuando el chat va embebido
   // (ej. tab Carta natal) y el historial ya vive en otro lado.
   hideHistoryControls?: boolean;
+  // "Chat inteligente": prompt sugerido por un widget del dashboard. Se
+  // pre-rellena en el textarea al montar (no se envía automáticamente —
+  // el user lo edita y manda con Enter). Cuando cambia, el chat se
+  // re-monta (key) para limpiar estado.
+  initialPrompt?: string;
+  // Callback opcional para que el padre tenga acceso al estado de mensajes
+  // (markdown crudo). Lo usa ComparisonView para extraer el transcript
+  // estructurado y pasarlo al reporte PDF (que necesita tablas, headers,
+  // listas — `el.innerText` los colapsaba a texto plano).
+  onMessagesChange?: (messages: ChatMessageType[]) => void;
 }
 
 const ASTRO_AGENT_ID = "astrology_orchestrator";
@@ -418,25 +441,66 @@ export function AstrologiaChatView({
   userId,
   subjectId,
   subjectName,
+  subjectIds,
   pinAgent,
+  relationshipType,
   inputPlaceholder,
   compactEmptyState,
   onSelectSubject,
   hideHistoryControls,
+  initialPrompt,
+  onMessagesChange,
 }: AstrologiaChatViewProps = {}) {
-  const [inputText, setInputText] = useState("");
+  // Modo multi-comparación: requiere ≥2 subject_ids. Cuando está activo,
+  // el endpoint manda `?subject_ids=csv` (el backend ya lo soporta —
+  // app.py:1156, app.py:1191 parsea CSV o JSON array). En este modo:
+  //   - El placeholder es diferente.
+  //   - Los chips del empty state son comparativos ("¿Cómo se complementan?").
+  //   - Auto-save de conversación no se hace por subject único — usamos
+  //     una metadata especial `subject_ids[]`.
+  const isMulti = !!(subjectIds && subjectIds.length >= 2);
+  // inputText arranca con `initialPrompt` si el padre lo pasó (chat
+  // inteligente: el widget del dashboard pre-rellena un prompt sugerido).
+  // El usuario puede editarlo antes de enviar.
+  const [inputText, setInputText] = useState(initialPrompt || "");
   const [showHistory, setShowHistory] = useState(false);
+  // Panel de memoria persistente del agente activo. Patrón replicado de
+  // ChatView (paloma-os/ChatView.tsx) — el chat general usa exactamente este
+  // toggle con el botón Brain en el header. Aquí montamos AstroMemoryPanel
+  // que reutiliza el hook `useMemory` con un agentId dinámico (ver
+  // `activeAgentInfo` más abajo).
+  const [showMemory, setShowMemory] = useState(false);
+  // Reporte PDF — activado por botón FileText en el header. Disponible
+  // tanto en single mode (oráculo / carta natal) como multi (comparación).
+  // En single mode, fetcheamos el birth-profile del subject_id activo para
+  // pasarlo al reporte. En multi, los profiles ya vinieron del padre.
+  const [showReport, setShowReport] = useState(false);
+  const [reportSubject, setReportSubject] = useState<BirthProfileMinimal | null>(null);
+  const [loadingReportProfile, setLoadingReportProfile] = useState(false);
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrolledRef = useRef(false);
   const savedRef = useRef(false);
 
-  // Construimos el endpoint con los query params persistentes (subject_id, pin_agent).
-  // Cambiar de sujeto fuerza el remount del hook por cambio de endpoint.
+  // Construimos el endpoint con los query params persistentes.
+  // - Modo multi (subjectIds[]): manda `?subject_ids=csv` y omite subject_id
+  //   para evitar ambigüedad (el backend prioriza subject_ids).
+  // - Modo single (subjectId): manda `?subject_id=xxx` (comportamiento legacy).
+  // Cambiar de sujeto/lista fuerza el remount del hook por cambio de endpoint.
   const endpointAstro = (() => {
     const qs = new URLSearchParams();
-    if (subjectId) qs.set("subject_id", subjectId);
+    if (isMulti && subjectIds) {
+      qs.set("subject_ids", subjectIds.join(","));
+      // Tipo de análisis solo aplica en modo multi. El backend lo lee y lo
+      // inyecta como un bloque [TIPO_DE_ANALISIS_COMPARATIVO: amoroso] en
+      // el contexto, lo que hace que Eros priorice los aspectos del dominio.
+      if (relationshipType && relationshipType !== "general") {
+        qs.set("relationship_type", relationshipType);
+      }
+    } else if (subjectId) {
+      qs.set("subject_id", subjectId);
+    }
     if (pinAgent) qs.set("pin_agent", pinAgent);
     const tail = qs.toString() ? `?${qs}` : "";
     return `/api/chat/astrology/stream${tail}`;
@@ -467,10 +531,33 @@ export function AstrologiaChatView({
             agent_emoji: s.agent_emoji, task: s.task, response: s.response,
           })) || null,
         }));
+        // Construir metadata según modo:
+        //   - Multi (subjectIds[]): mode="comparison" + lista de ids para
+        //     que el HistoryPanel pueda filtrar conversaciones de
+        //     comparación de N personas específicas.
+        //   - Single: subject_id + subject_name (formato legacy del oráculo).
+        let convMetadata: Record<string, unknown> | undefined;
+        if (isMulti && subjectIds && subjectIds.length >= 2) {
+          convMetadata = {
+            mode: "comparison",
+            subject_ids: subjectIds,
+            n_subjects: subjectIds.length,
+            // Tipo de análisis activo (amoroso/familiar/...). Default
+            // "general" si no viene. El HistoryPanel puede mostrarlo
+            // como sub-badge: "💞 3 personas · amoroso".
+            analysis_type: relationshipType || "general",
+            // Primer subject como "principal" — el HistoryPanel puede
+            // mostrarlo como etiqueta principal en la lista.
+            subject_id: subjectIds[0],
+            subject_name: subjectName || `Comparación · ${subjectIds.length} personas`,
+          };
+        } else if (subjectId) {
+          convMetadata = { subject_id: subjectId, subject_name: subjectName || "" };
+        }
         const body: Record<string, unknown> = {
           messages: payload,
           user_id: userId || "default",
-          metadata: subjectId ? { subject_id: subjectId, subject_name: subjectName || "" } : undefined,
+          metadata: convMetadata,
         };
         if (activeConvId) body.conv_id = activeConvId;
         const res = await fetch(`${getSSEBaseUrl()}/api/conversations/${ASTRO_AGENT_ID}`, {
@@ -481,7 +568,7 @@ export function AstrologiaChatView({
         if (res.ok) { const d = await res.json(); setActiveConvId(d.id); }
       } catch { /* fail silently — el historial es best-effort */ }
     })();
-  }, [isStreaming, messages, activeConvId, subjectId, subjectName, userId]);
+  }, [isStreaming, messages, activeConvId, subjectId, subjectName, userId, isMulti, subjectIds, relationshipType]);
 
   // ── Load conversation ──
   const loadConv = useCallback(async (id: string) => {
@@ -532,8 +619,157 @@ export function AstrologiaChatView({
     savedRef.current = false;
   }, [clearMessages]);
 
+  // Notificar al padre cuando los messages cambian (chat-snapshot). Solo se
+  // emite cuando `isStreaming === false` para evitar 1 callback por token
+  // (cada token muta messages). El padre típicamente lo usa para extraer
+  // el transcript markdown crudo y armar el reporte PDF estructurado.
+  useEffect(() => {
+    if (!onMessagesChange) return;
+    if (isStreaming) return;
+    onMessagesChange(messages);
+  }, [messages, isStreaming, onMessagesChange]);
+
+  // ── Reporte PDF: construye el transcript markdown desde el state local ──
+  // Mismo algoritmo que ComparisonView.getChatTranscriptMarkdown pero
+  // operando sobre `messages` directamente (estado interno de este chat).
+  const buildLocalTranscript = useCallback((): string => {
+    if (messages.length === 0) return "";
+    const blocks: string[] = [];
+    const recent = messages.slice(-6);
+    for (const m of recent) {
+      if (m.role === "user") {
+        const text = (m.content || "").trim();
+        if (text) blocks.push(`**Tu pregunta:** ${text}`);
+        continue;
+      }
+      if (m.agentSteps && m.agentSteps.length > 0) {
+        for (const step of m.agentSteps) {
+          const r = (step.response || "").trim();
+          if (!r) continue;
+          const emoji = step.agent_emoji || "🔮";
+          const name = step.agent_name || step.agent_id || "Agente";
+          blocks.push(`### ${emoji} ${name}\n\n${r}`);
+        }
+      } else if (m.content) {
+        const text = m.content.trim();
+        if (text) blocks.push(text);
+      }
+    }
+    return blocks.join("\n\n---\n\n");
+  }, [messages]);
+
+  // Handler del botón "Reporte PDF". Si hay subjectId activo en modo single,
+  // fetchea su birth_profile y abre el modal. En modo multi, el padre
+  // (ComparisonView) maneja el reporte directamente con compareData.
+  const handleOpenReport = useCallback(async () => {
+    if (isMulti) {
+      // Modo multi: no debería llegar acá porque ComparisonView tiene su
+      // propio botón Reporte. Por seguridad, mostramos un mensaje.
+      return;
+    }
+    if (!subjectId) {
+      // Sin subject activo no podemos armar el reporte (necesitamos los
+      // datos del sujeto para la portada y la sección de perfil natal).
+      return;
+    }
+    if (!buildLocalTranscript()) {
+      // Sin chat aún — el reporte queda vacío de análisis. Igual lo
+      // permitimos: el user puede generar el perfil natal aunque no haya
+      // chateado todavía.
+    }
+    setLoadingReportProfile(true);
+    try {
+      const params = new URLSearchParams({
+        user_id: userId || "default",
+        subject_id: subjectId,
+      });
+      const res = await fetch(
+        `${getSSEBaseUrl()}/api/astrology/birth-profile?${params}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setReportSubject({
+        subject_id: data.subject_id,
+        name: data.name,
+        birth_date: data.birth_date,
+        birth_time: data.birth_time,
+        birth_place: data.birth_place,
+        lat: data.lat,
+        lng: data.lng,
+        tz_str: data.tz_str,
+        relationship: data.relationship,
+        gender: data.gender,
+        interests: data.interests,
+      });
+      setShowReport(true);
+    } catch (e) {
+      console.error("[AstroChat] No se pudo cargar birth-profile para reporte:", e);
+    } finally {
+      setLoadingReportProfile(false);
+    }
+  }, [isMulti, subjectId, userId, buildLocalTranscript]);
+
   const isThinkingGlobal = isStreaming && agentSteps.length === 0;
   const { message: globalCosmicMsg, fade: globalCosmicFade } = useCyclicMessage(COSMIC_MESSAGES, isThinkingGlobal, 2500);
+
+  // ── Agente activo para el panel de memoria ──
+  // Reglas de prioridad:
+  //   1. Si pinAgent está fijado, ese (Carta natal=urania, Comparar=eros).
+  //   2. Si hay agentSteps activos en una respuesta del live pipeline,
+  //      usar el último que está siendo ejecutado.
+  //   3. Si el último mensaje assistant tiene agentSteps, usar el último.
+  //   4. Fallback: "hermes_astro" (el orquestador).
+  // El nombre y emoji vienen del último step encontrado (cualquier modo).
+  const activeAgentInfo = (() => {
+    // Helper para mirar el último step con info.
+    const lastStepFrom = (steps: AgentStep[] | undefined): AgentStep | null => {
+      if (!steps || steps.length === 0) return null;
+      // Preferir el último completado/activo (no pending).
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const s = steps[i];
+        if (s.status === "completed" || s.status === "active") return s;
+      }
+      return steps[steps.length - 1];
+    };
+
+    // 1. pinAgent — el caller explicita el agente.
+    if (pinAgent) {
+      // Si tenemos un step en vivo o histórico para ese agente, agarramos
+      // su display info. Si no, devolvemos solo el id (el panel mostrará
+      // el id raw como nombre).
+      const stepLive = agentSteps?.find((s) => s.agent_id === pinAgent);
+      const stepHist = [...messages]
+        .reverse()
+        .map((m) => m.agentSteps?.find((s) => s.agent_id === pinAgent))
+        .find((s) => !!s);
+      const step = stepLive || stepHist;
+      return {
+        id: pinAgent,
+        name: step?.agent_name,
+        emoji: step?.agent_emoji,
+      };
+    }
+
+    // 2. agentSteps en vivo (durante streaming).
+    const live = lastStepFrom(agentSteps);
+    if (live) {
+      return { id: live.agent_id, name: live.agent_name, emoji: live.agent_emoji };
+    }
+
+    // 3. Último mensaje assistant con steps.
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === "assistant" && m.agentSteps && m.agentSteps.length > 0) {
+        const s = lastStepFrom(m.agentSteps);
+        if (s) {
+          return { id: s.agent_id, name: s.agent_name, emoji: s.agent_emoji };
+        }
+      }
+    }
+
+    // 4. Fallback: Hermes (orquestador).
+    return { id: "hermes_astro", name: "Hermes", emoji: "\u{1F52E}" };
+  })();
 
   const {
     files: uploadedFiles,
@@ -604,9 +840,46 @@ export function AstrologiaChatView({
               <Plus size={15} />
             </button>
           )}
+          {/* Botón Reporte PDF — solo visible en modo single con subjectId
+              activo. En modo multi (ComparisonView) el padre tiene su
+              propio botón Reporte. Si no hay subject_id, no tiene sentido
+              porque el reporte requiere portada con datos del sujeto. */}
+          {!isMulti && subjectId && (
+            <button
+              onClick={handleOpenReport}
+              disabled={loadingReportProfile}
+              className="p-2 rounded-lg text-slate-500 hover:text-amber-300 hover:bg-amber-500/10 transition-colors disabled:opacity-50"
+              title="Generar reporte PDF de esta conversación"
+            >
+              <FileText size={15} />
+            </button>
+          )}
+          {/* Botón Memoria — replica el patrón de ChatView (paloma-os) con
+              estilo astrológico (purple en activo en vez de cyan). El
+              agentId se deriva dinámicamente del `pinAgent` o del último
+              step de la conversación; ver `activeAgentInfo`. */}
+          <button
+            onClick={() => {
+              setShowMemory((v) => !v);
+              // Cerrar History si está abierto para no solapar paneles.
+              if (showHistory) setShowHistory(false);
+            }}
+            className={`p-2 rounded-lg transition-colors ${
+              showMemory
+                ? "bg-amber-500/20 text-amber-300"
+                : "text-slate-500 hover:text-amber-300 hover:bg-amber-500/10"
+            }`}
+            title={`Memoria de ${activeAgentInfo.name || activeAgentInfo.id}`}
+          >
+            <Brain size={15} />
+          </button>
           {!hideHistoryControls && (
             <button
-              onClick={() => setShowHistory((v) => !v)}
+              onClick={() => {
+                setShowHistory((v) => !v);
+                // Cerrar Memory si está abierto para no solapar.
+                if (showMemory) setShowMemory(false);
+              }}
               className={`p-2 rounded-lg transition-colors ${
                 showHistory
                   ? "bg-purple-500/20 text-purple-300"
@@ -643,16 +916,29 @@ export function AstrologiaChatView({
                 <Sparkles size={28} className="text-purple-400 hidden sm:block" />
               </div>
               <p className="text-sm sm:text-base text-white font-bold mb-1 sm:mb-2">
-                {compactEmptyState ? "Pregúntale a la carta" : "Consulta Astrológica"}
+                {isMulti
+                  ? `Análisis de ${subjectIds!.length} personas`
+                  : compactEmptyState
+                  ? "Pregúntale a la carta"
+                  : "Consulta Astrológica"}
               </p>
               <p className="text-xs sm:text-sm text-slate-500 mb-3 sm:mb-6">
-                {compactEmptyState
+                {isMulti
+                  ? "Eros ya tiene cargados los perfiles. Pregunta sobre la dinámica, complementos o tensiones del grupo."
+                  : compactEmptyState
                   ? "Urania conoce tu carta. Pregunta sobre planetas, casas, aspectos o patrones."
                   : "Pregunta lo que quieras; el oráculo conoce tu perfil natal."}
               </p>
 
               <div className="flex flex-wrap justify-center gap-1.5 sm:gap-2">
-                {(compactEmptyState
+                {(isMulti
+                  ? [
+                      { emoji: "\uD83D\uDC95", text: "\u00BFC\u00F3mo se complementan?" },
+                      { emoji: "\u26A1", text: "Zonas de tensi\u00F3n principales" },
+                      { emoji: "\uD83E\uDDEC", text: "Din\u00E1micas que se repiten" },
+                      { emoji: "\uD83C\uDF1F", text: "Superpoderes juntos" },
+                    ]
+                  : compactEmptyState
                   ? [
                       { emoji: "\u2600", text: "\u00BFQu\u00E9 dice mi Sol?" },
                       { emoji: "\u263D", text: "Mi Luna y mis emociones" },
@@ -785,8 +1071,35 @@ export function AstrologiaChatView({
           accentColor="purple"
           filterBySubjectId={subjectId}
           renderItemBadge={(conv) => {
-            const sn = (conv.metadata?.subject_name as string | undefined) || "";
-            const sid = conv.metadata?.subject_id as string | undefined;
+            const md = conv.metadata || {};
+            const mode = md.mode as string | undefined;
+            const sn = (md.subject_name as string | undefined) || "";
+            const sid = md.subject_id as string | undefined;
+            // Modo comparación: badge con icono distinto y conteo de
+            // personas. Si la conv guardó `n_subjects`, lo mostramos;
+            // si no, fallback al subject_name (que ya viene formateado
+            // como "Comparación · N personas").
+            if (mode === "comparison") {
+              const n = (md.n_subjects as number | undefined) || 0;
+              const at = (md.analysis_type as string | undefined) || "general";
+              const typeEmoji: Record<string, string> = {
+                general: "💞",
+                amoroso: "💕",
+                familiar: "❉",
+                amistad: "❀",
+                negocios: "💼",
+                karmico: "🔮",
+              };
+              const emoji = typeEmoji[at] || "💞";
+              const suffix = at !== "general" ? ` · ${at}` : "";
+              return (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-gradient-to-r from-purple-500/15 to-amber-500/15 text-amber-200 border border-amber-500/30 font-bold whitespace-nowrap">
+                  {emoji} {n > 0 ? `${n} personas` : sn || "Comparación"}
+                  {suffix && <span className="text-purple-300/80 font-normal">{suffix}</span>}
+                </span>
+              );
+            }
+            // Modo single: badge con emoji según relationship (self vs other).
             if (!sn) return null;
             const emoji = sid === "self" ? "✦" : "○";
             return (
@@ -794,6 +1107,48 @@ export function AstrologiaChatView({
                 {emoji} {sn}
               </span>
             );
+          }}
+        />
+      )}
+
+      {/* Memory panel — overlay del agente activo (dinámico). Reutiliza
+          el endpoint /api/memory/{agent_id} y el hook useMemory, igual que
+          el chat principal cerebro_central. El agentId cambia si el usuario
+          está en multi-agente (Hermes orquesta varios) — se muestra el
+          último que respondió, lo que coincide con la información más
+          relevante en ese momento. */}
+      {showMemory && (
+        <AstroMemoryPanel
+          agentId={activeAgentInfo.id}
+          agentName={activeAgentInfo.name}
+          agentEmoji={activeAgentInfo.emoji}
+          userId={userId}
+          onClose={() => setShowMemory(false)}
+        />
+      )}
+
+      {/* Reporte PDF — modal fullscreen con el reporte print-ready.
+          Solo en modo single: el reporte muestra portada con el subject +
+          su perfil natal + análisis del chat (markdown estructurado con
+          tablas, headers, listas). El user puede imprimir/PDF o descargar
+          PNG. */}
+      {showReport && reportSubject && (
+        <AstrologyReport
+          subjects={[reportSubject]}
+          chatTranscript={buildLocalTranscript()}
+          titleOverride={
+            pinAgent === "urania"
+              ? `Carta natal de ${reportSubject.name}`
+              : `Lectura de ${reportSubject.name}`
+          }
+          subtitleOverride={
+            pinAgent === "urania"
+              ? "Análisis profundo de la carta natal con interpretación de Urania."
+              : "Conversación con el oráculo de PalomaOS."
+          }
+          onClose={() => {
+            setShowReport(false);
+            setReportSubject(null);
           }}
         />
       )}

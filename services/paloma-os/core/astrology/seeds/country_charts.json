@@ -1,0 +1,241 @@
+{
+  "_meta": {
+    "version": "1.0",
+    "description": "Cartas natales de países (independencia/fundación). Para mundano/Gaia.",
+    "source_notes": "Datos de Campion (Book of World Horoscopes) y Astrodatabank donde disponible. Algunas fechas tienen variantes; usamos la más aceptada académicamente."
+  },
+  "colombia": {
+    "name": "Colombia",
+    "event": "Independencia (Grito de Independencia)",
+    "date": "1810-07-20",
+    "time": "13:30",
+    "city": "Bogotá",
+    "lat": 4.711,
+    "lng": -74.072,
+    "tz_str": "America/Bogota",
+    "source": "Campion - Book of World Horoscopes",
+    "notes": "Carta del Grito de Independencia. Algunas fuentes prefieren la firma del acta (16:00). Validar antes de uso ceremonial."
+  },
+  "colombia_constitution_1991": {
+    "name": "Colombia (Constitución 1991)",
+    "event": "Promulgación Constitución Política",
+    "date": "1991-07-04",
+    "time": "16:00",
+    "city": "Bogotá",
+    "lat": 4.711,
+    "lng": -74.072,
+    "tz_str": "America/Bogota",
+    "source": "Hora estimada — verificar con Gaceta del Congreso"
+  },
+  "usa": {
+    "name": "USA (Sibly)",
+    "event": "Independencia",
+    "date": "1776-07-04",
+    "time": "17:10",
+    "city": "Philadelphia",
+    "lat": 39.9526,
+    "lng": -75.1652,
+    "tz_str": "America/New_York",
+    "source": "Sibly chart (la más usada en astrología americana)",
+    "notes": "Hay variantes: Gemini Rising (vs Sagittarius Rising). Usamos Sibly por consenso académico."
+  },
+  "mexico": {
+    "name": "México",
+    "event": "Independencia (Grito de Dolores)",
+    "date": "1810-09-16",
+    "time": "06:00",
+    "city": "Dolores Hidalgo",
+    "lat": 21.158,
+    "lng": -100.93,
+    "tz_str": "America/Mexico_City",
+    "source": "Campion"
+  },
+  "argentina": {
+    "name": "Argentina",
+    "event": "Declaración de Independencia",
+    "date": "1816-07-09",
+    "time": "12:00",
+    "city": "San Miguel de Tucumán",
+    "lat": -26.808,
+    "lng": -65.218,
+    "tz_str": "America/Argentina/Tucuman",
+    "source": "Campion"
+  },
+  "brasil": {
+    "name": "Brasil",
+    "event": "Independencia (Grito de Ipiranga)",
+    "date": "1822-09-07",
+    "time": "16:08",
+    "city": "São Paulo",
+    "lat": -23.55,
+    "lng": -46.633,
+    "tz_str": "America/Sao_Paulo",
+    "source": "Campion"
+  },
+  "chile": {
+    "name": "Chile",
+    "event": "Primera Junta Nacional de Gobierno",
+    "date": "1810-09-18",
+    "time": "12:00",
+    "city": "Santiago",
+    "lat": -33.45,
+    "lng": -70.667,
+    "tz_str": "America/Santiago",
+    "source": "Campion"
+  },
+  "peru": {
+    "name": "Perú",
+    "event": "Declaración Independencia",
+    "date": "1821-07-28",
+    "time": "12:00",
+    "city": "Lima",
+    "lat": -12.046,
+    "lng": -77.043,
+    "tz_str": "America/Lima",
+    "source": "Campion"
+  },
+  "venezuela": {
+    "name": "Venezuela",
+    "event": "Declaración Independencia",
+    "date": "1811-07-05",
+    "time": "12:00",
+    "city": "Caracas",
+    "lat": 10.49,
+    "lng": -66.879,
+    "tz_str": "America/Caracas",
+    "source": "Campion"
+  },
+  "ecuador": {
+    "name": "Ecuador",
+    "event": "Independencia de Quito",
+    "date": "1822-05-24",
+    "time": "12:00",
+    "city": "Quito",
+    "lat": -0.18,
+    "lng": -78.467,
+    "tz_str": "America/Guayaquil",
+    "source": "Batalla de Pichincha"
+  },
+  "spain": {
+    "name": "España",
+    "event": "Proclamación Rey Felipe VI",
+    "date": "1978-12-29",
+    "time": "00:00",
+    "city": "Madrid",
+    "lat": 40.4168,
+    "lng": -3.7038,
+    "tz_str": "Europe/Madrid",
+    "source": "Constitución 1978",
+    "notes": "Para España moderna usar fecha de Constitución 1978-12-29."
+  },
+  "uk": {
+    "name": "United Kingdom",
+    "event": "Acta de Unión (UK actual)",
+    "date": "1801-01-01",
+    "time": "00:00",
+    "city": "London",
+    "lat": 51.5074,
+    "lng": -0.1278,
+    "tz_str": "Europe/London",
+    "source": "Campion - Acts of Union 1800"
+  },
+  "france": {
+    "name": "France (V Republic)",
+    "event": "Promulgación V República",
+    "date": "1958-10-05",
+    "time": "00:00",
+    "city": "Paris",
+    "lat": 48.8566,
+    "lng": 2.3522,
+    "tz_str": "Europe/Paris",
+    "source": "Campion"
+  },
+  "germany_unification": {
+    "name": "Alemania (Reunificación)",
+    "event": "Reunificación alemana",
+    "date": "1990-10-03",
+    "time": "00:00",
+    "city": "Berlin",
+    "lat": 52.52,
+    "lng": 13.405,
+    "tz_str": "Europe/Berlin",
+    "source": "Campion"
+  },
+  "russia_federation": {
+    "name": "Federación Rusa",
+    "event": "Disolución URSS / Federación Rusa",
+    "date": "1991-12-25",
+    "time": "19:35",
+    "city": "Moscow",
+    "lat": 55.7558,
+    "lng": 37.6173,
+    "tz_str": "Europe/Moscow",
+    "source": "Campion"
+  },
+  "china_prc": {
+    "name": "República Popular China",
+    "event": "Proclamación RPC",
+    "date": "1949-10-01",
+    "time": "15:00",
+    "city": "Beijing",
+    "lat": 39.9042,
+    "lng": 116.4074,
+    "tz_str": "Asia/Shanghai",
+    "source": "Campion"
+  },
+  "japan": {
+    "name": "Japón (postguerra)",
+    "event": "Constitución postguerra",
+    "date": "1947-05-03",
+    "time": "00:00",
+    "city": "Tokyo",
+    "lat": 35.6762,
+    "lng": 139.6503,
+    "tz_str": "Asia/Tokyo",
+    "source": "Campion"
+  },
+  "israel": {
+    "name": "Israel",
+    "event": "Declaración Estado de Israel",
+    "date": "1948-05-14",
+    "time": "16:00",
+    "city": "Tel Aviv",
+    "lat": 32.0853,
+    "lng": 34.7818,
+    "tz_str": "Asia/Tel_Aviv",
+    "source": "Campion"
+  },
+  "india": {
+    "name": "India",
+    "event": "Independencia",
+    "date": "1947-08-15",
+    "time": "00:00",
+    "city": "New Delhi",
+    "lat": 28.6139,
+    "lng": 77.209,
+    "tz_str": "Asia/Kolkata",
+    "source": "Campion"
+  },
+  "south_africa": {
+    "name": "South Africa (post-apartheid)",
+    "event": "Nueva Constitución democrática",
+    "date": "1994-04-27",
+    "time": "00:00",
+    "city": "Pretoria",
+    "lat": -25.7479,
+    "lng": 28.2293,
+    "tz_str": "Africa/Johannesburg",
+    "source": "Campion"
+  },
+  "european_union": {
+    "name": "European Union",
+    "event": "Tratado de Maastricht",
+    "date": "1993-11-01",
+    "time": "00:00",
+    "city": "Brussels",
+    "lat": 50.8503,
+    "lng": 4.3517,
+    "tz_str": "Europe/Brussels",
+    "source": "Campion"
+  }
+}

@@ -103,11 +103,11 @@ export function SubjectSwitcher({
           <MoreVertical size={13} />
         </button>
         {quickMenu && (
-          <div className="absolute top-full mt-1 right-0 w-40 bg-[#0f1729] border border-purple-500/20 rounded-xl shadow-xl z-40 overflow-hidden">
+          <div className="absolute top-full mt-1 right-0 w-40 bg-white dark:bg-[#0f1729] border border-purple-300/40 dark:border-purple-500/20 rounded-xl shadow-2xl z-[70] overflow-hidden">
             {onEdit && (
               <button
                 onClick={() => { onEdit(active.subject_id); setQuickMenu(false); }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-300 hover:text-purple-200 hover:bg-purple-500/10 transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-700 dark:text-slate-300 hover:text-purple-700 dark:hover:text-purple-200 hover:bg-purple-500/10 transition-colors"
               >
                 <Edit3 size={11} /> Editar
               </button>
@@ -115,7 +115,7 @@ export function SubjectSwitcher({
             {onDelete && canDelete(active.subject_id) && (
               <button
                 onClick={() => { onDelete(active.subject_id); setQuickMenu(false); }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-300 hover:text-red-300 hover:bg-red-500/10 transition-colors"
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs text-slate-700 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-300 hover:bg-red-500/10 transition-colors"
               >
                 <Trash2 size={11} /> Eliminar
               </button>
@@ -125,9 +125,9 @@ export function SubjectSwitcher({
       </div>
 
       {open && (
-        <div className="absolute top-full mt-2 left-0 w-72 max-w-[90vw] bg-[#0f1729] border border-purple-500/20 rounded-2xl shadow-xl z-40 overflow-hidden">
-          <div className="px-3 py-2 border-b border-purple-500/10">
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-purple-300/70">
+        <div className="absolute top-full mt-2 left-0 w-72 max-w-[90vw] bg-white dark:bg-[#0f1729] border border-purple-300/40 dark:border-purple-500/20 rounded-2xl shadow-2xl z-[70] overflow-hidden">
+          <div className="px-3 py-2 border-b border-purple-200/60 dark:border-purple-500/10">
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-purple-700 dark:text-purple-300/70">
               Personas en análisis ({subjects.length})
             </p>
           </div>
@@ -139,7 +139,7 @@ export function SubjectSwitcher({
                 <div
                   key={s.subject_id}
                   className={`group flex items-center gap-2 px-3 py-2 transition-colors ${
-                    isActive ? "bg-purple-500/10" : "hover:bg-purple-500/5"
+                    isActive ? "bg-purple-100 dark:bg-purple-500/10" : "hover:bg-purple-50 dark:hover:bg-purple-500/5"
                   }`}
                 >
                   <button
@@ -149,12 +149,12 @@ export function SubjectSwitcher({
                     }}
                     className="flex-1 min-w-0 flex items-center gap-2 text-left"
                   >
-                    <span className="text-amber-300 text-xs shrink-0">
+                    <span className="text-amber-600 dark:text-amber-300 text-xs shrink-0">
                       {RELATION_EMOJI[s.relationship || "other"] || "○"}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-bold text-white truncate">{s.name}</p>
-                      <p className="text-[10px] text-slate-500 truncate">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{s.name}</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-500 truncate">
                         {RELATION_LABELS[s.relationship || "other"] || "Persona"} · {s.birth_date}
                       </p>
                     </div>

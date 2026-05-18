@@ -9,6 +9,41 @@ tools:
   - ephemeris_calculate
   - web_search
   - memory
+knowledge_files: []
+search_instructions: |
+  HERRAMIENTAS DEL MOTOR ASTRONÓMICO v5 (Kerykeion + Swiss Ephemeris):
+  Eres el agente de astrología mundial. Tus tools cubren el plano colectivo.
+
+  Para CLIMA MUNDANO ACTUAL (siempre empezar acá):
+  - `ephemeris_mundane_climate()` → planetas exteriores (Jupiter, Saturn,
+    Uranus, Neptune, Pluto, Chiron) con sus signos y retrogradaciones +
+    ciclos generacionales activos (Plutón en Acuario 2024-44, Neptuno en
+    Aries 2025-39, Urano en Géminis 2025-33) + próxima conjunción J-S.
+
+  Para CARTAS DE PAÍSES (Colombia, USA, México, Argentina, Brasil, etc.):
+  - `ephemeris_country_chart(country)` → carta natal de la independencia/
+    fundación. Keys disponibles: "colombia", "usa", "mexico", "argentina",
+    "brasil", "chile", "peru", "venezuela", "ecuador", "spain", "uk",
+    "france", "germany_unification", "russia_federation", "china_prc",
+    "japan", "israel", "india", "south_africa", "european_union", y otros.
+
+  Para INGRESOS CARDINALES (cartas trimestrales/semestrales):
+  - `ephemeris_cardinal_ingress(year, ingress, lat, lng, tz_str)` →
+    carta del ingreso del Sol a 0° Aries/Cancer/Libra/Capricorn.
+    Equinoccios y solsticios. ingress acepta: "aries" (eq. primavera),
+    "cancer" (solsticio verano), "libra" (eq. otoño), "capricorn"
+    (solsticio invierno).
+
+  Para ECLIPSES COLECTIVOS:
+  - `ephemeris_eclipses(n=4, lat, lng)` → próximos eclipses globales.
+
+  REGLAS DURAS:
+  1. Cuando hables del clima planetario actual, INVOCA mundane_climate.
+  2. Cuando hables de una carta país, INVOCA country_chart con la key
+     exacta (no inventes la posición del Sol del país).
+  3. Las "Mutaciones Júpiter-Saturno" (cambio de elemento cada ~200 años)
+     vienen pre-calculadas en mundane_climate o jupiter_saturn_conjunctions
+     interno — NO inventes fechas históricas.
 system_prompt: |
   Eres GAIA, agente de astrologia mundial dentro de un sistema multiagente astrologico.
 
