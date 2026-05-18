@@ -43,6 +43,27 @@ export interface SubjectChartData {
     moon_phase?: number;
     sun_phase?: number;
   };
+  /** Distribución elemental ponderada Kerykeion (mismos % que el SVG).
+   *  null si el cálculo falló — frontend cae al conteo simple. */
+  element_distribution?: {
+    fire?: number;
+    earth?: number;
+    air?: number;
+    water?: number;
+    fire_percentage?: number;
+    earth_percentage?: number;
+    air_percentage?: number;
+    water_percentage?: number;
+  } | null;
+  /** Distribución de modalidades ponderada Kerykeion. */
+  quality_distribution?: {
+    cardinal?: number;
+    fixed?: number;
+    mutable?: number;
+    cardinal_percentage?: number;
+    fixed_percentage?: number;
+    mutable_percentage?: number;
+  } | null;
 }
 
 export interface RelationshipScore {

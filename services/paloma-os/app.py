@@ -1622,34 +1622,66 @@ REGLAS:
 - Cita los aspectos POR NOMBRE como aparecen en el listado, no inventes nuevos.
 """
 
-    # 4) Llamada al LLM. Eros usa deepseek por default (~2-4s).
+    # 4) Llamada al LLM con RETRY (Eros a veces devuelve vacío bajo carga).
     #    Usamos response_format=json_object (DeepSeek-compatible) para
-    #    forzar JSON válido y evitar "Expecting value char 0" cuando el
-    #    modelo a veces devolvía explicaciones en prosa o respuesta vacía.
-    try:
-        from core.llm_router import get_client_for_agent
-        client, model = get_client_for_agent("eros")
-        # Intentamos con response_format=json_object primero. Si el provider
-        # no lo soporta (anthropic API legacy, etc.), caemos al modo libre.
+    #    forzar JSON válido. Si el primer intento falla, retry con prompt
+    #    más estricto + sistema reforzando JSON. Máximo 2 intentos para no
+    #    explotar latencia.
+    from core.llm_router import get_client_for_agent
+    import asyncio as _asyncio
+    client, model = get_client_for_agent("eros")
+
+    async def _attempt(extra_system: str | None = None) -> str:
+        """Una llamada al LLM. Devuelve raw content (puede ser ''). No raise."""
+        msgs = []
+        if extra_system:
+            msgs.append({"role": "system", "content": extra_system})
+        msgs.append({"role": "user", "content": prompt})
         try:
-            resp = await client.chat.completions.create(
+            r = await client.chat.completions.create(
                 model=model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=msgs,
                 temperature=0.3,
                 max_tokens=800,
                 response_format={"type": "json_object"},
             )
         except Exception as fmt_err:
             logger.info(
-                f"[Astro/affinity-area] response_format=json_object no soportado por {model}: {fmt_err}. Retry sin format."
+                f"[Astro/affinity-area] response_format=json_object falló: {fmt_err}. Retry sin format."
             )
-            resp = await client.chat.completions.create(
+            r = await client.chat.completions.create(
                 model=model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=msgs,
                 temperature=0.3,
                 max_tokens=800,
             )
-        raw = (resp.choices[0].message.content or "").strip()
+        return (r.choices[0].message.content or "").strip()
+
+    try:
+        raw = ""
+        last_err: str | None = None
+        for attempt_idx in range(2):
+            extra_sys = None
+            if attempt_idx == 1:
+                # Segundo intento — recordatorio fuerte de que la salida debe
+                # ser SOLO JSON válido, nada más. Ayuda cuando el primer intento
+                # devolvió texto en prosa.
+                extra_sys = (
+                    "Eres un servicio que devuelve ÚNICAMENTE JSON. No agregas "
+                    "preámbulo, no usas markdown, no usas code fences. Tu salida "
+                    'arranca con "{" y termina con "}". Sin excepciones.'
+                )
+            try:
+                raw = await _attempt(extra_system=extra_sys)
+            except Exception as call_err:  # noqa: BLE001
+                last_err = str(call_err)
+                logger.warning(f"[Astro/affinity-area] intento {attempt_idx+1} crash: {call_err}")
+                raw = ""
+            if raw:
+                break
+            logger.info(f"[Astro/affinity-area] intento {attempt_idx+1} devolvió vacío. Retry…")
+            await _asyncio.sleep(0.6)
+
         logger.info(f"[Astro/affinity-area] area={area} model={model} raw_len={len(raw)} preview={raw[:120]!r}")
 
         if not raw:
@@ -1791,11 +1823,26 @@ async def api_natal_insights(req: dict):
     # sin tener que hacer una segunda llamada.
     chart = _safe("chart", lambda: subject_to_dict(subject, include_minor_points=False))
 
+    # Distribución oficial Kerykeion (elementos + modalidades ponderados).
+    # El SVG de la carta natal usa esta misma data — exponerla acá hace
+    # que las cards del frontend muestren EXACTAMENTE los mismos % que el
+    # gráfico. Sin esto, el frontend hacía cuenta simple (1 planeta = 1)
+    # y los % no coincidían con los del SVG ponderado.
+    def _distribution():
+        from core.astrology.engine import natal_chart_data
+        cd = natal_chart_data(subject)
+        return {
+            "element_distribution": cd.get("element_distribution") or {},
+            "quality_distribution": cd.get("quality_distribution") or {},
+        }
+    distribution = _safe("distribution", _distribution)
+
     return JSONResponse(content={
         "user_id": user_id,
         "subject_id": profile.get("subject_id"),
         "subject_name": profile.get("name"),
         "chart": chart,
+        "distribution": distribution,
         "patterns": _safe("patterns", lambda: detect_patterns(subject)),
         "traditional": _safe("traditional", lambda: analyze_traditional(subject)),
         "arabic_parts": _safe("arabic_parts", lambda: calculate_parts(subject)),

@@ -495,8 +495,20 @@ export function AstrologiaChatView({
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const userScrolledRef = useRef(false);
   const savedRef = useRef(false);
+
+  // Autogrow del textarea: ajusta altura al contenido en tiempo real con
+  // un tope (max-h-40 ≈ 160px). Sin esto, rows={1} muestra una sola línea
+  // aunque el texto tenga 5 — solo se ve la última.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const next = Math.min(el.scrollHeight, 160);
+    el.style.height = `${Math.max(next, 44)}px`;
+  }, [inputText]);
 
   // Construimos el endpoint con los query params persistentes.
   // - Modo multi (subjectIds[]): manda `?subject_ids=csv` y omite subject_id
@@ -1070,14 +1082,15 @@ export function AstrologiaChatView({
               canAttachMore={canAttachMore}
             />
             <textarea
+              ref={textareaRef}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               placeholder={inputPlaceholder || "Pregunta sobre tu carta natal, tránsitos, compatibilidad…"}
               rows={1}
-              className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-purple-500/50 resize-none max-h-32"
-              style={{ minHeight: "44px" }}
+              className="flex-1 bg-[#080E1A] border border-[#1e3054] rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-purple-500/50 resize-none leading-snug"
+              style={{ minHeight: "44px", maxHeight: "160px" }}
             />
             <button
               onClick={handleSend}

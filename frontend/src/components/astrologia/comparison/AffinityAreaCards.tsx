@@ -352,98 +352,94 @@ function AreaCell({
 
   return (
     <div
-      className={`rounded-xl border ${styles.border} ${styles.bg} p-3 flex flex-col gap-2`}
+      className={`rounded-2xl border-2 ${styles.border} ${styles.bg} p-4 flex flex-col gap-3`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className={`flex items-center gap-1.5 ${styles.text}`}>
-            {meta.icon}
-            <p className="text-sm font-bold text-white">{meta.label}</p>
-          </div>
-          <p className="text-[10px] text-slate-500 mt-0.5">{meta.short}</p>
+      {/* ESTRELLAS — el elemento visual MÁS GRANDE de la card */}
+      {state.kind === "ready" && (
+        <div className="flex items-center justify-center pt-1 pb-2">
+          <BigStarRow rating={state.data.rating} starClass={styles.star} />
         </div>
-        {state.kind === "ready" && (
-          <StarRow rating={state.data.rating} starClass={styles.star} />
-        )}
-      </div>
+      )}
 
       {state.kind === "loading" && (
-        <div className="flex items-center gap-2 py-1">
-          <Loader2 size={12} className={`${styles.text} animate-spin`} />
+        <div className="flex flex-col items-center justify-center py-4 gap-2">
+          <Loader2 size={24} className={`${styles.text} animate-spin`} />
           <p className="text-[11px] text-slate-400">Eros está leyendo…</p>
         </div>
       )}
 
-      {state.kind === "ready" && (
-        <>
-          <p className="text-[12px] text-slate-200 leading-relaxed">{state.data.summary}</p>
-          {state.data.key_aspects.length > 0 && (
-            <ul className="space-y-0.5">
-              {state.data.key_aspects.slice(0, 2).map((k, i) => (
-                <li
-                  key={i}
-                  className={`text-[10px] text-slate-500 flex items-baseline gap-1`}
-                >
-                  <span className={styles.text}>·</span>
-                  <span>{k}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex items-center gap-2 mt-1">
-            {onAskAgent && (
-              <button
-                onClick={handleAsk}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-bold ${styles.text} bg-white/[0.03] hover:bg-white/[0.07] transition-colors`}
-              >
-                <Sparkles size={9} />
-                Profundizar
-              </button>
-            )}
-            <button
-              onClick={onRetry}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold text-slate-400 hover:text-slate-200 bg-white/[0.03] hover:bg-white/[0.07] transition-colors"
-              title="Re-evaluar"
-            >
-              <RefreshCw size={9} />
-            </button>
-          </div>
-        </>
+      {state.kind === "error" && (
+        <div className="flex flex-col items-center gap-1.5 py-3">
+          <AlertCircle size={20} className="text-rose-300" />
+          <p className="text-[11px] text-rose-200 text-center">
+            No se pudo: {state.message}
+          </p>
+        </div>
       )}
 
-      {state.kind === "error" && (
-        <div className="flex items-start gap-2 py-1">
-          <AlertCircle size={12} className="text-rose-300 shrink-0 mt-0.5" />
-          <div className="flex-1 min-w-0">
-            <p className="text-[11px] text-rose-200">No se pudo: {state.message}</p>
-            <button
-              onClick={onRetry}
-              className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-rose-300 hover:text-rose-100"
-            >
-              <RefreshCw size={9} /> Reintentar
-            </button>
-          </div>
+      {/* TÍTULO — segundo nivel jerárquico */}
+      <div className="text-center">
+        <div className={`flex items-center justify-center gap-1.5 ${styles.text}`}>
+          {meta.icon}
+          <h4 className="text-base font-bold text-white">{meta.label}</h4>
         </div>
+        <p className="text-[10px] text-slate-500 mt-0.5">{meta.short}</p>
+      </div>
+
+      {/* DESCRIPCIÓN — la explicación */}
+      {state.kind === "ready" && (
+        <p className="text-[12px] text-slate-200 leading-relaxed text-center px-1">
+          {state.data.summary}
+        </p>
+      )}
+
+      {/* BOTÓN PROFUNDIZAR — grande, destacado */}
+      {state.kind === "ready" && onAskAgent && (
+        <button
+          onClick={handleAsk}
+          className={`mt-1 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-gradient-to-r ${
+            meta.color === "amber" ? "from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400" :
+            meta.color === "rose" ? "from-rose-500 to-pink-500 hover:from-rose-400 hover:to-pink-400" :
+            meta.color === "cyan" ? "from-cyan-500 to-sky-500 hover:from-cyan-400 hover:to-sky-400" :
+            meta.color === "pink" ? "from-pink-500 to-rose-500 hover:from-pink-400 hover:to-rose-400" :
+            meta.color === "emerald" ? "from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400" :
+            meta.color === "stone" ? "from-stone-500 to-slate-500 hover:from-stone-400 hover:to-slate-400" :
+            "from-violet-500 to-purple-500 hover:from-violet-400 hover:to-purple-400"
+          } transition-colors shadow-lg shadow-black/20`}
+        >
+          <Sparkles size={14} />
+          Profundizar con Eros
+        </button>
+      )}
+
+      {/* Botón retry — pequeño y secundario */}
+      {(state.kind === "ready" || state.kind === "error") && (
+        <button
+          onClick={onRetry}
+          className="self-center inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold text-slate-400 hover:text-slate-200 transition-colors"
+          title="Re-evaluar con Eros"
+        >
+          <RefreshCw size={10} />
+          Re-evaluar
+        </button>
       )}
     </div>
   );
 }
 
-function StarRow({ rating, starClass }: { rating: number; starClass: string }) {
+function BigStarRow({ rating, starClass }: { rating: number; starClass: string }) {
   const safe = Math.max(0, Math.min(5, Math.round(rating)));
   return (
-    <div
-      className="flex items-center gap-0.5 shrink-0"
-      aria-label={`${safe} de 5 estrellas`}
-    >
+    <div className="flex items-center gap-1" aria-label={`${safe} de 5 estrellas`}>
       {[1, 2, 3, 4, 5].map((i) => (
         <Star
           key={i}
-          size={11}
-          className={i <= safe ? starClass : "text-slate-700"}
+          size={28}
+          className={i <= safe ? starClass : "text-slate-700/50"}
           strokeWidth={1.5}
         />
       ))}
     </div>
   );
 }
+

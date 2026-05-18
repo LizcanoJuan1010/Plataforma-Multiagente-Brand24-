@@ -388,8 +388,23 @@ function ElementBalanceRow({
     }
     return c;
   }, [subject]);
-  const total = counts.fire + counts.earth + counts.air + counts.water;
-  const dominant = (Object.entries(counts) as Array<[keyof typeof counts, number]>).reduce(
+  const fallbackTotal = counts.fire + counts.earth + counts.air + counts.water;
+  // Preferimos % ponderados de Kerykeion (mismos que el SVG).
+  const ed = subject.element_distribution;
+  const hasOfficial = !!(
+    ed &&
+    (ed.fire_percentage !== undefined ||
+      ed.earth_percentage !== undefined ||
+      ed.air_percentage !== undefined ||
+      ed.water_percentage !== undefined)
+  );
+  const pctByEl = {
+    fire: hasOfficial ? Math.round(ed!.fire_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.fire / fallbackTotal) * 100) : 0,
+    earth: hasOfficial ? Math.round(ed!.earth_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.earth / fallbackTotal) * 100) : 0,
+    air: hasOfficial ? Math.round(ed!.air_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.air / fallbackTotal) * 100) : 0,
+    water: hasOfficial ? Math.round(ed!.water_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.water / fallbackTotal) * 100) : 0,
+  };
+  const dominant = (Object.entries(pctByEl) as Array<[keyof typeof counts, number]>).reduce(
     (acc, [k, v]) => (v > acc[1] ? [k, v] : acc),
     ["fire", 0] as [keyof typeof counts, number]
   )[0];
@@ -408,7 +423,7 @@ function ElementBalanceRow({
       <div className="grid grid-cols-4 gap-2">
         {(Object.keys(counts) as Array<keyof typeof counts>).map((k) => {
           const meta = ELEMENT_META[k];
-          const pct = total > 0 ? Math.round((counts[k] / total) * 100) : 0;
+          const pct = pctByEl[k];
           return (
             <button
               key={k}
@@ -416,7 +431,7 @@ function ElementBalanceRow({
                 onAskAgent
                   ? () =>
                       onAskAgent(
-                        `${subject.name} tiene ${counts[k]} planetas en ${meta.label.toLowerCase()} (${pct}%). ¿Qué dice esto sobre su forma de moverse en el mundo?`
+                        `${subject.name} tiene ${pct}% de ${meta.label.toLowerCase()} (${counts[k]} planetas). ¿Qué dice esto sobre su forma de moverse en el mundo?`
                       )
                   : undefined
               }
@@ -430,9 +445,9 @@ function ElementBalanceRow({
                 </span>
               </div>
               <p className="text-lg font-black text-white leading-tight mt-0.5">
-                {counts[k]}
+                {pct}%
               </p>
-              <p className="text-[9px] text-slate-500">{pct}%</p>
+              <p className="text-[9px] text-slate-500">{counts[k]} planetas</p>
               <div className="h-1 rounded-full bg-slate-800/60 overflow-hidden mt-1">
                 <motion.div
                   initial={{ width: 0 }}
@@ -469,8 +484,20 @@ function ModalityBalanceRow({
     }
     return c;
   }, [subject]);
-  const total = counts.cardinal + counts.fixed + counts.mutable;
-  const dominant = (Object.entries(counts) as Array<[keyof typeof counts, number]>).reduce(
+  const fallbackTotal = counts.cardinal + counts.fixed + counts.mutable;
+  const qd = subject.quality_distribution;
+  const hasOfficial = !!(
+    qd &&
+    (qd.cardinal_percentage !== undefined ||
+      qd.fixed_percentage !== undefined ||
+      qd.mutable_percentage !== undefined)
+  );
+  const pctByMode = {
+    cardinal: hasOfficial ? Math.round(qd!.cardinal_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.cardinal / fallbackTotal) * 100) : 0,
+    fixed: hasOfficial ? Math.round(qd!.fixed_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.fixed / fallbackTotal) * 100) : 0,
+    mutable: hasOfficial ? Math.round(qd!.mutable_percentage || 0) : fallbackTotal > 0 ? Math.round((counts.mutable / fallbackTotal) * 100) : 0,
+  };
+  const dominant = (Object.entries(pctByMode) as Array<[keyof typeof counts, number]>).reduce(
     (acc, [k, v]) => (v > acc[1] ? [k, v] : acc),
     ["cardinal", 0] as [keyof typeof counts, number]
   )[0];
@@ -489,7 +516,7 @@ function ModalityBalanceRow({
       <div className="grid grid-cols-3 gap-2">
         {(Object.keys(counts) as Array<keyof typeof counts>).map((k) => {
           const meta = MODALITY_META[k];
-          const pct = total > 0 ? Math.round((counts[k] / total) * 100) : 0;
+          const pct = pctByMode[k];
           return (
             <button
               key={k}
@@ -497,7 +524,7 @@ function ModalityBalanceRow({
                 onAskAgent
                   ? () =>
                       onAskAgent(
-                        `${subject.name} tiene ${counts[k]} planetas en signos ${meta.label.toLowerCase()}s (${pct}%). ¿Qué implica para su forma de moverse?`
+                        `${subject.name} tiene ${pct}% en signos ${meta.label.toLowerCase()}s (${counts[k]} planetas). ¿Qué implica para su forma de moverse?`
                       )
                   : undefined
               }
@@ -508,7 +535,7 @@ function ModalityBalanceRow({
                 {meta.label}
               </p>
               <p className="text-base font-black text-white leading-tight mt-0.5">
-                {counts[k]} <span className="text-[10px] text-slate-500 font-normal">({pct}%)</span>
+                {pct}% <span className="text-[10px] text-slate-500 font-normal">({counts[k]})</span>
               </p>
               <p className="text-[9px] text-slate-500 leading-tight mt-0.5">
                 {meta.lay}

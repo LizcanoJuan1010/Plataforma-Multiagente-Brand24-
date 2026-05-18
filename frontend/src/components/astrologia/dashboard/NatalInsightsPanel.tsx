@@ -214,8 +214,16 @@ export function NatalInsightsPanel({
           <SectionLabel>Lo esencial — lenguaje cotidiano</SectionLabel>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
             <BigThreeCard chart={data.chart} onAsk={onAskAgent} />
-            <ElementBalanceCard chart={data.chart} onAsk={onAskAgent} />
-            <ModalityBalanceCard chart={data.chart} onAsk={onAskAgent} />
+            <ElementBalanceCard
+              chart={data.chart}
+              distribution={data.distribution?.element_distribution}
+              onAsk={onAskAgent}
+            />
+            <ModalityBalanceCard
+              chart={data.chart}
+              distribution={data.distribution?.quality_distribution}
+              onAsk={onAskAgent}
+            />
             <HemisphereCard chart={data.chart} onAsk={onAskAgent} />
           </div>
         </>
@@ -415,11 +423,17 @@ function BigThreeRow({
 
 function ElementBalanceCard({
   chart,
+  distribution,
   onAsk,
 }: {
   chart: NatalChartSnapshot;
+  // Distribución ponderada de Kerykeion (cuando backend la provee). Si
+  // viene, usamos esos % — coinciden con el SVG. Si no, fallback al
+  // conteo simple de planetas (legacy).
+  distribution?: import("./dashboardTypes").ElementDistribution;
   onAsk?: (prompt: string) => void;
 }) {
+  // Fallback: conteo simple de planetas si backend no provee distribution.
   const counts = { fire: 0, earth: 0, air: 0, water: 0 };
   const missing: string[] = [];
   for (const k of MAIN_PLANETS) {
@@ -432,7 +446,43 @@ function ElementBalanceCard({
     const el = SIGN_TO_ELEMENT[s];
     if (el) counts[el]++;
   }
-  const total = counts.fire + counts.earth + counts.air + counts.water;
+  const fallbackTotal = counts.fire + counts.earth + counts.air + counts.water;
+
+  // Si tenemos distribución oficial (ponderada Kerykeion), la priorizamos.
+  // Coincide con el SVG de la carta natal.
+  const hasOfficial = !!(
+    distribution &&
+    (distribution.fire_percentage !== undefined ||
+      distribution.earth_percentage !== undefined ||
+      distribution.air_percentage !== undefined ||
+      distribution.water_percentage !== undefined)
+  );
+
+  const pct = {
+    fire: hasOfficial
+      ? Math.round(distribution!.fire_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.fire / fallbackTotal) * 100)
+      : 0,
+    earth: hasOfficial
+      ? Math.round(distribution!.earth_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.earth / fallbackTotal) * 100)
+      : 0,
+    air: hasOfficial
+      ? Math.round(distribution!.air_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.air / fallbackTotal) * 100)
+      : 0,
+    water: hasOfficial
+      ? Math.round(distribution!.water_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.water / fallbackTotal) * 100)
+      : 0,
+  };
+  // Conteos crudos para tooltip — del fallback siempre, son referencia útil
+  // ("3 planetas en fuego" es más concreto que "20% de fuego").
+  const total = pct.fire + pct.earth + pct.air + pct.water; // ~100
   // Si todos los lookups fallaron, dejamos un breadcrumb en consola para que
   // sea diagnosticable desde el navegador sin tener que pegarse al backend.
   if (total === 0 && missing.length > 0 && typeof window !== "undefined") {
@@ -469,7 +519,7 @@ function ElementBalanceCard({
       <div className="space-y-1.5">
         {(Object.keys(counts) as Array<keyof typeof counts>).map((k) => {
           const meta = META[k];
-          const pct = total > 0 ? Math.round((counts[k] / total) * 100) : 0;
+          const elementPct = pct[k];
           return (
             <button
               key={k}
@@ -477,7 +527,7 @@ function ElementBalanceCard({
                 onAsk
                   ? () =>
                       onAsk(
-                        `Tengo ${counts[k]} planetas en ${meta.label.toLowerCase()} (${pct}%). ¿Qué dice esto sobre mí en términos cotidianos?`
+                        `Tengo ${elementPct}% de ${meta.label.toLowerCase()} en mi balance elemental (${counts[k]} planetas). ¿Qué dice esto sobre mí en términos cotidianos?`
                       )
                   : undefined
               }
@@ -491,13 +541,13 @@ function ElementBalanceCard({
                 </span>
                 <span className="text-[10px] text-slate-500">{meta.lay}</span>
                 <span className="ml-auto text-[11px] font-mono text-white">
-                  {counts[k]} <span className="text-slate-600">·{pct}%</span>
+                  {counts[k]} <span className="text-slate-600">·{elementPct}%</span>
                 </span>
               </div>
               <div className="h-1 rounded-full bg-slate-800/60 overflow-hidden">
                 <motion.div
                   initial={{ width: 0 }}
-                  animate={{ width: `${pct}%` }}
+                  animate={{ width: `${elementPct}%` }}
                   transition={{ duration: 0.5 }}
                   className={`h-full ${meta.bar}`}
                 />
@@ -514,9 +564,11 @@ function ElementBalanceCard({
 
 function ModalityBalanceCard({
   chart,
+  distribution,
   onAsk,
 }: {
   chart: NatalChartSnapshot;
+  distribution?: import("./dashboardTypes").QualityDistribution;
   onAsk?: (prompt: string) => void;
 }) {
   const counts = { cardinal: 0, fixed: 0, mutable: 0 };
@@ -526,8 +578,34 @@ function ModalityBalanceCard({
     const m = SIGN_TO_MODALITY[s];
     if (m) counts[m]++;
   }
-  const total = counts.cardinal + counts.fixed + counts.mutable;
-  const dominant = (Object.entries(counts) as Array<[keyof typeof counts, number]>).reduce(
+  const fallbackTotal = counts.cardinal + counts.fixed + counts.mutable;
+
+  // Preferimos % ponderados de Kerykeion si están disponibles (mismos que SVG).
+  const hasOfficial = !!(
+    distribution &&
+    (distribution.cardinal_percentage !== undefined ||
+      distribution.fixed_percentage !== undefined ||
+      distribution.mutable_percentage !== undefined)
+  );
+  const pctByMode = {
+    cardinal: hasOfficial
+      ? Math.round(distribution!.cardinal_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.cardinal / fallbackTotal) * 100)
+      : 0,
+    fixed: hasOfficial
+      ? Math.round(distribution!.fixed_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.fixed / fallbackTotal) * 100)
+      : 0,
+    mutable: hasOfficial
+      ? Math.round(distribution!.mutable_percentage || 0)
+      : fallbackTotal > 0
+      ? Math.round((counts.mutable / fallbackTotal) * 100)
+      : 0,
+  };
+
+  const dominant = (Object.entries(pctByMode) as Array<[keyof typeof counts, number]>).reduce(
     (acc, [k, v]) => (v > acc[1] ? [k, v] : acc),
     ["cardinal", 0] as [keyof typeof counts, number]
   )[0];
@@ -550,7 +628,7 @@ function ModalityBalanceCard({
       <div className="grid grid-cols-3 gap-1.5">
         {(Object.keys(counts) as Array<keyof typeof counts>).map((k) => {
           const meta = META[k];
-          const pct = total > 0 ? Math.round((counts[k] / total) * 100) : 0;
+          const pct = pctByMode[k];
           const isDom = k === dominant;
           return (
             <button

@@ -140,11 +140,42 @@ export interface NatalChartSnapshot {
   error?: string;
 }
 
+/**
+ * Distribución ponderada Kerykeion (elementos + modalidades).
+ * Mismos números que el SVG de la carta natal.
+ * Si el backend falla en calcularla, viene como objeto vacío y el frontend
+ * cae al conteo simple de planetas.
+ */
+export interface ElementDistribution {
+  fire?: number;
+  earth?: number;
+  air?: number;
+  water?: number;
+  fire_percentage?: number;
+  earth_percentage?: number;
+  air_percentage?: number;
+  water_percentage?: number;
+}
+
+export interface QualityDistribution {
+  cardinal?: number;
+  fixed?: number;
+  mutable?: number;
+  cardinal_percentage?: number;
+  fixed_percentage?: number;
+  mutable_percentage?: number;
+}
+
 export interface NatalInsightsResponse {
   user_id: string;
   subject_id?: string;
   subject_name?: string;
   chart?: NatalChartSnapshot;
+  /** Distribución oficial Kerykeion ponderada — mismos % que el SVG. */
+  distribution?: {
+    element_distribution?: ElementDistribution;
+    quality_distribution?: QualityDistribution;
+  };
   patterns: PatternsBundle;
   traditional: TraditionalBundle;
   arabic_parts: ArabicPartsBundle;

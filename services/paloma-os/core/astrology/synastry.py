@@ -231,9 +231,23 @@ def compare_n_subjects(subjects: list[Any]) -> dict:
     if len(subjects) > 6:
         return {"error": "Máximo 6 sujetos por comparación (latencia y claridad)"}
 
-    from core.astrology.engine import subject_to_dict
+    from core.astrology.engine import subject_to_dict, natal_chart_data
 
     serialized = [subject_to_dict(s, include_minor_points=False) for s in subjects]
+
+    # Distribución ponderada Kerykeion por sujeto — el frontend la usa para
+    # mostrar el mismo % de elementos/modalidades que el SVG. Si falla
+    # silenciosamente (subject inválido, etc.), lo dejamos en None y el
+    # frontend cae al conteo simple como fallback.
+    for ser, s in zip(serialized, subjects):
+        try:
+            cd = natal_chart_data(s)
+            ser["element_distribution"] = cd.get("element_distribution") or {}
+            ser["quality_distribution"] = cd.get("quality_distribution") or {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[synastry] distribution falló para {getattr(s, 'name', '?')}: {e}")
+            ser["element_distribution"] = None
+            ser["quality_distribution"] = None
 
     pairwise = []
     # Métricas agregadas para group_dynamics
