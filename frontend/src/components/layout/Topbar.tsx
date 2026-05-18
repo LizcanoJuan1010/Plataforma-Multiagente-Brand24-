@@ -194,11 +194,11 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
     <div className="relative" ref={panelRef}>
       <button
         onClick={() => setShowAlerts(!showAlerts)}
-        className="relative p-2 lg:p-2.5 text-slate-400 hover:text-campaign-primary dark:hover:text-[#4A7AE5] transition-all bg-transparent lg:bg-gray-50 lg:dark:bg-[#162036] rounded-xl hover:bg-white/10 lg:hover:bg-campaign-primary/5 lg:hover:shadow-sm lg:border lg:border-transparent lg:dark:border-[#1e3054]"
+        className="relative p-2 lg:p-2.5 text-slate-600 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-[#4A7AE5] transition-all bg-transparent lg:bg-gray-50 lg:dark:bg-[#162036] rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 lg:hover:bg-campaign-primary/5 lg:hover:shadow-sm lg:border lg:border-transparent lg:dark:border-[#1e3054]"
       >
         <Bell size={size} strokeWidth={2.5} />
         {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] bg-campaign-red text-white text-[10px] font-black rounded-full flex items-center justify-center ring-2 ring-[#0a1228] lg:ring-white lg:dark:ring-[#0f1729] px-1">
+          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] bg-campaign-red text-white text-[10px] font-black rounded-full flex items-center justify-center ring-2 ring-white dark:ring-[#0a1228] lg:ring-white lg:dark:ring-[#0f1729] px-1">
             {unreadCount > 9 ? "9+" : unreadCount}
           </span>
         )}
@@ -262,7 +262,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
   /* ---- Avatar ---- */
   const renderAvatar = (size = "w-9 h-9") => (
-    <div className={`${size} rounded-full bg-gradient-to-br from-campaign-primary to-campaign-dark dark:from-[#4A7AE5] dark:to-[#1F3F78] flex items-center justify-center text-white font-black text-xs shadow-md ring-2 ring-[#0a1228] lg:ring-white lg:dark:ring-[#0f1729] overflow-hidden`}>
+    <div className={`${size} rounded-full bg-gradient-to-br from-campaign-primary to-campaign-dark dark:from-[#4A7AE5] dark:to-[#1F3F78] flex items-center justify-center text-white font-black text-xs shadow-md ring-2 ring-white dark:ring-[#0a1228] lg:ring-white lg:dark:ring-[#0f1729] overflow-hidden`}>
       {userName.substring(0, 2).toUpperCase()}
     </div>
   );
@@ -274,29 +274,29 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
       }`}
     >
       {/* ============ MOBILE HEADER ============ */}
-      <div className="lg:hidden flex items-center justify-between px-4 py-2.5 bg-[#0a1228]/95 backdrop-blur-xl border-b border-[#1e3054] text-white">
-        <h2 className="font-black text-xs tracking-tighter uppercase truncate">
-          Condor AI <span className="text-campaign-yellow">PV</span>
+      <div className="lg:hidden flex items-center justify-between px-4 py-2.5 bg-white/95 dark:bg-[#0a1228]/95 backdrop-blur-xl border-b border-slate-200 dark:border-[#1e3054] text-slate-900 dark:text-white">
+        <h2 className="font-black text-xs tracking-tighter uppercase truncate text-campaign-primary dark:text-white">
+          Condor AI <span className="text-campaign-red dark:text-campaign-yellow">PV</span>
         </h2>
 
         <div className="flex items-center gap-1.5">
           <div className="relative" ref={helpMenuRef}>
             <button
               onClick={() => setShowHelpMenu((v) => !v)}
-              className="p-2 text-slate-400 hover:text-cyan-400 transition-colors rounded-lg hover:bg-white/10"
+              className="p-2 text-slate-600 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors rounded-lg hover:bg-slate-100 dark:hover:bg-white/10"
               title="Ayuda"
               aria-label="Ayuda"
             >
               <HelpCircle size={18} strokeWidth={2} />
             </button>
             {showHelpMenu && (
-              <div className="absolute right-0 top-full mt-2 w-56 bg-[#0f1729] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
-                <button onClick={openGuide} className="w-full flex items-center gap-3 px-3 py-2.5 text-slate-200 hover:bg-[#162036] text-sm transition-colors">
-                  <BookOpen size={16} className="text-cyan-400" />
+              <div className="absolute right-0 top-full mt-2 w-56 bg-white dark:bg-[#0f1729] border border-slate-200 dark:border-[#1e3054] rounded-xl shadow-2xl shadow-black/10 dark:shadow-black/50 overflow-hidden z-50">
+                <button onClick={openGuide} className="w-full flex items-center gap-3 px-3 py-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#162036] text-sm transition-colors">
+                  <BookOpen size={16} className="text-cyan-500 dark:text-cyan-400" />
                   Tutorial
                 </button>
-                <button onClick={openTicket} className="w-full flex items-center gap-3 px-3 py-2.5 text-slate-200 hover:bg-[#162036] text-sm transition-colors border-t border-[#1e3054]">
-                  <Bug size={16} className="text-rose-400" />
+                <button onClick={openTicket} className="w-full flex items-center gap-3 px-3 py-2.5 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#162036] text-sm transition-colors border-t border-slate-200 dark:border-[#1e3054]">
+                  <Bug size={16} className="text-rose-500 dark:text-rose-400" />
                   Reportar fallo
                 </button>
               </div>
@@ -304,7 +304,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
           </div>
           <button
             onClick={toggleTheme}
-            className="p-2 text-slate-400 hover:text-campaign-yellow transition-colors rounded-lg hover:bg-white/10"
+            className="p-2 text-slate-600 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-campaign-yellow transition-colors rounded-lg hover:bg-slate-100 dark:hover:bg-white/10"
             title={theme === "light" ? "Modo oscuro" : "Modo claro"}
             aria-label="Cambiar tema"
           >
@@ -323,15 +323,15 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
             {/* Profile dropdown menu */}
             {showProfileMenu && (
-              <div className="absolute right-0 top-full mt-2 w-64 bg-[#0f1729] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
+              <div className="absolute right-0 top-full mt-2 w-64 bg-white dark:bg-[#0f1729] border border-slate-200 dark:border-[#1e3054] rounded-xl shadow-2xl shadow-black/10 dark:shadow-black/50 overflow-hidden z-50">
                 {/* User info */}
-                <div className="p-4 border-b border-[#1e3054]">
+                <div className="p-4 border-b border-slate-200 dark:border-[#1e3054]">
                   <div className="flex items-center gap-3">
                     {renderAvatar("w-12 h-12")}
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-white truncate">{userName}</p>
-                      <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
-                      <span className="inline-block mt-1 text-[9px] uppercase tracking-widest font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{userName}</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{userEmail}</p>
+                      <span className="inline-block mt-1 text-[9px] uppercase tracking-widest font-bold text-blue-700 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10 px-2 py-0.5 rounded-md">
                         {userRole}
                       </span>
                     </div>
@@ -343,27 +343,27 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
                   <Link
                     href="/salud/pacientes"
                     onClick={() => setShowProfileMenu(false)}
-                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-[#162036] hover:text-white transition-colors text-sm"
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162036] hover:text-slate-900 dark:hover:text-white transition-colors text-sm"
                   >
-                    <User size={16} className="text-slate-500" />
+                    <User size={16} className="text-slate-400 dark:text-slate-500" />
                     Mi Perfil
                   </Link>
                   <Link
                     href="/seguridad"
                     onClick={() => setShowProfileMenu(false)}
-                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-[#162036] hover:text-white transition-colors text-sm"
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162036] hover:text-slate-900 dark:hover:text-white transition-colors text-sm"
                   >
-                    <Settings size={16} className="text-slate-500" />
+                    <Settings size={16} className="text-slate-400 dark:text-slate-500" />
                     Configuracion
                   </Link>
                 </div>
 
                 {/* Sign out */}
-                <div className="p-1.5 border-t border-[#1e3054]">
+                <div className="p-1.5 border-t border-slate-200 dark:border-[#1e3054]">
                   <button
                     type="button"
                     onClick={() => signOut()}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-sm font-semibold"
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/10 transition-colors text-sm font-semibold"
                   >
                     <LogOut size={16} />
                     Cerrar Sesion
@@ -462,14 +462,14 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
 
             {/* Desktop profile dropdown */}
             {showProfileMenu && (
-              <div className="absolute right-0 top-full mt-2 w-64 bg-[#0f1729] border border-[#1e3054] rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
-                <div className="p-4 border-b border-[#1e3054]">
+              <div className="absolute right-0 top-full mt-2 w-64 bg-white dark:bg-[#0f1729] border border-slate-200 dark:border-[#1e3054] rounded-xl shadow-2xl shadow-black/10 dark:shadow-black/50 overflow-hidden z-50">
+                <div className="p-4 border-b border-slate-200 dark:border-[#1e3054]">
                   <div className="flex items-center gap-3">
                     {renderAvatar("w-12 h-12")}
                     <div className="min-w-0">
-                      <p className="text-sm font-bold text-white truncate">{userName}</p>
-                      <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
-                      <span className="inline-block mt-1 text-[9px] uppercase tracking-widest font-bold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-md">
+                      <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{userName}</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{userEmail}</p>
+                      <span className="inline-block mt-1 text-[9px] uppercase tracking-widest font-bold text-blue-700 dark:text-blue-400 bg-blue-100 dark:bg-blue-500/10 px-2 py-0.5 rounded-md">
                         {userRole}
                       </span>
                     </div>
@@ -477,14 +477,14 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
                 </div>
                 <div className="p-1.5">
                   <Link href="/seguridad" onClick={() => setShowProfileMenu(false)}
-                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-300 hover:bg-[#162036] hover:text-white transition-colors text-sm">
-                    <Settings size={16} className="text-slate-500" />
+                    className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#162036] hover:text-slate-900 dark:hover:text-white transition-colors text-sm">
+                    <Settings size={16} className="text-slate-400 dark:text-slate-500" />
                     Configuracion
                   </Link>
                 </div>
-                <div className="p-1.5 border-t border-[#1e3054]">
+                <div className="p-1.5 border-t border-slate-200 dark:border-[#1e3054]">
                   <button type="button" onClick={() => signOut()}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-400 hover:bg-rose-500/10 transition-colors text-sm font-semibold">
+                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-500/10 transition-colors text-sm font-semibold">
                     <LogOut size={16} />
                     Cerrar Sesion
                   </button>

@@ -829,7 +829,7 @@ export default function ExamIngestModal({
                           {loadingPacientes && <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 animate-spin" />}
                         </div>
                         {showPacienteDropdown && pacienteOptions.length > 0 && (
-                          <div className="absolute z-30 left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-h-52 overflow-y-auto">
+                          <div className="absolute z-[60] left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg shadow-2xl max-h-52 overflow-y-auto">
                             {pacienteOptions.map((p) => (
                               <button
                                 key={p.id}
@@ -849,7 +849,7 @@ export default function ExamIngestModal({
                           </div>
                         )}
                         {showPacienteDropdown && pacienteOptions.length === 0 && !loadingPacientes && pacienteSearch && (
-                          <div className="absolute z-30 left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-lg shadow-xl p-4 text-center">
+                          <div className="absolute z-[60] left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg shadow-2xl p-4 text-center">
                             <p className="text-xs text-slate-500">No se encontraron pacientes</p>
                           </div>
                         )}

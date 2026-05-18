@@ -105,6 +105,10 @@ async def _run_with_stream(
             rag_categories=filters.get("rag_categories"),
             generation_caps=filters.get("generation_caps"),
             thinking=thinking,
+            # AISLAMIENTO POR USUARIO (fix 2026-05): el runner ya recibe
+            # user_id como parámetro de la fila — propagarlo al orquestador
+            # cierra la cadena de aislamiento para chat resumable.
+            user_id=user_id,
         ):
             ev_name = evt.get("event")
             if ev_name == "token":

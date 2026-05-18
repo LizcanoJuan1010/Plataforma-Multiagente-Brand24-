@@ -151,7 +151,7 @@ export default function ExamTrendsPanel({ pacienteId }: ExamTrendsPanelProps) {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.15 }}
-                className="absolute right-0 top-full mt-1 z-20 w-64 max-h-60 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 shadow-xl"
+                className="absolute right-0 top-full mt-1 z-[60] w-64 max-h-60 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl"
               >
                 {availableParams.map(([key, trend]) => (
                   <button

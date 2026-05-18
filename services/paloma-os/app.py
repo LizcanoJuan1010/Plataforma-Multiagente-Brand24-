@@ -781,6 +781,9 @@ class ChatRequest(BaseModel):
     message: str = Field(..., max_length=10000)
     history: list[dict] = Field(default_factory=list, max_length=50)
     file_ids: list[str] = Field(default_factory=list, max_length=10)
+    # AISLAMIENTO POR USUARIO (fix 2026-05): el frontend nuevo manda user_id.
+    # Si no viene, las memorias caen a LEGACY_USER_ID con warning.
+    user_id: str | None = Field(default=None, max_length=200)
 
 
 @app.post("/api/chat")
@@ -799,6 +802,7 @@ async def chat(req: ChatRequest):
         agent_id=req.agent_id,
         user_message=enriched_message,
         history=req.history,
+        user_id=req.user_id,
     )
     return JSONResponse(content={"response": response_text})
 
@@ -826,6 +830,8 @@ async def chat_stream(
             agent_id=agent_id,
             user_message=enriched_message,
             history=parsed_history,
+            # AISLAMIENTO POR USUARIO (fix 2026-05).
+            user_id=user_id,
         ):
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}
@@ -874,6 +880,9 @@ async def orchestrator_stream(
             rag_categories=parsed_rag_cats,
             generation_caps=parsed_gen_caps,
             thinking=thinking,
+            # AISLAMIENTO POR USUARIO (fix 2026-05): propagamos hasta tools
+            # y system_prompt para que cada user vea solo SU memoria.
+            user_id=user_id,
         ):
             yield {"event": evt["event"], "data": evt["data"]}
         yield {"event": "done", "data": "[DONE]"}
@@ -1163,20 +1172,33 @@ async def astrology_stream(
     tz: str = Query("America/Bogota"),
     user_id: str = Query("default"),
     subject_id: str | None = Query(None),
+    subject_ids: str | None = Query(None),  # NUEVO: CSV o JSON array para multi-subject
+    relationship_type: str | None = Query(None),  # general|amoroso|familiar|amistad|negocios|karmico
     pin_agent: str | None = Query(None),
 ):
     """Chat astrologico: clasifica el intent y rutea al agente astrologico correcto.
 
-    Multi-tenant + multi-sujeto: si el usuario tiene perfiles natales guardados,
-    se inyecta el del sujeto activo (`subject_id`) como contexto al inicio del
-    mensaje. Eso permite que el oráculo conozca a quien analiza (yo, mi pareja,
-    mi hija…) sin que el usuario lo repita.
+    Multi-tenant + multi-sujeto:
+      - `subject_id`: modo CLÁSICO — un solo sujeto activo, contexto inyectado
+        como [PERFIL_NATAL_DEL_SUJETO_EN_ANALISIS].
+      - `subject_ids`: modo MULTI-COMPARACIÓN (N≥2) — CSV de subject_ids;
+        inyecta [PERFILES_EN_COMPARACION: N personas, ids=[...]] para que Eros
+        invoque `ephemeris_compare_subjects(user_id, subject_ids)` sin pedir
+        datos manualmente.
 
-    `pin_agent` (opcional) fuerza un agente específico (ej. "urania" en la
-    pestaña Carta natal).
+    `pin_agent` (opcional) fuerza un agente específico.
     """
     parsed_history = _parse_json_query("history", history, [])
     parsed_file_ids = _parse_json_query("file_ids", file_ids, [])
+
+    # Parsear subject_ids (multi-comparación). Acepta JSON array o CSV.
+    parsed_subject_ids: list[str] = []
+    if subject_ids:
+        sids_raw = subject_ids.strip()
+        if sids_raw.startswith("["):
+            parsed_subject_ids = _parse_json_query("subject_ids", sids_raw, [])
+        else:
+            parsed_subject_ids = [s.strip() for s in sids_raw.split(",") if s.strip()]
 
     # Cargar perfil natal del SUJETO seleccionado (no necesariamente el del user).
     natal_context = ""
@@ -1214,9 +1236,87 @@ async def astrology_stream(
     except Exception as e:
         logger.warning(f"[Astro] No se pudo cargar birth_profile: {e}")
 
+    # Modo MULTI-COMPARACIÓN: si vienen subject_ids[], cargamos perfiles de
+    # cada uno y emitimos un bloque [PERFILES_EN_COMPARACION:...] para que
+    # Eros invoque ephemeris_compare_subjects(user_id, subject_ids) en lugar
+    # de pedir datos al usuario.
+    multi_context = ""
+    if len(parsed_subject_ids) >= 2:
+        from core.astrology_storage import get_birth_profile as _gbp
+        loaded_profiles: list[dict] = []
+        for sid in parsed_subject_ids[:6]:  # cap defensivo a 6
+            try:
+                p = await _gbp(user_id, sid)
+                if p:
+                    loaded_profiles.append(p)
+            except Exception as e:
+                logger.warning(f"[Astro/multi] No se pudo cargar {sid}: {e}")
+        if len(loaded_profiles) >= 2:
+            descriptions = []
+            for p in loaded_profiles:
+                rel = p.get("relationship") or "other"
+                descriptions.append(
+                    f"  - {p.get('name','?')} ({rel}) — "
+                    f"{p.get('birth_date','?')} {p.get('birth_time','?')} "
+                    f"en {p.get('birth_place','?')}, subject_id={p.get('subject_id','?')}"
+                )
+            # Tipo de análisis — afecta cómo Eros prioriza los aspectos.
+            # Si el frontend manda `relationship_type=amoroso`, le pasamos
+            # un hint específico al agente para que enfoque la lectura en
+            # Venus-Marte, Casa 5/7/8, etc.
+            analysis_hints = {
+                "amoroso": (
+                    "ENFOQUE AMOROSO/PAREJA: prioriza Venus-Marte cruzados, "
+                    "Sol-Luna cruzados, Luna-Luna (resonancia emocional), "
+                    "aspectos a Casa 5 (romance), Casa 7 (compromiso), "
+                    "Casa 8 (intimidad y recursos compartidos). Score "
+                    "Discepolo en dimensiones emocional, sexual y kármica."
+                ),
+                "familiar": (
+                    "ENFOQUE FAMILIAR: prioriza Luna-Saturno cruzados (vínculo "
+                    "padre-madre), Casa 4 (raíces, hogar), Casa 10 (autoridad, "
+                    "madre), Saturno cruzado a personales, Nodos lunares "
+                    "(linaje kármico)."
+                ),
+                "amistad": (
+                    "ENFOQUE AMISTAD: prioriza Júpiter-Mercurio cruzados, "
+                    "Casa 11 (amigos, grupos), elementos compatibles, "
+                    "Venus en aire (afinidad social), Sol-Sol en sextil/trígono."
+                ),
+                "negocios": (
+                    "ENFOQUE NEGOCIOS/SOCIOS: prioriza Saturno-Júpiter cruzados "
+                    "(estructura + visión), MC-MC (alineación de metas), "
+                    "Casa 2 (recursos propios), Casa 8 (recursos compartidos), "
+                    "Casa 10 (carrera), Mercurio cruzado (comunicación de "
+                    "trabajo)."
+                ),
+                "karmico": (
+                    "ENFOQUE KÁRMICO: prioriza Nodos lunares cruzados, "
+                    "Saturno-Plutón cruzados, retrógrados en sinastría, "
+                    "aspectos a Quirón, recepciones mutuas, recurrencias "
+                    "tradicionales que sugieran relación de vidas previas."
+                ),
+            }
+            type_hint = ""
+            if relationship_type and relationship_type in analysis_hints:
+                type_hint = (
+                    f"[TIPO_DE_ANALISIS: {relationship_type}]\n"
+                    f"{analysis_hints[relationship_type]}\n\n"
+                )
+            multi_context = (
+                f"[PERFILES_EN_COMPARACION: {len(loaded_profiles)} personas]\n"
+                + "\n".join(descriptions) + "\n"
+                f"[INSTRUCCION_OBLIGATORIA: Para análisis comparativo usa la "
+                f"herramienta ephemeris_compare_subjects con "
+                f"user_id='{user_id}' y subject_ids="
+                f"{[p.get('subject_id') for p in loaded_profiles]}. "
+                f"NO pidas datos de nacimiento — ya están cargados.]\n\n"
+                + type_hint
+            )
+
     # Enrich message with device geolocation as fallback (si el user no tiene perfil).
     geo_context = ""
-    if not natal_context and lat is not None and lng is not None:
+    if not natal_context and not multi_context and lat is not None and lng is not None:
         geo_context = (
             f"[UBICACION_DISPOSITIVO: lat={lat}, lng={lng}, timezone={tz}. "
             f"Usa estas coordenadas directamente en las herramientas de efemerides "
@@ -1229,8 +1329,16 @@ async def astrology_stream(
             f"[INSTRUCCION_RUTEO: dirige esta consulta al agente '{pin_agent}'. "
             f"Otros agentes solo deben intervenir si {pin_agent} los necesita.]\n\n"
         )
+    elif multi_context:
+        # En modo multi, Hermes debería rutear a Eros automáticamente; lo
+        # reforzamos en el contexto para que el classifier no improvise.
+        pin_prefix = (
+            f"[INSTRUCCION_RUTEO: la consulta involucra varios sujetos. "
+            f"Prioriza el agente 'eros' (sinastría/dinámica grupal). "
+            f"Si los sujetos son figuras políticas/públicas, incluye también 'gaia'.]\n\n"
+        )
 
-    enriched_message = f"{pin_prefix}{natal_context}{geo_context}{message}"
+    enriched_message = f"{pin_prefix}{multi_context}{natal_context}{geo_context}{message}"
 
     file_context = build_file_context(parsed_file_ids) if parsed_file_ids else []
 
@@ -1246,6 +1354,10 @@ async def astrology_stream(
                 user_message=enriched_message,
                 history=parsed_history,
                 file_context=file_context,
+                # AISLAMIENTO POR USUARIO (fix 2026-05): user_id se propaga
+                # hasta call_tool y _build_system_prompt para que las
+                # memorias inyectadas y save_memory persistan particionadas.
+                user_id=user_id,
             ):
                 yield {"event": evt["event"], "data": evt["data"]}
         except Exception as e:
@@ -1324,6 +1436,221 @@ async def api_delete_birth_profile_default(
 
 
 # ─────── Multi-subject endpoints ───────
+
+
+@app.post("/api/astrology/compare")
+async def api_compare_subjects(req: dict):
+    """Comparación N-way (multi-subject) — sin LLM, datos crudos para la vista
+    de comparación lado a lado.
+
+    Body: { user_id: str, subject_ids: [str, str, ...] }
+    Response: shape de `core.astrology.synastry.compare_n_subjects`:
+      {
+        n_subjects, subjects[], pairwise[], group_dynamics
+      }
+
+    Para N=2: sinastría clásica (score Discepolo + overlays + composite).
+    Para N≥3: además group_dynamics (harmony_index, tension_index, elementos).
+    """
+    user_id = (req or {}).get("user_id")
+    subject_ids = (req or {}).get("subject_ids") or []
+    if not user_id:
+        return JSONResponse({"error": "user_id requerido"}, status_code=400)
+    if not isinstance(subject_ids, list) or len(subject_ids) < 2:
+        return JSONResponse({"error": "subject_ids debe ser lista de ≥2 ids"}, status_code=400)
+    if len(subject_ids) > 6:
+        return JSONResponse({"error": "máximo 6 sujetos por comparación"}, status_code=400)
+
+    from core.astrology.synastry import compare_n_from_storage
+    try:
+        result = await compare_n_from_storage(user_id, subject_ids)
+    except Exception as e:
+        logger.error(f"[Astro/compare] Falló: {e}", exc_info=True)
+        return JSONResponse({"error": f"comparación falló: {e}"}, status_code=500)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/astrology/countries")
+async def api_list_countries():
+    """Lista de países disponibles para análisis mundano (Gaia)."""
+    from core.astrology.mundane import list_countries
+    return JSONResponse(content={"countries": list_countries()})
+
+
+@app.get("/api/astrology/country/{country_key}")
+async def api_country_chart(country_key: str):
+    """Carta natal de un país (independencia/fundación) + chart_data v5."""
+    from core.astrology.mundane import country_natal_chart
+    result = country_natal_chart(country_key)
+    if "error" in result:
+        return JSONResponse(content=result, status_code=404)
+    return JSONResponse(content=result)
+
+
+@app.get("/api/astrology/mundane/climate")
+async def api_mundane_climate():
+    """Clima mundano actual (planetas exteriores + ciclos + próxima J-S)."""
+    from core.astrology.mundane import current_mundane_climate
+    return JSONResponse(content=current_mundane_climate())
+
+
+# ─────── Endpoints BUNDLE para dashboards (sin LLM) ───────
+
+@app.post("/api/astrology/insights")
+async def api_natal_insights(req: dict):
+    """Bundle de INSIGHTS NATALES para el dashboard.
+
+    Devuelve en una sola llamada todo lo que el frontend necesita para
+    poblar widgets sin pasar por el chat:
+      - patterns (stelliums, gran trígono, T-cuadrada, yod, gran cruz, kite,
+        mystic rectangle)
+      - traditional (dignidades + almuten + dispositores + chart ruler)
+      - arabic_parts (12 partes)
+      - fixed_stars (conjunciones con orbe configurable)
+
+    Body: { user_id: str, subject_id?: str }
+    """
+    user_id = (req or {}).get("user_id")
+    subject_id = (req or {}).get("subject_id")
+    if not user_id:
+        return JSONResponse({"error": "user_id requerido"}, status_code=400)
+
+    from core.astrology_storage import get_birth_profile
+    from core.astrology.engine import build_subject
+    from core.astrology.patterns import detect_patterns
+    from core.astrology.traditional import analyze_traditional
+    from core.astrology.parts import calculate_parts
+    from core.astrology.fixed_stars import fixed_star_conjunctions
+
+    profile = await get_birth_profile(user_id, subject_id)
+    if not profile:
+        return JSONResponse({"error": "birth_profile_required"}, status_code=404)
+
+    try:
+        subject = build_subject(profile)
+    except Exception as e:
+        logger.error(f"[Astro/insights] build_subject falló: {e}")
+        return JSONResponse({"error": f"build_subject: {e}"}, status_code=500)
+
+    # Las 4 secciones son independientes; aislamos errores para que un fallo
+    # parcial no rompa todo el bundle.
+    def _safe(label, fn):
+        try:
+            return fn()
+        except Exception as e:
+            logger.warning(f"[Astro/insights] {label} falló: {e}")
+            return {"error": str(e)}
+
+    return JSONResponse(content={
+        "user_id": user_id,
+        "subject_id": profile.get("subject_id"),
+        "subject_name": profile.get("name"),
+        "patterns": _safe("patterns", lambda: detect_patterns(subject)),
+        "traditional": _safe("traditional", lambda: analyze_traditional(subject)),
+        "arabic_parts": _safe("arabic_parts", lambda: calculate_parts(subject)),
+        "fixed_stars": _safe("fixed_stars", lambda: fixed_star_conjunctions(subject, orb=1.5)),
+    })
+
+
+@app.post("/api/astrology/cosmic-weather")
+async def api_cosmic_weather(req: dict | None = None):
+    """Bundle de CLIMA CÓSMICO del día (no requiere subject_id).
+
+    Devuelve:
+      - mundane_climate: planetas exteriores + ciclos generacionales activos
+      - eclipses: próximos 4 eclipses solares + lunares
+      - void_of_course: ventana VOC actual de la Luna
+      - planetary_hour_now: hora planetaria actual (orden Caldeo)
+      - moon_phase: posición + fase + iluminación
+
+    Body opcional: { lat?: float, lng?: float, tz_str?: str }
+    Default: Bogotá / America/Bogota.
+    """
+    body = req or {}
+    lat = float(body.get("lat", 4.711))
+    lng = float(body.get("lng", -74.072))
+    tz_str = body.get("tz_str", "America/Bogota")
+
+    from core.astrology.mundane import current_mundane_climate
+    from core.astrology.transits import upcoming_eclipses
+    from core.astrology.moon import void_of_course, moon_phase_now
+    from core.astrology.planetary_hours import planetary_hour_now
+
+    def _safe(label, fn):
+        try:
+            return fn()
+        except Exception as e:
+            logger.warning(f"[Astro/cosmic-weather] {label} falló: {e}")
+            return {"error": str(e)}
+
+    return JSONResponse(content={
+        "timestamp_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+        "location": {"lat": lat, "lng": lng, "tz_str": tz_str},
+        "mundane_climate": _safe("mundane_climate", current_mundane_climate),
+        "eclipses": _safe("eclipses", lambda: upcoming_eclipses(lat, lng, 3)),
+        "void_of_course": _safe("void_of_course", void_of_course),
+        "planetary_hour_now": _safe("planetary_hour_now", lambda: planetary_hour_now(lat, lng)),
+        "moon_phase": _safe("moon_phase", moon_phase_now),
+    })
+
+
+@app.post("/api/astrology/timeline")
+async def api_personal_timeline(req: dict):
+    """Bundle de TIMELINE PERSONAL (90 días + retornos próximos).
+
+    Devuelve:
+      - transits_now: snapshot de tránsitos actuales con aspectos a la
+        carta natal del sujeto
+      - upcoming_eclipses: próximos eclipses con eje
+      - next_solar_return / lunar_return / saturn_return / jupiter_return
+        (cada uno como objeto separado para fácil consumo del frontend)
+
+    Nota: para timeline 90d completo usar el chat (Kronos con
+    `ephemeris_progressions`) — es más costoso (1 subject por día).
+    Acá damos lo más útil sin saturar.
+
+    Body: { user_id: str, subject_id?: str }
+    """
+    user_id = (req or {}).get("user_id")
+    subject_id = (req or {}).get("subject_id")
+    if not user_id:
+        return JSONResponse({"error": "user_id requerido"}, status_code=400)
+
+    from core.astrology_storage import get_birth_profile
+
+    profile = await get_birth_profile(user_id, subject_id)
+    if not profile:
+        return JSONResponse({"error": "birth_profile_required"}, status_code=404)
+
+    from core.astrology.transits import (
+        transits_now,
+        upcoming_eclipses,
+        next_solar_return,
+        next_lunar_return,
+        next_saturn_return,
+        next_jupiter_return,
+    )
+
+    def _safe(label, fn):
+        try:
+            return fn()
+        except Exception as e:
+            logger.warning(f"[Astro/timeline] {label} falló: {e}")
+            return {"error": str(e)}
+
+    lat = float(profile.get("lat") or 4.711)
+    lng = float(profile.get("lng") or -74.072)
+
+    return JSONResponse(content={
+        "subject_id": profile.get("subject_id"),
+        "subject_name": profile.get("name"),
+        "transits_now": _safe("transits_now", lambda: transits_now(profile)),
+        "upcoming_eclipses": _safe("eclipses", lambda: upcoming_eclipses(lat, lng, 3)),
+        "solar_return": _safe("solar_return", lambda: next_solar_return(profile)),
+        "lunar_return": _safe("lunar_return", lambda: next_lunar_return(profile)),
+        "saturn_return": _safe("saturn_return", lambda: next_saturn_return(profile)),
+        "jupiter_return": _safe("jupiter_return", lambda: next_jupiter_return(profile)),
+    })
 
 
 @app.get("/api/astrology/birth-profiles")
@@ -1516,6 +1843,7 @@ async def api_astro_today(
                 agent_id="helios",
                 user_message=prompt,
                 history=[],
+                user_id=user_id,
             )
             # Parse defensivo: extraer el JSON del texto.
             import re
@@ -1738,6 +2066,7 @@ async def api_astro_today_stream(
                 agent_id="helios",
                 user_message=prompt,
                 history=[],
+                user_id=user_id,
             ):
                 if evt.get("event") != "token":
                     continue
@@ -1899,26 +2228,44 @@ class MemoryRequest(BaseModel):
     agent_id: str
     content: str
     category: str = "general"
+    # `user_id` ahora REQUERIDO para particionar memoria por usuario (fix
+    # 2026-05). Si el frontend legacy no lo manda, cae a LEGACY_USER_ID
+    # con warning del core.memory para que sea fácil detectar el origen.
+    user_id: str | None = None
 
 
 @app.post("/api/memory")
 async def save_memory(req: MemoryRequest):
-    """Guarda un recuerdo para un agente."""
-    await add_memory(req.agent_id, req.content, req.category)
+    """Guarda un recuerdo para un (agente, usuario) — particionado para
+    evitar fuga de contexto entre usuarios."""
+    await add_memory(
+        req.agent_id, req.content, req.category, user_id=req.user_id
+    )
     return JSONResponse(content={"status": "ok"})
 
 
 @app.get("/api/memory/{agent_id}")
-async def get_agent_memories(agent_id: str):
-    """Obtiene las memorias de un agente."""
-    memories = await get_memories(agent_id)
+async def get_agent_memories(
+    agent_id: str, user_id: str | None = Query(None)
+):
+    """Obtiene las memorias de un (agente, usuario). Filtrado estricto:
+    NUNCA devuelve memorias de otros usuarios para el mismo agente.
+
+    Si user_id no se pasa, devuelve las memorias huérfanas (LEGACY_USER_ID)
+    — útil solo para debugging/admin. El frontend nuevo SIEMPRE manda
+    user_id del user autenticado.
+    """
+    memories = await get_memories(agent_id, user_id=user_id)
     return JSONResponse(content=memories)
 
 
 @app.delete("/api/memory/{agent_id}")
-async def delete_agent_memories(agent_id: str):
-    """Limpia las memorias de un agente."""
-    await clear_memories(agent_id)
+async def delete_agent_memories(
+    agent_id: str, user_id: str | None = Query(None)
+):
+    """Limpia las memorias de un (agente, usuario). Particionado: NO borra
+    memorias de otros usuarios."""
+    await clear_memories(agent_id, user_id=user_id)
     return JSONResponse(content={"status": "cleared"})
 
 

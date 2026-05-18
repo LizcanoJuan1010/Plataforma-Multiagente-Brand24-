@@ -185,7 +185,7 @@ body {
   background-color: #ffffff !important;
 }
 :root:not(.dark) [class*="bg-\[#0f1729\]"] {
-  background-color: #f1f5f9 !important;
+  background-color: #ffffff !important;
 }
 :root:not(.dark) [class*="bg-\[#0B1120\]"] {
   background-color: #ffffff !important;
@@ -205,6 +205,15 @@ body {
 :root:not(.dark) [class*="bg-\[#080d1a\]"] {
   background-color: #f1f5f9 !important;
 }
+:root:not(.dark) [class*="bg-\[#0a1228\]"] {
+  background-color: #ffffff !important;
+}
+:root:not(.dark) [class*="bg-\[#1c2a47\]"] {
+  background-color: #f1f5f9 !important;
+}
+:root:not(.dark) [class*="bg-\[#1C2B45\]"] {
+  background-color: #f1f5f9 !important;
+}
 
 /* --- Borders --- */
 :root:not(.dark) [class*="border-\[#1e3054\]"] {
@@ -215,6 +224,9 @@ body {
 }
 :root:not(.dark) [class*="border-\[#1c2b45\]"] {
   border-color: #e2e8f0 !important;
+}
+:root:not(.dark) [class*="border-\[#1F3F78\]"] {
+  border-color: #cbd5e1 !important;
 }
 
 /* --- Text on content cards (not nav) --- */
@@ -232,19 +244,23 @@ body {
 }
 
 /* --- Slate text adjustments for light mode readability --- */
+/* slate-100/200 ⇒ primary text. slate-300/400/500 ⇒ secondary, but
+   strong enough to read. slate-600+ ⇒ darker secondary. */
 :root:not(.dark) main [class*="text-slate-1"],
 :root:not(.dark) main [class*="text-slate-2"] {
   color: var(--color-campaign-text) !important;
 }
 :root:not(.dark) main [class*="text-slate-3"],
-:root:not(.dark) main [class*="text-slate-4"],
+:root:not(.dark) main [class*="text-slate-4"] {
+  color: #475569 !important;
+}
 :root:not(.dark) main [class*="text-slate-5"] {
-  color: var(--color-campaign-text-sec) !important;
+  color: #475569 !important;
 }
 :root:not(.dark) main [class*="text-slate-6"] {
-  color: var(--color-campaign-text-sec) !important;
-  opacity: 0.85;
+  color: #334155 !important;
 }
+
 
 /* --- Hover states --- */
 :root:not(.dark) [class*="hover\:bg-\[#1c2a47\]"]:hover {
@@ -307,6 +323,9 @@ body {
 :root:not(.dark) [class*="bg-slate-950"] {
   background-color: #f8fafc !important;
 }
+:root:not(.dark) [class*="bg-slate-800"] {
+  background-color: #f1f5f9 !important;
+}
 :root:not(.dark) [class*="border-slate-800"] {
   border-color: #e2e8f0 !important;
 }
@@ -315,6 +334,32 @@ body {
 }
 :root:not(.dark) [class*="divide-slate-800"] > * + * {
   border-color: #e2e8f0 !important;
+}
+:root:not(.dark) [class*="divide-slate-700"] > * + * {
+  border-color: #e2e8f0 !important;
+}
+
+/* --- Inputs, textareas, selects: keep contrast in light mode --- */
+:root:not(.dark) input,
+:root:not(.dark) textarea,
+:root:not(.dark) select {
+  color: var(--color-campaign-text);
+}
+:root:not(.dark) input::placeholder,
+:root:not(.dark) textarea::placeholder {
+  color: #94a3b8;
+}
+
+/* --- Dropdowns/popovers that use hardcoded text-white outside <main> ---
+   Targets common dropdown/menu containers; many components render their
+   dropdowns with absolute positioning while remaining inside main, so
+   the main-scoped rules above cover them. Some live in the header chrome,
+   so we add a non-main fallback for the most common dark hex bgs. */
+:root:not(.dark) [class*="bg-\[#0f1729\]"] [class*="text-white"],
+:root:not(.dark) [class*="bg-\[#162036\]"] [class*="text-white"],
+:root:not(.dark) [class*="bg-\[#0B1120\]"] [class*="text-white"],
+:root:not(.dark) [class*="bg-\[#0D1526\]"] [class*="text-white"] {
+  color: var(--color-campaign-text) !important;
 }
 
 /* ================================================================== */

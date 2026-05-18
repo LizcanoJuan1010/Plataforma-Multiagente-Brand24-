@@ -239,7 +239,7 @@ export function BottomNav() {
       {/* ---- Top row: submodules of active tab (slide-animated) ---- */}
       {activeTab.subs.length > 1 && (
         <div
-          className="bg-[#0c1527]/98 backdrop-blur-2xl border-t border-[#1e3054] overflow-hidden transition-all duration-300 ease-in-out"
+          className="bg-white/98 dark:bg-[#0c1527]/98 backdrop-blur-2xl border-t border-slate-200 dark:border-[#1e3054] overflow-hidden transition-all duration-300 ease-in-out"
           style={{
             maxHeight: subsVisible ? "3rem" : "0",
             opacity: subsVisible ? 1 : 0,
@@ -262,8 +262,8 @@ export function BottomNav() {
                       data-active={active}
                       className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap shrink-0 transition-all text-[11px] font-semibold ${
                         active
-                          ? "bg-cyan-500/20 text-cyan-400"
-                          : "text-slate-500 active:bg-white/5 active:text-slate-300"
+                          ? "bg-cyan-100 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-400"
+                          : "text-slate-600 dark:text-slate-500 active:bg-slate-100 dark:active:bg-white/5 active:text-slate-900 dark:active:text-slate-300"
                       }`}
                     >
                       <SubIcon size={14} strokeWidth={active ? 2.5 : 1.8} />
@@ -277,7 +277,7 @@ export function BottomNav() {
             <button
               type="button"
               onClick={() => setSubsVisible(false)}
-              className="shrink-0 flex items-center justify-center w-7 h-7 mr-1 rounded-full bg-slate-800/80 text-slate-400 active:bg-slate-700 active:text-white transition-colors"
+              className="shrink-0 flex items-center justify-center w-7 h-7 mr-1 rounded-full bg-slate-200 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 active:bg-slate-300 dark:active:bg-slate-700 active:text-slate-900 dark:active:text-white transition-colors"
               aria-label="Ocultar submenu"
             >
               <ChevronDown size={14} />
@@ -288,11 +288,11 @@ export function BottomNav() {
 
       {/* ---- Show subs button when hidden ---- */}
       {activeTab.subs.length > 1 && !subsVisible && (
-        <div className="flex justify-end pr-2 pb-0.5 bg-[#0a1228]/95 border-t border-[#1e3054]/30">
+        <div className="flex justify-end pr-2 pb-0.5 bg-white/95 dark:bg-[#0a1228]/95 border-t border-slate-200 dark:border-[#1e3054]/30">
           <button
             type="button"
             onClick={() => setSubsVisible(true)}
-            className="flex items-center gap-1 px-2 py-0.5 text-[9px] text-slate-500 active:text-cyan-400 transition-colors"
+            className="flex items-center gap-1 px-2 py-0.5 text-[9px] text-slate-600 dark:text-slate-500 active:text-cyan-600 dark:active:text-cyan-400 transition-colors"
             aria-label="Mostrar submenu"
           >
             <span>{activeTab.label}</span>
@@ -302,7 +302,7 @@ export function BottomNav() {
       )}
 
       {/* ---- Bottom row: all modules (horizontal scroll) ---- */}
-      <nav className="bg-[#0a1228]/95 backdrop-blur-xl border-t border-[#1e3054]/60 safe-area-bottom">
+      <nav className="bg-white/95 dark:bg-[#0a1228]/95 backdrop-blur-xl border-t border-slate-200 dark:border-[#1e3054]/60 safe-area-bottom shadow-[0_-4px_20px_rgba(0,0,0,0.04)] dark:shadow-none">
         <div
           ref={tabsRef}
           className="overflow-x-auto no-scrollbar h-14 px-1"
@@ -317,25 +317,25 @@ export function BottomNav() {
                   type="button"
                   data-tab-active="true"
                   onClick={() => setSubsVisible((v) => !v)}
-                  className="flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative text-cyan-400"
+                  className="flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative text-cyan-600 dark:text-cyan-400"
                 >
-                  <div className="flex items-center justify-center w-8 h-6 rounded-md bg-cyan-400/15">
+                  <div className="flex items-center justify-center w-8 h-6 rounded-md bg-cyan-100 dark:bg-cyan-400/15">
                     <Icon size={17} strokeWidth={2.5} />
                   </div>
-                  <span className="text-[9px] font-semibold tracking-wide text-cyan-400">{tab.label}</span>
-                  <div className="absolute bottom-0 w-1 h-1 rounded-full bg-cyan-400" />
+                  <span className="text-[9px] font-semibold tracking-wide text-cyan-600 dark:text-cyan-400">{tab.label}</span>
+                  <div className="absolute bottom-0 w-1 h-1 rounded-full bg-cyan-500 dark:bg-cyan-400" />
                 </button>
               ) : (
                 <Link
                   key={tab.href}
                   href={tab.href}
                   data-tab-active="false"
-                  className="flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative text-slate-500 active:text-slate-300"
+                  className="flex flex-col items-center justify-center gap-0.5 min-w-[3.5rem] shrink-0 py-1 px-2 rounded-xl transition-all duration-200 relative text-slate-600 dark:text-slate-500 active:text-slate-900 dark:active:text-slate-300"
                 >
                   <div className="flex items-center justify-center w-8 h-6 rounded-md">
                     <Icon size={17} strokeWidth={1.8} />
                   </div>
-                  <span className="text-[9px] font-semibold tracking-wide text-slate-500">{tab.label}</span>
+                  <span className="text-[9px] font-semibold tracking-wide text-slate-600 dark:text-slate-500">{tab.label}</span>
                 </Link>
               );
             })}

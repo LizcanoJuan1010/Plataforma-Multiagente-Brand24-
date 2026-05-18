@@ -17,6 +17,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from config import AGENTS_DIR, DOCS_DIR, MODEL_NAME, get_llm_client
 from core.tools import get_tools_schema, call_tool
 from core.memory import get_memory_context
+from core.llm_router import get_legal_completion_kwargs, LEGAL_AGENTS
 from logger import get_logger
 
 logger = get_logger("agents")
@@ -62,6 +63,11 @@ class AgentDefinition:
     # Tope de tokens de salida. Default global = 8192 (DEFAULT_MAX_RESPONSE_TOKENS).
     # Para agentes que generan briefings/planes largos puede subirse vía YAML.
     max_response_tokens: int = 0   # 0 = usar default global; >0 = override
+    # --- Plan v1.1 — Fase 0: agentes legales con V4 Pro + thinking ---
+    preferred_model: str = ""       # "" = default global MODEL_NAME; ej. "deepseek-v4-pro"
+    thinking_mode: str = ""         # "" | "auto" | "enabled" | "disabled"
+    reasoning_effort: str = ""      # "" | "low" | "medium" | "high"
+    rag_categories: list[str] = field(default_factory=list)  # categorias default para kb_search
 
 
 DIVISIONS: dict[str, dict] = {
@@ -151,7 +157,9 @@ class AgentOrchestrator:
         """Carga todos los archivos YAML de agentes y la KB."""
         self._kb = _load_knowledge_base()
         target_dir = agents_dir or AGENTS_DIR
-        for yaml_path in sorted(target_dir.glob("*.yaml")):
+        # Plan v1.1 — Fase 0: rglob para incluir subdirectorios como agents/legal/.
+        # Mantiene compat con YAMLs flat en la raíz de agents/.
+        for yaml_path in sorted(target_dir.rglob("*.yaml")):
             with open(yaml_path, "r", encoding="utf-8") as f:
                 data = yaml.safe_load(f)
             agent = AgentDefinition(
@@ -176,6 +184,11 @@ class AgentOrchestrator:
                 search_instructions=data.get("search_instructions", ""),
                 requires_quality_gate=data.get("requires_quality_gate", True),
                 max_response_tokens=int(data.get("max_response_tokens", 0)),
+                # Plan v1.1 — Fase 0
+                preferred_model=str(data.get("preferred_model", "") or ""),
+                thinking_mode=str(data.get("thinking_mode", "") or ""),
+                reasoning_effort=str(data.get("reasoning_effort", "") or ""),
+                rag_categories=list(data.get("rag_categories", []) or []),
             )
             self._agents[agent.id] = agent
             logger.info(f"[Agente] {agent.name} cargado ({len(agent.tools)} tools)")
@@ -344,6 +357,7 @@ class AgentOrchestrator:
         rag_categories: list[str] | None = None,
         generation_caps: list[str] | None = None,
         thinking: bool = False,
+        user_id: str | None = None,
     ) -> AsyncGenerator[dict, None]:
         """
         Chat unificado con pipeline multi-agente.
@@ -493,6 +507,7 @@ class AgentOrchestrator:
                 roles_context=roles_context,
                 thinking=thinking,
                 max_tool_rounds=adaptive_rounds,
+                user_id=user_id,
             ):
                 if evt["event"] == "token":
                     agent_response += evt["data"]
@@ -529,14 +544,19 @@ class AgentOrchestrator:
         kb_filter: list[str] | None = None,
         roles_context: list[str] | None = None,
         user_query: str | None = None,
+        user_id: str | None = None,
     ) -> str:
         """
         Construye el system prompt completo:
         KB selectiva + prompt del agente + bloques de calidad + memorias.
 
+        AISLAMIENTO POR USUARIO (fix 2026-05): cuando viene `user_id`, todas
+        las memorias inyectadas son SOLO de la partición de ese usuario. Antes
+        del fix, las memorias eran globales por agente y se mezclaba contexto
+        entre usuarios. CRÍTICO para privacidad.
+
         Si `user_query` viene, además inyecta memorias HISTÓRICAS cross-agent
-        relevantes a la query (§3.4) — diferentes a las memorias del propio
-        agente que se cargan después en el bloque #9.
+        relevantes a la query — SIEMPRE dentro de la partición del user.
         """
         parts = []
 
@@ -623,14 +643,18 @@ class AgentOrchestrator:
         if user_query:
             try:
                 from core.memory import get_relevant_memory_context
-                rel_mem = await get_relevant_memory_context(user_query, limit=3)
+                rel_mem = await get_relevant_memory_context(
+                    user_query, limit=3, user_id=user_id,
+                )
                 if rel_mem:
                     parts.append(rel_mem)
             except Exception as e:
                 logger.warning(f"[BuildPrompt] retrieval de memoria relevante falló: {e}")
 
-        # 9b. Memorias persistentes del propio agente (top-30 sin filtrar)
-        mem_ctx = await get_memory_context(agent.id)
+        # 9b. Memorias del agente filtradas por user_id (fix 2026-05).
+        # Antes inyectaba TODAS las memorias del agente — incluyendo las de
+        # otros usuarios. Ahora estrictamente solo las del user actual.
+        mem_ctx = await get_memory_context(agent.id, user_id=user_id)
         if mem_ctx:
             parts.append(mem_ctx)
 
@@ -711,15 +735,21 @@ class AgentOrchestrator:
         user_message: str,
         kb_filter: list[str] | None = None,
         roles_context: list[str] | None = None,
+        user_id: str | None = None,
     ) -> list[ChatCompletionMessageParam]:
         """Construye el array de mensajes: [system, ...history, user].
+
+        AISLAMIENTO POR USUARIO (fix 2026-05): `user_id` se propaga al
+        system_prompt para que las memorias inyectadas (top-30 + relevantes)
+        sean SOLO de la partición de ese usuario. Sin esto, los agentes
+        veían contexto de OTROS usuarios en su prompt — fuga de privacidad.
 
         Pasa `user_query=user_message` a `_build_system_prompt` para que active
         el retrieval de memorias relevantes (§3.4).
         """
         system_prompt = await self._build_system_prompt(
             agent, kb_filter=kb_filter, roles_context=roles_context,
-            user_query=user_message,
+            user_query=user_message, user_id=user_id,
         )
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": system_prompt}
@@ -734,13 +764,18 @@ class AgentOrchestrator:
                         max_tokens: int = DEFAULT_MAX_RESPONSE_TOKENS,
                         stream: bool = False, timeout: float = LLM_CALL_TIMEOUT,
                         retries: int = 1,
-                        thinking: bool = False):
+                        thinking: bool = False,
+                        agent: "AgentDefinition | None" = None):
         """Llamada al LLM con timeout + retry automático en errores transientes.
         Retries: 1 (original) + 1 reintento = 2 intentos totales por defecto.
 
         thinking: Solo aplica a modelos deepseek-v4-*. Activa razonamiento
         interno (más latencia, más reasoning_tokens). Default False preserva
-        costo/latencia anterior (V3.2/non-thinking)."""
+        costo/latencia anterior (V3.2/non-thinking).
+
+        agent (Plan v1.1 — Fase 0): si se pasa el AgentDefinition, aplicamos
+        overrides para agentes legales: V4 Pro + thinking + reasoning_effort
+        según campos del YAML (preferred_model, thinking_mode, reasoning_effort)."""
         kwargs = {
             "model": MODEL_NAME,
             "messages": messages,
@@ -757,6 +792,25 @@ class AgentOrchestrator:
             kwargs["extra_body"] = {
                 "thinking": {"type": "enabled" if thinking else "disabled"}
             }
+
+        # Plan v1.1 — Fase 0: overrides para agentes legales (V4 Pro + thinking).
+        # Aplica DESPUÉS del bloque V4 default para sobreescribirlo. Solo cuando
+        # se nos pasa un AgentDefinition con preferred_model/thinking_mode o
+        # cuando el agente está en LEGAL_AGENTS.
+        if agent is not None:
+            legal_overrides = get_legal_completion_kwargs(
+                agent_id=getattr(agent, "id", ""),
+                preferred_model=getattr(agent, "preferred_model", "") or "",
+                thinking_mode=getattr(agent, "thinking_mode", "") or "",
+                reasoning_effort=getattr(agent, "reasoning_effort", "") or "",
+            )
+            if "model" in legal_overrides:
+                kwargs["model"] = legal_overrides["model"]
+            if "extra_body" in legal_overrides:
+                # Mergear sin destruir lo que ya hay (ej. thinking del bloque V4)
+                merged = dict(kwargs.get("extra_body") or {})
+                merged.update(legal_overrides["extra_body"])
+                kwargs["extra_body"] = merged
 
         last_exc = None
         for attempt in range(retries + 1):
@@ -788,11 +842,17 @@ class AgentOrchestrator:
         if last_exc:
             raise last_exc
 
-    async def _execute_tool(self, name: str, args: dict, agent_id: str) -> str:
-        """Ejecuta una tool con timeout. Los errores se marcan claramente para que el LLM no los confunda con datos."""
+    async def _execute_tool(
+        self, name: str, args: dict, agent_id: str, user_id: str | None = None
+    ) -> str:
+        """Ejecuta una tool con timeout. Los errores se marcan claramente para que el LLM no los confunda con datos.
+
+        `user_id` se propaga a `call_tool` para que tools sensibles como
+        `save_memory` puedan particionar por usuario (fix 2026-05).
+        """
         try:
             result = await asyncio.wait_for(
-                call_tool(name, args, agent_id=agent_id),
+                call_tool(name, args, agent_id=agent_id, user_id=user_id),
                 timeout=TOOL_CALL_TIMEOUT,
             )
             return result
@@ -899,6 +959,7 @@ class AgentOrchestrator:
             try:
                 response = await self._call_llm(
                     messages, tools=tools_schema, temperature=TOOL_TEMPERATURE,
+                    agent=agent,
                 )
             except TimeoutError as e:
                 logger.error(f"[Orchestrator] {e}", exc_info=True)
@@ -986,14 +1047,21 @@ class AgentOrchestrator:
         user_message: str,
         history: list[dict] | None = None,
         file_context: list[dict] | None = None,
+        user_id: str | None = None,
     ) -> str:
         """
         Ejecucion no-streaming del orquestador multi-agente.
         Consume run_orchestrator_stream() y colecta todos los tokens en un string.
         Ideal para canales sin streaming (Telegram, WhatsApp).
+
+        AISLAMIENTO POR USUARIO (fix 2026-05): `user_id` se propaga al
+        stream interno para que memorias inyectadas y save_memory queden
+        particionadas por usuario.
         """
         tokens: list[str] = []
-        async for evt in self.run_orchestrator_stream(user_message, history, file_context):
+        async for evt in self.run_orchestrator_stream(
+            user_message, history, file_context, user_id=user_id,
+        ):
             if evt["event"] == "token":
                 tokens.append(evt["data"])
             elif evt["event"] == "error":
@@ -1005,13 +1073,22 @@ class AgentOrchestrator:
         agent_id: str,
         user_message: str,
         history: list[dict] | None = None,
+        user_id: str | None = None,
     ) -> str:
-        """Ejecucion no-streaming con multi-round tool calling y timeouts."""
+        """Ejecucion no-streaming con multi-round tool calling y timeouts.
+
+        AISLAMIENTO POR USUARIO (fix 2026-05): `user_id` se propaga a
+        `_build_messages` para que las memorias inyectadas en system_prompt
+        sean exclusivamente del user. Sin esto, el agente veía contexto
+        cruzado entre usuarios.
+        """
         agent = self.get_agent(agent_id)
         if not agent:
             return f"Error: agente '{agent_id}' no encontrado."
 
-        messages = await self._build_messages(agent, history or [], user_message)
+        messages = await self._build_messages(
+            agent, history or [], user_message, user_id=user_id,
+        )
 
         try:
             messages = await self._resolve_tools(agent, messages)
@@ -1019,6 +1096,7 @@ class AgentOrchestrator:
             response = await self._call_llm(
                 messages, temperature=agent.temperature,
                 max_tokens=agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS,
+                agent=agent,
             )
             # Si el LLM cortó por longitud, lo registramos para visibilidad —
             # el cliente verá una respuesta truncada y conviene saberlo.
@@ -1048,9 +1126,15 @@ class AgentOrchestrator:
         roles_context: list[str] | None = None,
         thinking: bool = False,
         max_tool_rounds: int | None = None,
+        user_id: str | None = None,
     ) -> AsyncGenerator[dict, None]:
         """
         Ejecucion streaming con multi-round tool calling.
+
+        AISLAMIENTO POR USUARIO (fix 2026-05): `user_id` se propaga a
+        `_build_messages` para filtrar memorias y a `call_tool` para que
+        save_memory persista con user_id (sin esto, las memorias se
+        guardaban globalmente por agente y se mezclaban entre users).
 
         `max_tool_rounds` permite override por llamada (§3.3): el orquestador
         sube a 7 cuando thinking=true o cuando el plan tiene ≥2 agentes (más
@@ -1065,6 +1149,7 @@ class AgentOrchestrator:
         messages = await self._build_messages(
             agent, history or [], user_message,
             kb_filter=kb_filter, roles_context=roles_context,
+            user_id=user_id,
         )
 
         # Multi-round tool calling (non-streaming)
@@ -1109,6 +1194,7 @@ class AgentOrchestrator:
                         temperature=TOOL_TEMPERATURE,
                         thinking=thinking,
                         stream=True,
+                        agent=agent,
                     )
                 except TimeoutError:
                     yield {"event": "error", "data": "Timeout contactando al LLM."}
@@ -1227,7 +1313,7 @@ class AgentOrchestrator:
                             }),
                         }
                         await asyncio.sleep(0)  # Flush tool_start
-                        result = await self._execute_tool(tool_name, tool_args, agent.id)
+                        result = await self._execute_tool(tool_name, tool_args, agent.id, user_id=user_id)
                         result_preview = result[:400].replace("\n", " ")
                         if len(result) > 400:
                             result_preview += "..."
@@ -1336,7 +1422,7 @@ class AgentOrchestrator:
                     }
                     await asyncio.sleep(0)  # Flush tool_start antes de ejecutar
 
-                    result = await self._execute_tool(tool_name, args, agent.id)
+                    result = await self._execute_tool(tool_name, args, agent.id, user_id=user_id)
                     result_preview = result[:400].replace("\n", " ")
                     if len(result) > 400:
                         result_preview += "..."
@@ -1458,7 +1544,7 @@ class AgentOrchestrator:
             effective_max = agent.max_response_tokens or DEFAULT_MAX_RESPONSE_TOKENS
             stream = await self._call_llm(
                 messages, temperature=agent.temperature, stream=True, timeout=LLM_CALL_TIMEOUT,
-                thinking=thinking, max_tokens=effective_max,
+                thinking=thinking, max_tokens=effective_max, agent=agent,
             )
             buffer = ""
             saw_length_finish = False
@@ -1477,7 +1563,7 @@ class AgentOrchestrator:
                 if parsed_tool:
                     tool_name, tool_args = parsed_tool
                     logger.info(f"[Tool Fallback Final] Parsed text tool call in final response: {tool_name}({tool_args})")
-                    result = await self._execute_tool(tool_name, tool_args, agent.id)
+                    result = await self._execute_tool(tool_name, tool_args, agent.id, user_id=user_id)
                     yield {"event": "token", "data": "\n\n" + result}
             else:
                 yield {"event": "token", "data": "[El agente no genero respuesta. Intenta reformular tu pregunta.]"}

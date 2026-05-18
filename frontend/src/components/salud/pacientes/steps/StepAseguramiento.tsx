@@ -69,7 +69,7 @@ export default function StepAseguramiento({ data, onChange, errors }: StepAsegur
             onBlur={() => setTimeout(() => setShowEpsDropdown(false), 200)}
           />
           {showEpsDropdown && filteredEps.length > 0 && (
-            <div className="absolute z-20 w-full mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-700 bg-slate-950 shadow-xl">
+            <div className="absolute z-[60] w-full mt-1 max-h-48 overflow-y-auto rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-2xl">
               {filteredEps.map((ep) => (
                 <button
                   key={ep.codigo}

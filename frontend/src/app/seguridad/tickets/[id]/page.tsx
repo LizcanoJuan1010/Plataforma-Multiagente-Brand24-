@@ -228,8 +228,8 @@ export default function TicketDetailPage() {
             </button>
             {showStatusDropdown && (
               <>
-                <div className="fixed inset-0 z-10" onClick={() => setShowStatusDropdown(false)} />
-                <div className="absolute right-0 top-full mt-1 z-20 w-48 bg-[#162036] border border-[#1e3054] rounded-xl shadow-2xl overflow-hidden">
+                <div className="fixed inset-0 z-[55]" onClick={() => setShowStatusDropdown(false)} />
+                <div className="absolute right-0 top-full mt-1 z-[60] w-48 bg-white dark:bg-[#162036] border border-slate-200 dark:border-[#1e3054] rounded-xl shadow-2xl overflow-hidden">
                   {STATUS_OPTIONS.map((opt) => (
                     <button
                       key={opt.value}

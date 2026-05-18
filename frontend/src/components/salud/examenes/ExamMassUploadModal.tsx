@@ -282,7 +282,7 @@ export default function ExamMassUploadModal({
                     )}
                   </div>
                   {showPacienteDropdown && pacienteOptions.length > 0 && (
-                    <div className="absolute z-30 left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-h-52 overflow-y-auto">
+                    <div className="absolute z-[60] left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg shadow-2xl max-h-52 overflow-y-auto">
                       {pacienteOptions.map((p) => (
                         <button
                           key={p.id}

@@ -135,7 +135,7 @@ export default function SubstanceSearch({
 
         {/* Dropdown */}
         {open && query.length >= 2 && (
-          <div className="absolute z-30 left-0 right-0 mt-1 bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-h-64 overflow-y-auto">
+          <div className="absolute z-[60] left-0 right-0 mt-1 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg shadow-2xl max-h-64 overflow-y-auto">
             {loading && results.length === 0 && (
               <div className="flex items-center justify-center py-4">
                 <Loader2 size={16} className="animate-spin text-blue-400" />

@@ -94,3 +94,91 @@ def get_available_providers() -> dict[str, bool]:
         "anthropic": bool(ANTHROPIC_API_KEY),
         "google": bool(GOOGLE_AI_KEY),
     }
+
+
+# ---------------------------------------------------------------------------
+# Plan v1.1 — Fase 0: agentes juridicos especializados con DeepSeek V4 Pro
+# ---------------------------------------------------------------------------
+# Estos agentes activan razonamiento profundo (thinking enabled) y usan el
+# modelo Pro en lugar de Flash. La activacion final puede ser overridada por
+# el campo `preferred_model` y `thinking_mode` del YAML del agente.
+
+LEGAL_AGENTS: set[str] = {
+    "legal_dispatcher",
+    "legal_constitucional",
+    "legal_electoral",
+    "legal_contratacion_estatal",
+    "legal_disciplinario",
+    "legal_penal",
+    "legal_administrativo",
+    "legal_fiscal_control",
+    "legal_jep_transicional",
+    "legal_dd_humanos",
+    "legal_tributario",
+    "legal_laboral",
+    "legal_ambiental",
+    "legal_indigena_etnico",
+    "legal_internacional",
+    "legal_familia",
+    "legal_civil",
+    "legal_comercial_societario",
+    "legal_competencia_consumidor",
+    "legal_financiero_seguros",
+    "legal_propiedad_intelectual",
+    "legal_agrario_tierras",
+    "legal_urbanistico",
+    "legal_militar_policia",
+    "legal_notarial_registral",
+}
+
+# Modelos validos a este momento (mayo 2026). Mantener sincronizado con
+# api-docs.deepseek.com/quick_start/pricing.
+DEEPSEEK_V4_FLASH = "deepseek-v4-flash"
+DEEPSEEK_V4_PRO = "deepseek-v4-pro"
+DEEPSEEK_VALID_MODELS = {DEEPSEEK_V4_FLASH, DEEPSEEK_V4_PRO}
+
+
+def get_legal_completion_kwargs(
+    agent_id: str,
+    preferred_model: str = "",
+    thinking_mode: str = "",
+    reasoning_effort: str = "",
+    base_kwargs: dict | None = None,
+) -> dict:
+    """Construye kwargs para chat.completions.create cuando el agente es legal.
+
+    - Si `preferred_model` esta seteado en el YAML, gana sobre el default.
+    - Si el agente esta en LEGAL_AGENTS y no hay preferred_model, default a V4 Pro.
+    - `thinking_mode`:
+        ""           -> no override (deja config existente del wrapper _call_llm)
+        "auto"       -> enabled (Pro maneja internamente cuando "pensar")
+        "enabled"    -> fuerza thinking on
+        "disabled"   -> fuerza thinking off
+    - `reasoning_effort`: low / medium / high (DeepSeek V4 Pro)
+
+    Retorna un dict con `model` y/o `extra_body` listos para mergear.
+    """
+    kw: dict = dict(base_kwargs or {})
+
+    # 1. Resolver modelo
+    if preferred_model and preferred_model in DEEPSEEK_VALID_MODELS:
+        kw["model"] = preferred_model
+    elif agent_id in LEGAL_AGENTS:
+        kw["model"] = DEEPSEEK_V4_PRO
+
+    # 2. Resolver thinking y reasoning_effort
+    extra_body = dict(kw.get("extra_body") or {})
+    if thinking_mode == "enabled" or (thinking_mode == "auto" and agent_id in LEGAL_AGENTS):
+        extra_body["thinking"] = {"type": "enabled"}
+    elif thinking_mode == "disabled":
+        extra_body["thinking"] = {"type": "disabled"}
+    # else: no tocamos thinking — _call_llm wrapper decide
+
+    if reasoning_effort in {"low", "medium", "high"}:
+        extra_body["reasoning_effort"] = reasoning_effort
+    elif agent_id in LEGAL_AGENTS and "reasoning_effort" not in extra_body:
+        extra_body["reasoning_effort"] = "medium"
+
+    if extra_body:
+        kw["extra_body"] = extra_body
+    return kw

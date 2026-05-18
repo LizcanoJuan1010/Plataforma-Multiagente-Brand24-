@@ -518,13 +518,30 @@ async def _analyze_sentiment_async(text: str) -> dict:
     try:
         client = get_llm_client()
         truncated = text[:500]
-        response = await client.chat.completions.create(
+        # max_tokens=200: con 100 el modelo cortaba por length antes de emitir
+        # el JSON (reasoning tokens consumian el budget) y devolvia "" => parse_error.
+        # response_format json_object fuerza salida JSON valida en proveedores compatibles.
+        kwargs = dict(
             model=MODEL_NAME,
             messages=[{"role": "user", "content": _SENTIMENT_PROMPT + truncated}],
             temperature=0.1,
-            max_tokens=100,
+            max_tokens=200,
         )
-        raw = response.choices[0].message.content.strip()
+        try:
+            response = await client.chat.completions.create(
+                **kwargs, response_format={"type": "json_object"}
+            )
+        except Exception:
+            # Proveedor que no soporta response_format: reintentar sin el campo
+            response = await client.chat.completions.create(**kwargs)
+        choice = response.choices[0]
+        raw = (choice.message.content or "").strip()
+        if not raw:
+            finish = getattr(choice, "finish_reason", "unknown")
+            logger.warning(
+                f"[Social] Sentiment LLM devolvio vacio (finish={finish}); fallback"
+            )
+            return _neutral_fallback(f"empty_{finish}")
         # Extraer JSON de la respuesta
         start = raw.find("{")
         end = raw.rfind("}") + 1

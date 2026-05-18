@@ -259,11 +259,11 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
           onClick={() => setIsOpen(false)}
           className={`flex items-center space-x-2.5 px-3 py-2.5 rounded-lg text-xs font-semibold transition-all duration-200 ${
             active
-              ? "bg-white/10 text-white"
-              : "text-slate-500 hover:text-slate-300 hover:bg-white/5"
+              ? "bg-campaign-primary/10 text-campaign-primary dark:bg-white/10 dark:text-white"
+              : "text-slate-600 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5"
           }`}
         >
-          <Icon size={14} className={active ? "text-campaign-yellow" : "text-slate-600"} />
+          <Icon size={14} className={active ? "text-campaign-primary dark:text-campaign-yellow" : "text-slate-400 dark:text-slate-600"} />
           <span>{item.label}</span>
         </Link>
       );
@@ -277,7 +277,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
         className={`flex items-center space-x-3 px-4 py-3.5 rounded-xl text-sm font-bold transition-all duration-300 ${
           active
             ? "bg-gradient-to-r from-campaign-primary to-campaign-medium text-white shadow-md border-l-[3px] border-l-campaign-yellow border-y border-y-white/10"
-            : "text-slate-400 hover:text-white hover:bg-white/5 border border-transparent"
+            : "text-slate-600 dark:text-slate-400 hover:text-campaign-primary dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 border border-transparent"
         }`}
       >
         <Icon size={18} className={active ? "text-campaign-yellow" : "text-slate-500"} />
@@ -297,14 +297,14 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
       <div key={section.id} className="space-y-1">
         {/* Section header */}
         {section.alwaysOpen ? (
-          <p className="px-4 pt-4 pb-1 text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">
+          <p className="px-4 pt-4 pb-1 text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 dark:text-slate-500">
             {section.title}
           </p>
         ) : (
           <button
             onClick={() => toggleSection(section.id)}
             className={`flex items-center justify-between w-full px-4 py-2 mt-3 rounded-lg text-[10px] font-black uppercase tracking-[0.2em] transition-all duration-200 ${
-              active ? "text-campaign-yellow" : "text-slate-500 hover:text-slate-400"
+              active ? "text-campaign-primary dark:text-campaign-yellow" : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-400"
             }`}
           >
             <span>{section.title}</span>
@@ -323,9 +323,9 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
 
             {/* Grouped items with sub-headers */}
             {section.groups?.map((group) => (
-              <div key={group.subHeader} className="ml-3 pl-4 border-l border-[#1e3054]">
+              <div key={group.subHeader} className="ml-3 pl-4 border-l border-slate-200 dark:border-[#1e3054]">
                 {group.subHeader && (
-                  <p className="px-3 pt-3 pb-1 text-[9px] font-bold uppercase tracking-[0.15em] text-slate-600">
+                  <p className="px-3 pt-3 pb-1 text-[9px] font-bold uppercase tracking-[0.15em] text-slate-500 dark:text-slate-600">
                     {group.subHeader}
                   </p>
                 )}
@@ -350,7 +350,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
       ></div>
 
       <aside className={`
-        fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-[#0a1228] to-[#0f1729] text-white flex flex-col h-screen z-50 shadow-2xl overflow-hidden font-sans border-r border-[#1e3054] transition-all duration-300 ease-in-out
+        fixed inset-y-0 left-0 w-64 bg-gradient-to-b from-white to-slate-50 dark:from-[#0a1228] dark:to-[#0f1729] text-slate-900 dark:text-white flex flex-col h-screen z-50 shadow-2xl overflow-hidden font-sans border-r border-slate-200 dark:border-[#1e3054] transition-all duration-300 ease-in-out
         ${collapsed ? "lg:-translate-x-full" : "lg:translate-x-0"} ${isOpen ? "translate-x-0" : "-translate-x-full"}
       `}>
 
@@ -358,11 +358,11 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
         <div className="absolute top-0 right-0 w-48 h-48 bg-campaign-primary/8 rounded-full blur-3xl -z-10 pointer-events-none"></div>
         <div className="absolute bottom-0 left-0 w-48 h-48 bg-campaign-red/8 rounded-full blur-3xl -z-10 pointer-events-none"></div>
 
-        <div className="p-8 pb-6 flex flex-col items-center justify-center space-y-5 relative z-10 border-b border-white/5">
+        <div className="p-8 pb-6 flex flex-col items-center justify-center space-y-5 relative z-10 border-b border-slate-200 dark:border-white/5">
           {/* Mobile Close Button */}
           <button
             onClick={() => setIsOpen(false)}
-            className="lg:hidden absolute top-4 right-4 p-2 text-white/40 hover:text-white"
+            className="lg:hidden absolute top-4 right-4 p-2 text-slate-400 dark:text-white/40 hover:text-slate-900 dark:hover:text-white"
           >
             <X size={20} />
           </button>
@@ -371,7 +371,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
             <CondorIcon size={72} />
           </div>
           <div className="text-center">
-            <h1 className="font-black tracking-widest text-xs uppercase text-white drop-shadow-sm">
+            <h1 className="font-black tracking-widest text-xs uppercase text-campaign-primary dark:text-white drop-shadow-sm">
               Condor AI
             </h1>
             <p className="text-[9px] text-campaign-yellow mt-1.5 uppercase tracking-widest font-black bg-campaign-yellow/10 inline-block px-3 py-1 rounded-full border border-campaign-yellow/20">Admin / Analytics Room</p>
@@ -382,10 +382,10 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
           {NAV_CONFIG.map(renderSection)}
         </nav>
 
-        <div className="p-4 relative z-10 bg-[#080d1a]/50 border-t border-[#1e3054]">
+        <div className="p-4 relative z-10 bg-slate-100/60 dark:bg-[#080d1a]/50 border-t border-slate-200 dark:border-[#1e3054]">
           <button
             onClick={() => signOut()}
-            className="flex items-center justify-center space-x-3 w-full px-4 py-3 border border-white/10 rounded-xl text-slate-300 hover:text-white transition-all hover:bg-campaign-red/20 hover:border-campaign-red/30"
+            className="flex items-center justify-center space-x-3 w-full px-4 py-3 border border-slate-300 dark:border-white/10 rounded-xl text-slate-700 dark:text-slate-300 hover:text-campaign-red dark:hover:text-white transition-all hover:bg-campaign-red/10 dark:hover:bg-campaign-red/20 hover:border-campaign-red/40 dark:hover:border-campaign-red/30"
           >
             <LogOut size={16} />
             <span className="font-bold text-xs tracking-wide">Cerrar Sesion</span>

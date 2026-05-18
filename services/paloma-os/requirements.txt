@@ -21,7 +21,17 @@ pymongo>=4.6.0
 pydantic[email]>=2.0.0
 markdown>=3.5.0
 scikit-learn>=1.3.0
-kerykeion>=4.0.0
+kerykeion>=5.12,<6
+# Motor astronómico crudo. El paquete PyPI se llama `pyswisseph`, pero el
+# import-name es `swisseph` (clásico mismatch). Lo fijamos explícito porque
+# en v5 usamos: swe.fixstar2_ut (estrellas fijas), swe.sol_eclipse_when_glob
+# (eclipses solares), swe.lun_eclipse_when (lunares), swe.rise_trans
+# (sunrise/sunset para horas planetarias) — features que Kerykeion v5 todavía
+# no expone directamente como API alta.
+pyswisseph>=2.10
+# Timezone offline desde lat/lng. Quita la dependencia de geocoding online
+# que tenía AstrologicalSubject cuando `tz_str` venía vacío.
+timezonefinder>=6.5
 anthropic>=0.30.0
 google-generativeai>=0.8.0
 pysentimiento>=0.7.0

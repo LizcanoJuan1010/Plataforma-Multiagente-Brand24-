@@ -270,6 +270,17 @@ FIRECRAWL_URL: str = os.getenv("FIRECRAWL_URL", "http://localhost:3002/v1")
 MONGODB_URI: str = os.getenv("MONGODB_URI", "")
 MONGODB_DB_NAME: str = os.getenv("MONGODB_DB_NAME", "paloma_os")
 
+# Astrology engine selector. "v4" mantiene el motor legacy (astrology_tools.py
+# usando AstrologicalSubject + SynastryAspects + NatalAspects de Kerykeion v4).
+# "v5" enciende el paquete nuevo core/astrology/ que usa las factories de
+# Kerykeion v5.12 + swisseph nativo + flatlib + timezonefinder, exponiendo
+# dignidades, almuten, patrones, partes árabes, estrellas fijas, VOC, horas
+# planetarias, tránsitos timeline, eclipses, progresiones, retornos, sinastría
+# con score Discepolo oficial, house overlays bidireccionales, carta compuesta,
+# comparación N-way para multi-subject y cartas mundanas.
+# Rollback en 30s: ASTROLOGY_ENGINE=v4 + restart container.
+ASTROLOGY_ENGINE: str = os.getenv("ASTROLOGY_ENGINE", "v5")
+
 # Redis (resumable chat streams). Vacío = deshabilitado, el chat cae al path legacy.
 REDIS_URL: str = os.getenv("REDIS_URL", "")
 

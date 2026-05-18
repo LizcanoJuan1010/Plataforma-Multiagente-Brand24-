@@ -836,6 +836,8 @@ async def _analyze_flagged(flagged: list[dict], orchestrator) -> list[dict]:
         response = await orchestrator.run_agent(
             agent_id=agent.id,
             user_message=prompt,
+            # Worker fiscal monitor — partición system (fix 2026-05).
+            user_id="__system_fiscal_monitor__",
         )
 
         tokens_est = len(prompt) // 4 + len(response) // 4

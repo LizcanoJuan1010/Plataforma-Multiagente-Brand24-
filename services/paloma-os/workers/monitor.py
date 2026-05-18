@@ -800,6 +800,8 @@ async def _analyze_batch(items: list[dict], orchestrator) -> dict | None:
         response = await orchestrator.run_agent(
             agent_id=agent.id,
             user_message=prompt,
+            # Worker monitor — partición system para aislar memorias (fix 2026-05).
+            user_id="__system_monitor__",
         )
 
         tokens_est = len(prompt) // 4 + len(response) // 4

@@ -1278,6 +1278,83 @@ TOOL_SCHEMAS: dict[str, dict] = {
             },
         },
     },
+    # ---- derecho_rag externo (corpus juridico curado en Atlas) ----
+    "derecho_rag_search": {
+        "type": "function",
+        "function": {
+            "name": "derecho_rag_search",
+            "description": (
+                "Busca en el CORPUS JURIDICO OFICIAL CURADO (MongoDB Atlas externo, "
+                "db: derecho_rag). Este es el corpus PRIMARIO para los agentes legales: "
+                "contiene chunks ya procesados de codigos, leyes, sentencias, doctrina "
+                "y jurisprudencia colombiana. USALO COMO PRIMERA FUENTE — los libros "
+                "subidos por el equipo (kb_search) son COMPLEMENTARIOS, no primarios."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Consulta en lenguaje natural. Usa terminologia juridica precisa.",
+                    },
+                    "rama": {
+                        "type": "string",
+                        "description": "Filtro opcional de categoria/rama (ej. 'constitucional', 'penal', 'tributario'). Si se omite, busca en todas.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Numero maximo de fragmentos (1-20). Default 8.",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    "derecho_rag_health": {
+        "type": "function",
+        "function": {
+            "name": "derecho_rag_health",
+            "description": "Diagnostico de la conexion a derecho_rag: verifica acceso al Atlas externo y muestra el schema detectado (collections, campos, indices, dimensionalidad). Util para troubleshooting.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    # ---- KB Universal (libros, doctrina, normas subidas por el equipo) ----
+    "kb_search": {
+        "type": "function",
+        "function": {
+            "name": "kb_search",
+            "description": (
+                "Busca en la Base de Conocimiento Universal de PalomaOS (libros, "
+                "doctrina, normas y materiales que el equipo ha cargado). "
+                "Filtra automaticamente por TU especialidad (agente que llama). "
+                "USALO COMO PRIMER PASO antes de responder cualquier consulta "
+                "para apoyarte en el material curado. Si tu busqueda restringida "
+                "no devuelve nada, el tool intenta automaticamente con 'todos'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Consulta en lenguaje natural. Ej: 'tutela contra particulares', 'art. 23 CP derecho de peticion'.",
+                    },
+                    "categoria": {
+                        "type": "string",
+                        "description": "Filtro de categoria opcional (ej. 'constitucional', 'penal', 'jurisprudencia', 'doctrina_juridica'). Si se omite, busca en todas tus categorias.",
+                    },
+                    "agente": {
+                        "type": "string",
+                        "description": "Override del filtro por agente. Default: tu propio ID. Usa 'todos' para buscar en todo el corpus universal.",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Numero maximo de fragmentos a retornar (1-20). Default 8.",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
     # ---- Legal / Juridico ----
     "legal_search": {
         "type": "function",
@@ -2259,6 +2336,12 @@ TOOL_SCHEMAS: dict[str, dict] = {
 # Mapeo: nombre de "servidor" MCP -> herramientas que contiene
 # Esto permite que los YAML de agentes sigan usando tools: [web_search, file_reader]
 SERVER_TOOLS: dict[str, list[str]] = {
+    # derecho_rag externo (Plan v1.1 — Fase 0.5, corpus juridico Atlas)
+    "derecho_rag": ["derecho_rag_search", "derecho_rag_health"],
+    "derecho_rag_search": ["derecho_rag_search"],   # alias para listing directo
+    # KB Universal (Plan v1.1 — Fase 0)
+    "knowledge_base": ["kb_search"],
+    "kb_search": ["kb_search"],   # alias para YAMLs que listen `kb_search` directo
     "web_search": ["web_search"],
     "file_reader": ["read_file", "list_documents"],
     "google_trends": ["google_trends", "google_trends_related", "google_trending"],
@@ -2316,8 +2399,22 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "reports": ["fiscal_generate_report"],
     "alerts": ["create_alert", "get_alerts", "alerts_get_stats"],
     "ephemeris_calculate": [
+        # Legacy v4 (mantienen firma actual)
         "ephemeris_natal", "ephemeris_transits", "ephemeris_synastry",
         "ephemeris_horary", "ephemeris_daily",
+        # v5 ─ 17 nuevas tools: sinastría avanzada, tradicional, partes árabes,
+        # estrellas fijas, patrones, VOC, horas planetarias, horaria completa,
+        # tránsitos timeline, eclipses, progresiones, retornos, mundano.
+        "ephemeris_relationship_score", "ephemeris_house_overlay",
+        "ephemeris_composite", "ephemeris_compare_subjects",
+        "ephemeris_progressions", "ephemeris_planetary_return",
+        "ephemeris_eclipses",
+        "ephemeris_traditional", "ephemeris_patterns",
+        "ephemeris_arabic_parts", "ephemeris_fixed_stars",
+        "ephemeris_void_of_course", "ephemeris_planetary_hours",
+        "ephemeris_horary_full",
+        "ephemeris_country_chart", "ephemeris_cardinal_ingress",
+        "ephemeris_mundane_climate",
     ],
     "rag": [
         "rag_search_news", "rag_search_social", "rag_get_briefs",
@@ -2888,15 +2985,21 @@ def _generate_chart(arguments: dict) -> str:
     return f"```chart-json\n{json.dumps(chart_config)}\n```"
 
 
-async def _save_memory(arguments: dict, agent_id: str) -> str:
-    """Guarda un recuerdo persistente para el agente."""
+async def _save_memory(arguments: dict, agent_id: str, user_id: str = "") -> str:
+    """Guarda un recuerdo persistente para el agente + usuario.
+
+    AISLAMIENTO POR USUARIO (fix 2026-05): cada memoria queda particionada
+    por (agent_id, user_id). Sin esto, todos los usuarios compartían las
+    memorias del agente — fuga de privacidad. Si user_id no llega
+    (caller legacy), se guarda con LEGACY_USER_ID y se loggea warning.
+    """
     if not agent_id:
         return "Error: no se pudo identificar el agente."
     content = arguments.get("content", "").strip()
     category = arguments.get("category", "general")
     if not content:
         return "Error: se requiere contenido para guardar."
-    await add_memory(agent_id, content, category)
+    await add_memory(agent_id, content, category, user_id=user_id or None)
     return f"Memoria guardada exitosamente: [{category}] {content}"
 
 
@@ -4150,6 +4253,162 @@ async def _linkedin_profile_info(arguments: dict) -> str:
         return f"Error buscando perfil en LinkedIn: {e}"
 
 
+# ---- derecho_rag externo (Atlas corpus juridico) ----
+
+async def _derecho_rag_search(arguments: dict) -> str:
+    """Busqueda en corpus juridico curado Atlas externo (db: derecho_rag).
+    Auto-deteccion de schema; soporta $text, regex y $vectorSearch.
+    """
+    try:
+        from core.derecho_rag_client import (
+            is_configured, search_text, search_vector, detect_schema,
+            format_chunks_md,
+        )
+    except Exception as e:
+        return f"Error: no se pudo cargar el cliente derecho_rag: {e}"
+
+    if not is_configured():
+        return (
+            "Error: derecho_rag no esta configurado. "
+            "Debe setearse DERECHO_RAG_URI (o MONGO_URI) en .env.production. "
+            "Mientras tanto, usa kb_search para consultar libros del equipo."
+        )
+
+    query = (arguments.get("query") or "").strip()
+    if not query:
+        return "Error: se requiere `query`."
+
+    rama = arguments.get("rama") or None
+    try:
+        limit = max(1, min(int(arguments.get("limit", 8)), 20))
+    except (TypeError, ValueError):
+        limit = 8
+
+    try:
+        schema = await detect_schema()
+        if schema.get("error"):
+            return (
+                f"Error en derecho_rag: {schema['error']}. "
+                f"Collections detectadas: {schema.get('all_collections', [])[:10]}. "
+                f"Revisa el schema manualmente."
+            )
+
+        # Estrategia: text/regex (rapido, no requiere embedder). Vector search
+        # requeriria un embedder, que se anade en Fase 2 del plan.
+        chunks = await search_text(query=query, rama=rama, limit=limit)
+        if not chunks:
+            # Reintento sin filtro de rama
+            if rama:
+                chunks = await search_text(query=query, rama=None, limit=limit)
+
+        return format_chunks_md(chunks, schema, query)
+    except Exception as e:
+        return f"Error consultando derecho_rag: {e}"
+
+
+async def _derecho_rag_health(_arguments: dict | None = None) -> str:
+    """Health check / diagnostico del corpus externo."""
+    try:
+        from core.derecho_rag_client import health_check
+    except Exception as e:
+        return f"Error importando derecho_rag_client: {e}"
+    info = await health_check()
+    lines = ["### derecho_rag - Diagnostico\n"]
+    lines.append(f"- Configurado (URI presente): **{info.get('uri_present')}**")
+    lines.append(f"- DB target: `{info.get('db_name')}`")
+    lines.append(f"- Status: **{info.get('status')}**")
+    if info.get("error"):
+        lines.append(f"- Error: `{info['error']}`")
+    schema = info.get("schema") or {}
+    if schema:
+        lines.append(f"- Collections detectadas: `{schema.get('all_collections', [])}`")
+        lines.append(f"- Chunks collection: **`{schema.get('chunks_collection')}`**")
+        lines.append(f"- Text field: `{schema.get('text_field')}`")
+        lines.append(f"- Title field: `{schema.get('title_field')}`")
+        lines.append(f"- Category field: `{schema.get('category_field')}`")
+        lines.append(f"- Embedding field: `{schema.get('embedding_field')}` (dim={schema.get('embedding_dim')})")
+        lines.append(f"- Text index activo: **{schema.get('text_search_index')}**")
+        lines.append(f"- Vector search index: `{schema.get('vector_search_index')}`")
+        lines.append(f"- All search indexes: `{schema.get('all_search_indexes')}`")
+        lines.append(f"- Sample keys: `{schema.get('sample_keys')}`")
+    if "chunks_count" in info:
+        lines.append(f"- Total chunks (estimated): **{info['chunks_count']:,}**")
+    return "\n".join(lines)
+
+
+# ---- KB Universal (knowledge_base) ----
+
+async def _kb_search(arguments: dict, agent_id: str = "") -> str:
+    """Busca en la Base de Conocimiento Universal (salud_rag_chunks).
+
+    Filtra por agente que llama, con fallback a 'todos' si la busqueda
+    restringida no produce resultados. Devuelve markdown con citas.
+    """
+    # Import perezoso para evitar import cycle (service.py importa db.py)
+    try:
+        from features.salud.rag.service import RAGService, CATEGORIAS_VALORES
+    except Exception as e:
+        return f"Error: no se pudo cargar el subsistema RAG: {e}"
+
+    query = (arguments.get("query") or "").strip()
+    if not query:
+        return "Error: se requiere `query`."
+
+    # Resolver agente: arg explicito > agent_id del orquestador > 'todos'
+    agente = (arguments.get("agente") or agent_id or "todos").strip()
+    categoria = arguments.get("categoria") or None
+    if categoria and categoria not in CATEGORIAS_VALORES:
+        categoria = None  # ignora categorias invalidas silenciosamente
+
+    try:
+        limit = max(1, min(int(arguments.get("limit", 8)), 20))
+    except (TypeError, ValueError):
+        limit = 8
+
+    try:
+        chunks = await RAGService.search_chunks(
+            query=query, categoria=categoria, agente=agente, limit=limit,
+        )
+    except Exception as e:
+        return f"Error en kb_search: {e}"
+
+    # Fallback: si filtramos por agente especifico y no hay resultados,
+    # reintentar con 'todos' para no dejar al agente sin contexto.
+    if not chunks and agente not in ("todos", ""):
+        try:
+            chunks = await RAGService.search_chunks(
+                query=query, categoria=categoria, agente="todos", limit=limit,
+            )
+        except Exception:
+            chunks = []
+
+    if not chunks:
+        return (
+            f"Sin resultados en la base de conocimiento para: {query!r} "
+            f"(categoria={categoria!r}, agente={agente!r}). "
+            f"Considera ampliar la consulta o pedir al equipo que suba "
+            f"material via /inteligencia/base-conocimiento."
+        )
+
+    lines = [f"### Resultados de la Base de Conocimiento ({len(chunks)} fragmentos)\n"]
+    for i, ch in enumerate(chunks, 1):
+        doc = ch.get("document_titulo") or "Documento"
+        cat = ch.get("categoria") or "general"
+        texto = (ch.get("texto") or "").strip()
+        score = round(ch.get("relevance_score", 0) or 0, 3)
+        doc_id = ch.get("document_id", "")
+        idx = ch.get("indice", 0)
+        # Cap por chunk para no inflar context
+        if len(texto) > 1800:
+            texto = texto[:1800] + "..."
+        lines.append(
+            f"**[{i}] {doc}** — categoria: `{cat}` — chunk {idx} — relevancia {score}\n"
+            f"`fuente_id: {doc_id}#{idx}`\n\n"
+            f"{texto}\n"
+        )
+    return "\n---\n".join(lines)
+
+
 # ---- Legal Tools ----
 
 async def _legal_search(arguments: dict) -> str:
@@ -5155,6 +5414,11 @@ async def _generate_video_scenes(arguments: dict) -> str:
 # ---- Tool Dispatch ----
 
 _TOOL_DISPATCH = {
+    # derecho_rag externo (Plan v1.1 — Fase 0.5, Atlas corpus juridico)
+    "derecho_rag_search": _derecho_rag_search,
+    "derecho_rag_health": _derecho_rag_health,
+    # KB Universal (Plan v1.1 — Fase 0)
+    "kb_search": _kb_search,
     "web_search": _web_search,
     "read_file": _read_file,
     "list_documents": _list_documents,
@@ -5244,12 +5508,17 @@ _TOOL_DISPATCH = {
     # Alerts
     "create_alert": _create_alert_tool,
     "get_alerts": _get_alerts_tool,
-    # Astrology (ephemeris)
+    # Astrology (ephemeris) — wrappers v4 legacy
     "ephemeris_natal": _ephemeris_natal,
     "ephemeris_transits": _ephemeris_transits,
     "ephemeris_synastry": _ephemeris_synastry,
     "ephemeris_horary": _ephemeris_horary,
     "ephemeris_daily": _ephemeris_daily,
+    # Astrology v5 — 17 nuevas tools (core/astrology/ — Kerykeion v5 factories +
+    # swisseph nativo). Se mergean dinámicamente desde astrology_v5_tools.
+    # Las dependencies del módulo se importan tarde (lazy) para no romper si
+    # alguien tira tools.py sin Kerykeion v5 disponible.
+    **__import__("core.astrology_v5_tools", fromlist=["TOOL_HANDLERS_V5"]).TOOL_HANDLERS_V5,
     # RAG (consulta integral de datos)
     "rag_search_news": _rag_search_news,
     "rag_search_social": _rag_search_social,
@@ -5262,10 +5531,27 @@ _TOOL_DISPATCH = {
 }
 
 # Tools that receive agent_id as second parameter
-_AGENT_ID_TOOLS = {"save_memory", "create_alert"}
+_AGENT_ID_TOOLS = {"save_memory", "create_alert", "kb_search"}
 
 # Tools that take no arguments
-_NO_ARGS_TOOLS = {"list_documents", "social_get_pending", "legal_get_alerts", "legal_risk_summary", "get_strategy_directives", "get_daily_inputs", "get_trending_hooks", "crisis_history", "get_alerts", "rag_get_dashboard_summary"}
+_NO_ARGS_TOOLS = {"list_documents", "social_get_pending", "legal_get_alerts", "legal_risk_summary", "get_strategy_directives", "get_daily_inputs", "get_trending_hooks", "crisis_history", "get_alerts", "rag_get_dashboard_summary", "derecho_rag_health"}
+# NOTA: ephemeris_void_of_course y ephemeris_mundane_climate aceptan args
+# vacíos pero exigen el parámetro `args: dict` — NO los pongas en _NO_ARGS_TOOLS,
+# el dispatcher los llamaría sin argumento y rompería con TypeError.
+
+
+# ─── Merge schemas v5 al TOOL_SCHEMAS global ───
+# Esto va al final del archivo (post-declaración) para no introducir orden
+# implícito. Las definiciones viven en core/astrology_v5_tools.py.
+try:
+    from core.astrology_v5_tools import TOOL_SCHEMAS_V5 as _ASTRO_V5_SCHEMAS
+    for _name, _schema in _ASTRO_V5_SCHEMAS.items():
+        TOOL_SCHEMAS[_name] = _schema
+except ImportError as _e:
+    import logging as _logging
+    _logging.getLogger("tools").warning(
+        f"[Astro v5] No se pudieron cargar los schemas v5: {_e}"
+    )
 
 
 # Reference to MCP manager (set by app.py after startup)
@@ -5278,12 +5564,27 @@ def set_mcp_manager(manager) -> None:
     _mcp_manager = manager
 
 
-async def call_tool(name: str, arguments: dict, *, agent_id: str = "") -> str:
-    """Ejecuta una herramienta nativa o MCP y retorna el resultado como texto."""
+async def call_tool(
+    name: str,
+    arguments: dict,
+    *,
+    agent_id: str = "",
+    user_id: str = "",
+) -> str:
+    """Ejecuta una herramienta nativa o MCP y retorna el resultado como texto.
+
+    `user_id` se propaga a tools sensibles que particionan datos por usuario
+    (actualmente solo `save_memory`). Si la tool soporta ambos params, los
+    recibe; si solo soporta uno, llamamos con la firma correcta.
+    """
     # 1. Intentar tool nativa
     handler = _TOOL_DISPATCH.get(name)
     if handler:
-        if name in _AGENT_ID_TOOLS:
+        if name == "save_memory":
+            # Tool con firma especial (agent_id + user_id) — fix 2026-05 para
+            # aislamiento por usuario.
+            result = handler(arguments, agent_id, user_id)
+        elif name in _AGENT_ID_TOOLS:
             result = handler(arguments, agent_id)
         elif name in _NO_ARGS_TOOLS:
             result = handler()

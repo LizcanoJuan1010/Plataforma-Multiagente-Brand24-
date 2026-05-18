@@ -624,6 +624,10 @@ async def _execute_job(job: dict, orchestrator) -> dict:
             orchestrator.run_agent(
                 agent_id=agent_id,
                 user_message=prompt,
+                # Worker scheduler — partición "system" para que las memorias
+                # del cron no se mezclen con las de usuarios reales ni con
+                # LEGACY_USER_ID (fix 2026-05).
+                user_id="__system_scheduler__",
             ),
             timeout=job_timeout,
         )
