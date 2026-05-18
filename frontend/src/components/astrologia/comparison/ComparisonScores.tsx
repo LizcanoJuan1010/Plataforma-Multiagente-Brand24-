@@ -18,6 +18,8 @@ import {
 } from "recharts";
 import type { CompareResponse, PairwiseComparison, GroupDynamics } from "./types";
 import { AffinityBreakdownPanel } from "./AffinityBreakdownPanel";
+import { AffinityAreaCards } from "./AffinityAreaCards";
+import type { RelationshipAnalysisType } from "./MultiSubjectSelectorModal";
 
 /**
  * Sección de scores + group dynamics. Lo que renderiza:
@@ -38,6 +40,9 @@ interface ComparisonScoresProps {
    *  AffinityBreakdownPanel los necesita para resolver subject_id_a /
    *  subject_id_b via pair.a_index / pair.b_index. */
   subjectIds: string[];
+  /** Tipo de relación elegido en el selector (amoroso, negocios, etc.).
+   *  Se usa para decidir qué áreas evaluar automáticamente con Eros. */
+  analysisType?: RelationshipAnalysisType;
   /** Callback opcional: cuando se hace click en cualquier área del
    *  desglose, mandamos un prompt a Eros. */
   onAskAgent?: (prompt: string) => void;
@@ -103,7 +108,7 @@ function scoreToPct(score: number): number {
   return Math.min(100, Math.round((score / 30) * 100));
 }
 
-export function ComparisonScores({ data, userId, subjectIds, onAskAgent }: ComparisonScoresProps) {
+export function ComparisonScores({ data, userId, subjectIds, analysisType = "general", onAskAgent }: ComparisonScoresProps) {
   const prefersReduced = useReducedMotion();
   const isMultiGroup = data.n_subjects >= 3;
   const gd = isMultiGroup ? (data.group_dynamics as GroupDynamics) : null;
@@ -158,6 +163,19 @@ export function ComparisonScores({ data, userId, subjectIds, onAskAgent }: Compa
           />
         )}
       </AnimatePresence>
+
+      {/* Sección A.5 — Áreas evaluadas automáticamente por Eros según el
+          tipo de relación elegido al iniciar la comparación. Cada card
+          muestra estrellas 1-5 + explicación AI-generada. Si el usuario
+          quiere ver áreas adicionales, puede clickear el score y abrir
+          el AffinityBreakdownPanel completo. */}
+      <AffinityAreaCards
+        pairs={data.pairwise}
+        userId={userId}
+        subjectIds={subjectIds}
+        analysisType={analysisType}
+        onAskAgent={onAskAgent}
+      />
 
       {/* Sección B — Group dynamics (solo N>=3) */}
       {isMultiGroup && gd && (

@@ -1622,26 +1622,75 @@ REGLAS:
 - Cita los aspectos POR NOMBRE como aparecen en el listado, no inventes nuevos.
 """
 
-    # 4) Llamada al LLM con timeout corto. Eros usa deepseek por default
-    #    (~2-4s por respuesta corta JSON).
+    # 4) Llamada al LLM. Eros usa deepseek por default (~2-4s).
+    #    Usamos response_format=json_object (DeepSeek-compatible) para
+    #    forzar JSON válido y evitar "Expecting value char 0" cuando el
+    #    modelo a veces devolvía explicaciones en prosa o respuesta vacía.
     try:
         from core.llm_router import get_client_for_agent
         client, model = get_client_for_agent("eros")
-        resp = await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
-            max_tokens=400,
-        )
+        # Intentamos con response_format=json_object primero. Si el provider
+        # no lo soporta (anthropic API legacy, etc.), caemos al modo libre.
+        try:
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3,
+                max_tokens=800,
+                response_format={"type": "json_object"},
+            )
+        except Exception as fmt_err:
+            logger.info(
+                f"[Astro/affinity-area] response_format=json_object no soportado por {model}: {fmt_err}. Retry sin format."
+            )
+            resp = await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.3,
+                max_tokens=800,
+            )
         raw = (resp.choices[0].message.content or "").strip()
-        # Defensivo: si vino con code fences a pesar de pedirle que no
+        logger.info(f"[Astro/affinity-area] area={area} model={model} raw_len={len(raw)} preview={raw[:120]!r}")
+
+        if not raw:
+            # Respuesta vacía — devolvemos error informativo en vez de crashear
+            # con "Expecting value char 0" del json parser.
+            return JSONResponse(
+                {"error": "Eros no devolvió contenido (respuesta vacía). Reintenta."},
+                status_code=502,
+            )
+
+        # Defensivo: quitar code fences si los hay
         if raw.startswith("```"):
             raw = raw.split("```")[1]
             if raw.startswith("json"):
                 raw = raw[4:]
             raw = raw.strip()
+
+        # Si aun así no es JSON limpio, intentamos extraer el primer { ... }
+        # — algunos modelos prefijan con "Aquí está el JSON: { ... }".
         import json as _json
-        data = _json.loads(raw)
+        try:
+            data = _json.loads(raw)
+        except _json.JSONDecodeError:
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start >= 0 and end > start:
+                try:
+                    data = _json.loads(raw[start:end + 1])
+                except _json.JSONDecodeError as je2:
+                    logger.warning(f"[Astro/affinity-area] JSON parse fail incluso después de extracción: {je2}. Raw: {raw[:300]!r}")
+                    return JSONResponse(
+                        {"error": "Eros devolvió texto no estructurado. Reintenta."},
+                        status_code=502,
+                    )
+            else:
+                logger.warning(f"[Astro/affinity-area] Sin braces en respuesta: {raw[:300]!r}")
+                return JSONResponse(
+                    {"error": "Eros devolvió texto no estructurado. Reintenta."},
+                    status_code=502,
+                )
+
         rating = int(data.get("rating", 0))
         rating = max(1, min(5, rating))  # clamp 1-5
         summary = str(data.get("summary", "")).strip()

@@ -359,6 +359,7 @@ export function ComparisonView({
                 data={compareData}
                 userId={userId}
                 subjectIds={subjectIds}
+                analysisType={analysisType}
                 onAskAgent={handleAskAgent}
               />
 
