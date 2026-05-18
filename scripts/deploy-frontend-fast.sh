@@ -88,9 +88,17 @@ for required in frontend/.next/standalone/server.js frontend/.next/static fronte
 done
 
 # ---- Paso 3: recrear el container frontend con bind mounts ----
+#
+# IMPORTANTE: pasamos --force-recreate. Sin esto, docker compose mantiene
+# el container viejo si la config (image, env, mounts) no cambió, pero el
+# bind-mount sí tiene archivos NUEVOS de .next/standalone — el servidor
+# Next.js de adentro queda con su árbol viejo cacheado en memoria y sirve
+# chunks mezclados, causando "client-side exception" al hidratar.
+# --force-recreate apaga el container y arranca uno nuevo que sí lee los
+# archivos frescos del bind. Downtime real: ~5s.
 echo ""
 echo "[3/3] Recreando container frontend con bind-mount..."
-docker compose -f "$COMPOSE_PROD" -f "$COMPOSE_FAST" up -d frontend
+docker compose -f "$COMPOSE_PROD" -f "$COMPOSE_FAST" up -d --force-recreate frontend
 
 echo ""
 echo "============================================="
