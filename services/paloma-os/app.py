@@ -1470,6 +1470,202 @@ async def api_compare_subjects(req: dict):
     return JSONResponse(content=result)
 
 
+# ─── Affinity por área (AI-driven, no parametrizado) ───
+
+# Definición canónica de las 7 áreas del breakdown — comparte semántica con
+# AffinityBreakdownPanel.tsx (frontend). Cualquier cambio aquí debe
+# reflejarse allí. Cada entrada tiene:
+#   - label_es: nombre humano del área en español
+#   - planets: lista de planet keys lowercase que mapean al área
+#   - description: contexto de qué mide el área (se inyecta al LLM)
+_AFFINITY_AREAS: dict[str, dict] = {
+    "identidad": {
+        "label_es": "Identidad",
+        "planets": ["sun", "ascendant", "medium_coeli"],
+        "description": "Esencia personal, cómo se proyectan al mundo, alineación de proyectos de vida. Mide qué tan reconocidos se sienten el uno por el otro en su forma de ser.",
+    },
+    "emocional": {
+        "label_es": "Emocional",
+        "planets": ["moon", "imum_coeli"],
+        "description": "Hogar interno, sintonía afectiva diaria, capacidad de construir un refugio íntimo juntos.",
+    },
+    "comunicacion": {
+        "label_es": "Comunicación",
+        "planets": ["mercury"],
+        "description": "Facilidad para hablarse, debatir, intercambiar ideas, resolver malentendidos.",
+    },
+    "romance": {
+        "label_es": "Romance / Atracción",
+        "planets": ["venus", "mars"],
+        "description": "Química física y afectiva: atracción, deseo, formas de querer y ser querido.",
+    },
+    "crecimiento": {
+        "label_es": "Crecimiento",
+        "planets": ["jupiter"],
+        "description": "Capacidad de impulsarse a crecer, aprender, salir de zonas de confort y celebrar la vida juntos.",
+    },
+    "compromiso": {
+        "label_es": "Compromiso",
+        "planets": ["saturn"],
+        "description": "Durabilidad, estructura, capacidad de sostener el vínculo en el tiempo y asumir responsabilidades.",
+    },
+    "karma": {
+        "label_es": "Transformación",
+        "planets": ["pluto", "chiron", "mean_north_lunar_node", "true_north_lunar_node"],
+        "description": "Profundidad transformadora, lecciones karmicas, capacidad de cambiar mutuamente. Aspectos suelen ser exigentes pero muy significativos.",
+    },
+}
+
+
+def _filter_aspects_for_area(aspects: list[dict], area_planets: list[str]) -> list[dict]:
+    """Filtra los aspectos cruzados que involucran al menos un planeta del área.
+
+    Devuelve solo el subconjunto relevante para que el prompt al LLM sea
+    corto y enfocado. Para áreas con varios planetas (identidad = sol + asc + mc)
+    captura aspectos donde alguno de esos esté presente.
+    """
+    out = []
+    area_set = set(area_planets)
+    for asp in aspects or []:
+        p1 = str(asp.get("p1_name") or asp.get("p1") or "").lower().replace(" ", "_")
+        p2 = str(asp.get("p2_name") or asp.get("p2") or "").lower().replace(" ", "_")
+        if p1 in area_set or p2 in area_set:
+            out.append(asp)
+    return out
+
+
+@app.post("/api/astrology/affinity-area")
+async def api_affinity_area(req: dict):
+    """Rating por área AI-driven (no parametrizado en el frontend).
+
+    Recibe un par de sujetos + un área de las 7 (identidad, emocional,
+    comunicacion, romance, crecimiento, compromiso, karma). Filtra los
+    aspectos cruzados relevantes para esa área, los pasa al LLM (Eros) y
+    pide una calificación 1-5 estrellas + breve explicación de POR QUÉ.
+
+    Esto reemplaza la fórmula client-side anterior (denominador adaptativo
+    + asignación dual) para garantizar que el rating coincida con lo que el
+    chat diría — la IA es la única fuente de verdad.
+
+    Body: { user_id, subject_id_a, subject_id_b, area }
+    Response: { rating (1-5), summary (str), key_aspects ([str]) }
+    """
+    user_id = (req or {}).get("user_id")
+    sid_a = (req or {}).get("subject_id_a")
+    sid_b = (req or {}).get("subject_id_b")
+    area = (req or {}).get("area")
+    if not user_id or not sid_a or not sid_b or not area:
+        return JSONResponse(
+            {"error": "se requieren user_id, subject_id_a, subject_id_b, area"},
+            status_code=400,
+        )
+    if area not in _AFFINITY_AREAS:
+        return JSONResponse(
+            {"error": f"área inválida — usa una de: {list(_AFFINITY_AREAS.keys())}"},
+            status_code=400,
+        )
+    area_meta = _AFFINITY_AREAS[area]
+
+    # 1) Reusamos compare_n_from_storage para obtener aspectos cruzados +
+    #    score Discepolo del par. Es N=2 así que es barato (~1s).
+    from core.astrology.synastry import compare_n_from_storage
+    try:
+        compare = await compare_n_from_storage(user_id, [sid_a, sid_b])
+    except Exception as e:
+        logger.error(f"[Astro/affinity-area] compare falló: {e}", exc_info=True)
+        return JSONResponse({"error": f"compare falló: {e}"}, status_code=500)
+    if not compare.get("pairwise"):
+        return JSONResponse({"error": "no se pudo armar el par"}, status_code=500)
+    pair = compare["pairwise"][0]
+
+    # 2) Filtramos los aspectos relevantes al área (típicamente 2-8 aspectos)
+    relevant_aspects = _filter_aspects_for_area(pair.get("aspects", []), area_meta["planets"])
+
+    # 3) Armamos el prompt para el LLM. Estructurado y CORTO para minimizar
+    #    latencia. Pedimos JSON estricto.
+    a_name = pair.get("a_name", "Persona A")
+    b_name = pair.get("b_name", "Persona B")
+    discepolo_score = pair.get("score", {}).get("score_value", 0)
+    discepolo_desc = pair.get("score", {}).get("score_description", "")
+    aspects_text = "\n".join(
+        f"- {a.get('p1_name') or a.get('p1')} {a.get('aspect')} {a.get('p2_name') or a.get('p2')} "
+        f"(orbe {a.get('orbit', 0):.1f}°)"
+        for a in relevant_aspects[:12]  # cap a 12 para no inflar prompt
+    ) or "(no hay aspectos cruzados directos en esta área)"
+
+    prompt = f"""Eres EROS, agente especializado en sinastria. Te paso datos REALES de un par de cartas
+natales (calculadas con Swiss Ephemeris) y necesito que califiques UN área específica de su afinidad.
+
+Par: {a_name} ↔ {b_name}
+Score Discepolo global (0-30): {discepolo_score} ({discepolo_desc})
+
+Área evaluada: **{area_meta['label_es']}**
+Significa: {area_meta['description']}
+Planetas involucrados: {", ".join(area_meta['planets'])}
+
+Aspectos cruzados relevantes (entre planetas del área de uno y planetas del otro):
+{aspects_text}
+
+Tarea: Devuelve JSON ESTRICTO con esta forma EXACTA (sin texto extra, sin markdown, sin code fences):
+{{
+  "rating": <int 1-5>,
+  "summary": "<2-3 frases en español describiendo POR QUÉ ese rating, citando 1-2 aspectos concretos del listado>",
+  "key_aspects": ["<aspecto 1 ej. 'Sol de {a_name} trígono Ascendente de {b_name}'>", "<aspecto 2>"]
+}}
+
+REGLAS:
+- 1 estrella = afinidad mínima en esta área (pocos aspectos o muy tensos sin armónicos).
+- 3 estrellas = afinidad media.
+- 5 estrellas = afinidad muy fuerte (varios armónicos exactos o conjunciones brillantes).
+- Si no hay aspectos cruzados directos, da 2-3 estrellas y explica que la influencia es indirecta.
+- Sé honesto: no infles ratings. Una tensión bien manejada puede merecer 3-4 estrellas.
+- Cita los aspectos POR NOMBRE como aparecen en el listado, no inventes nuevos.
+"""
+
+    # 4) Llamada al LLM con timeout corto. Eros usa deepseek por default
+    #    (~2-4s por respuesta corta JSON).
+    try:
+        from core.llm_router import get_client_for_agent
+        client, model = get_client_for_agent("eros")
+        resp = await client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=400,
+        )
+        raw = (resp.choices[0].message.content or "").strip()
+        # Defensivo: si vino con code fences a pesar de pedirle que no
+        if raw.startswith("```"):
+            raw = raw.split("```")[1]
+            if raw.startswith("json"):
+                raw = raw[4:]
+            raw = raw.strip()
+        import json as _json
+        data = _json.loads(raw)
+        rating = int(data.get("rating", 0))
+        rating = max(1, min(5, rating))  # clamp 1-5
+        summary = str(data.get("summary", "")).strip()
+        key_aspects = data.get("key_aspects", [])
+        if not isinstance(key_aspects, list):
+            key_aspects = []
+        return JSONResponse(content={
+            "area": area,
+            "label": area_meta["label_es"],
+            "rating": rating,
+            "summary": summary,
+            "key_aspects": [str(k) for k in key_aspects[:4]],
+            "discepolo_global": discepolo_score,
+            "n_relevant_aspects": len(relevant_aspects),
+            "model": model,
+        })
+    except Exception as e:
+        logger.error(f"[Astro/affinity-area] LLM falló: {e}", exc_info=True)
+        return JSONResponse(
+            {"error": f"LLM no respondió en formato esperado: {e}"},
+            status_code=500,
+        )
+
+
 @app.get("/api/astrology/countries")
 async def api_list_countries():
     """Lista de países disponibles para análisis mundano (Gaia)."""

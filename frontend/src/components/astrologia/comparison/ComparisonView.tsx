@@ -355,7 +355,12 @@ export function ComparisonView({
           {/* TAB: Resumen — scores + overlays + composite */}
           {compareData && !loading && !error && tab === "overview" && (
             <>
-              <ComparisonScores data={compareData} onAskAgent={handleAskAgent} />
+              <ComparisonScores
+                data={compareData}
+                userId={userId}
+                subjectIds={subjectIds}
+                onAskAgent={handleAskAgent}
+              />
 
               {/* House overlays bidireccionales */}
               {compareData.pairwise.length > 0 && (

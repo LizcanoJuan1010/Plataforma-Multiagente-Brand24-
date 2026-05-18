@@ -31,6 +31,13 @@ import { AffinityBreakdownPanel } from "./AffinityBreakdownPanel";
 
 interface ComparisonScoresProps {
   data: CompareResponse;
+  /** user_id necesario para AffinityBreakdownPanel: cada click en un área
+   *  llama al endpoint que lee el perfil natal del storage. */
+  userId: string;
+  /** subject_ids del comparativo en el mismo orden que data.subjects[].
+   *  AffinityBreakdownPanel los necesita para resolver subject_id_a /
+   *  subject_id_b via pair.a_index / pair.b_index. */
+  subjectIds: string[];
   /** Callback opcional: cuando se hace click en cualquier área del
    *  desglose, mandamos un prompt a Eros. */
   onAskAgent?: (prompt: string) => void;
@@ -96,7 +103,7 @@ function scoreToPct(score: number): number {
   return Math.min(100, Math.round((score / 30) * 100));
 }
 
-export function ComparisonScores({ data, onAskAgent }: ComparisonScoresProps) {
+export function ComparisonScores({ data, userId, subjectIds, onAskAgent }: ComparisonScoresProps) {
   const prefersReduced = useReducedMotion();
   const isMultiGroup = data.n_subjects >= 3;
   const gd = isMultiGroup ? (data.group_dynamics as GroupDynamics) : null;
@@ -144,6 +151,8 @@ export function ComparisonScores({ data, onAskAgent }: ComparisonScoresProps) {
         {breakdownPair && (
           <AffinityBreakdownPanel
             pair={breakdownPair}
+            userId={userId}
+            subjectIds={subjectIds}
             onClose={() => setBreakdownPair(null)}
             onAsk={onAskAgent}
           />
