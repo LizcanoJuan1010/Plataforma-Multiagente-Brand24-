@@ -76,10 +76,10 @@ export function ElectionCountdownBar() {
   const data = useCountdown();
 
   return (
-    <div className="relative w-full bg-white/90 dark:bg-[#0b1426]/95 backdrop-blur-sm border-b border-gray-200/60 dark:border-[#1e3054]">
+    <div className="relative w-full bg-slate-50 dark:bg-[#0b1426]/95 backdrop-blur-sm border-b border-slate-200 dark:border-[#1e3054]">
       <div
         aria-hidden
-        className="absolute inset-0 bg-gradient-to-r from-transparent via-campaign-primary/[0.04] to-transparent dark:via-[#4A7AE5]/[0.06] pointer-events-none"
+        className="absolute inset-0 bg-gradient-to-r from-transparent via-campaign-primary/[0.06] to-transparent dark:via-[#4A7AE5]/[0.06] pointer-events-none"
       />
       <div className="relative flex items-center justify-center gap-2 sm:gap-3 px-3 py-1.5">
         {/* Icon with pulse */}

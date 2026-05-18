@@ -362,6 +362,53 @@ body {
   color: var(--color-campaign-text) !important;
 }
 
+/* --- Textos slate más contrastados dentro de cards con bg oscuro (cuando
+   los bgs ya fueron flipeados a claros, los slate-200/300/400 originales
+   quedan ilegibles). Estos overrides solo aplican cuando el texto está
+   dentro de un contenedor que originalmente era hex-dark. */
+:root:not(.dark) [class*="bg-\[#0f1729\]"] [class*="text-slate-200"],
+:root:not(.dark) [class*="bg-\[#162036\]"] [class*="text-slate-200"],
+:root:not(.dark) [class*="bg-\[#0B1120\]"] [class*="text-slate-200"],
+:root:not(.dark) [class*="bg-\[#0D1526\]"] [class*="text-slate-200"] {
+  color: #1e293b !important;
+}
+:root:not(.dark) [class*="bg-\[#0f1729\]"] [class*="text-slate-300"],
+:root:not(.dark) [class*="bg-\[#162036\]"] [class*="text-slate-300"],
+:root:not(.dark) [class*="bg-\[#0B1120\]"] [class*="text-slate-300"],
+:root:not(.dark) [class*="bg-\[#0D1526\]"] [class*="text-slate-300"] {
+  color: #334155 !important;
+}
+:root:not(.dark) [class*="bg-\[#0f1729\]"] [class*="text-slate-400"],
+:root:not(.dark) [class*="bg-\[#162036\]"] [class*="text-slate-400"],
+:root:not(.dark) [class*="bg-\[#0B1120\]"] [class*="text-slate-400"],
+:root:not(.dark) [class*="bg-\[#0D1526\]"] [class*="text-slate-400"] {
+  color: #475569 !important;
+}
+
+/* --- Botones con bgs muy oscuros: el "text-white" interno ya quedó ajustado.
+   Asegurar que `text-amber-200`/`text-purple-200` (usados como acentos)
+   no se vean lavados sobre fondo blanco. */
+:root:not(.dark) main [class*="text-amber-200"],
+:root:not(.dark) main [class*="text-amber-300"] {
+  color: #b45309 !important;
+}
+:root:not(.dark) main [class*="text-purple-200"],
+:root:not(.dark) main [class*="text-purple-300"] {
+  color: #6d28d9 !important;
+}
+:root:not(.dark) main [class*="text-cyan-200"],
+:root:not(.dark) main [class*="text-cyan-300"] {
+  color: #0e7490 !important;
+}
+:root:not(.dark) main [class*="text-rose-200"],
+:root:not(.dark) main [class*="text-rose-300"] {
+  color: #be123c !important;
+}
+:root:not(.dark) main [class*="text-emerald-200"],
+:root:not(.dark) main [class*="text-emerald-300"] {
+  color: #047857 !important;
+}
+
 /* ================================================================== */
 
 /* Prose styles for AI chat markdown */

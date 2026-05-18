@@ -294,14 +294,30 @@ export function ComparisonView({
               icon={<MessageCircle size={12} />}
               label="Oráculo"
               hint="Pregunta a Eros"
+              highlight
             />
           </div>
         </div>
       )}
 
-      {/* Contenido */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="max-w-6xl mx-auto">
+      {/* Contenido. En la tab "chat" NO ponemos overflow-y-auto en el
+          contenedor exterior para que el chat ocupe todo el espacio sin
+          generar doble scroll. En las demás tabs sí hay scroll outer
+          porque el contenido (cards, tablas) puede ser largo. */}
+      <div
+        className={
+          tab === "chat"
+            ? "flex-1 min-h-0 flex flex-col"
+            : "flex-1 overflow-y-auto"
+        }
+      >
+        <div
+          className={
+            tab === "chat"
+              ? "max-w-6xl mx-auto w-full flex-1 min-h-0 flex flex-col"
+              : "max-w-6xl mx-auto"
+          }
+        >
           {/* Header SIEMPRE visible: cards de los sujetos */}
           <ComparisonHeader
             subjects={subjects}
@@ -401,12 +417,14 @@ export function ComparisonView({
             />
           )}
 
-          {/* TAB: Oráculo (chat embebido) */}
+          {/* TAB: Oráculo (chat embebido). Ahora ocupa todo el espacio
+              vertical restante — el chat es la pieza protagónica del flujo
+              astrológico. flex-1 + min-h-0 hace que el textarea quede al
+              fondo y el área de mensajes pueda scrollear sola. */}
           {compareData && !loading && !error && tab === "chat" && (
             <div
               ref={chatContainerRef}
-              className="mx-3 sm:mx-5 my-3 rounded-2xl border border-purple-500/15 bg-[#0B1120] overflow-hidden flex flex-col"
-              style={{ minHeight: 480, height: "min(70vh, 720px)" }}
+              className="mx-3 sm:mx-5 my-3 rounded-2xl border border-purple-500/15 bg-[#0B1120] overflow-hidden flex flex-col flex-1 min-h-0"
             >
               <AstrologiaChatView
                 key={`compare-chat-${promptKey}`}
@@ -449,13 +467,41 @@ function ComparisonTabBtn({
   icon,
   label,
   hint,
+  highlight = false,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
   hint: string;
+  /** Si highlight, la tab se ve como un CTA primario incluso inactiva.
+   *  Pensado para "Oráculo" — el chat es la pieza protagónica. */
+  highlight?: boolean;
 }) {
+  if (highlight) {
+    return (
+      <button
+        onClick={onClick}
+        className={`shrink-0 flex items-center gap-1.5 px-3 py-2 border-b-2 transition-all text-xs font-bold relative ${
+          active
+            ? "border-amber-400 text-amber-200"
+            : "border-transparent text-purple-200 hover:text-amber-200 hover:border-amber-400/40"
+        }`}
+        title={hint}
+      >
+        <span className="relative flex items-center justify-center w-5 h-5 rounded-md bg-gradient-to-br from-purple-500/30 to-amber-500/20">
+          {icon}
+        </span>
+        <span>{label}</span>
+        {!active && (
+          <span
+            className="absolute -top-0.5 right-1 w-1.5 h-1.5 rounded-full bg-amber-300 animate-pulse"
+            aria-hidden
+          />
+        )}
+      </button>
+    );
+  }
   return (
     <button
       onClick={onClick}
