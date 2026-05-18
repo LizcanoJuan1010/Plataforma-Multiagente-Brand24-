@@ -463,6 +463,17 @@ export function AstrologiaChatView({
   // inteligente: el widget del dashboard pre-rellena un prompt sugerido).
   // El usuario puede editarlo antes de enviar.
   const [inputText, setInputText] = useState(initialPrompt || "");
+  // Si el padre pasa un nuevo prompt sin que se haya remontado el chat (por
+  // ej. el usuario está ya en la tab chat y vuelve a una tab del dashboard
+  // para clickear otra "Profundizar"), `useState` no se reinicializa. Este
+  // efecto sincroniza prop → state cuando initialPrompt cambia. Sólo
+  // sobreescribe si hay un prompt nuevo no vacío para no pisar texto que el
+  // usuario está tipeando.
+  useEffect(() => {
+    if (initialPrompt && initialPrompt.trim()) {
+      setInputText(initialPrompt);
+    }
+  }, [initialPrompt]);
   const [showHistory, setShowHistory] = useState(false);
   // Panel de memoria persistente del agente activo. Patrón replicado de
   // ChatView (paloma-os/ChatView.tsx) — el chat general usa exactamente este

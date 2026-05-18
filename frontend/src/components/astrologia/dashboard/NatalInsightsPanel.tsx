@@ -107,6 +107,39 @@ const SIGN_TO_MODALITY: Record<string, "cardinal" | "fixed" | "mutable"> = {
   Gemini: "mutable", Virgo: "mutable", Sagittarius: "mutable", Pisces: "mutable",
 };
 
+// Aliases para tolerar variaciones del backend / Kerykeion:
+//  - lowercase: "aries" → "Aries"
+//  - español: "Tauro" → "Taurus", "Cáncer" → "Cancer", "Escorpio" → "Scorpio",
+//    "Acuario" → "Aquarius", "Géminis" → "Gemini", "Sagitario" → "Sagittarius",
+//    "Piscis" → "Pisces", "Leo"/"Libra"/"Aries"/"Virgo"/"Capricornio" → mismos
+//    (Capricornio cae al alias).
+//  - abreviaturas Kerykeion v5 ("Ari", "Tau", ...).
+const SIGN_ALIASES: Record<string, string> = {
+  // Lowercase EN
+  aries: "Aries", taurus: "Taurus", gemini: "Gemini", cancer: "Cancer",
+  leo: "Leo", virgo: "Virgo", libra: "Libra", scorpio: "Scorpio",
+  sagittarius: "Sagittarius", capricorn: "Capricorn", aquarius: "Aquarius",
+  pisces: "Pisces",
+  // Español
+  tauro: "Taurus", "cáncer": "Cancer", cancer_es: "Cancer",
+  géminis: "Gemini", geminis: "Gemini", escorpio: "Scorpio",
+  escorpión: "Scorpio", sagitario: "Sagittarius", capricornio: "Capricorn",
+  acuario: "Aquarius", piscis: "Pisces",
+  // Abreviaturas 3 letras (Kerykeion v5 a veces las devuelve)
+  ari: "Aries", tau: "Taurus", gem: "Gemini", can: "Cancer",
+  vir: "Virgo", lib: "Libra", sco: "Scorpio", sag: "Sagittarius",
+  cap: "Capricorn", aqu: "Aquarius", pis: "Pisces",
+};
+
+/** Normaliza un nombre de signo a la forma canónica (English capitalized). */
+function canonSign(s: string | undefined | null): string | undefined {
+  if (!s) return undefined;
+  const trimmed = s.trim();
+  if (SIGN_TO_ELEMENT[trimmed]) return trimmed; // ya canónico
+  const lower = trimmed.toLowerCase();
+  return SIGN_ALIASES[lower];
+}
+
 const MAIN_PLANETS = [
   "sun", "moon", "mercury", "venus", "mars",
   "jupiter", "saturn", "uranus", "neptune", "pluto",
@@ -386,13 +419,23 @@ function ElementBalanceCard({
   onAsk?: (prompt: string) => void;
 }) {
   const counts = { fire: 0, earth: 0, air: 0, water: 0 };
+  const missing: string[] = [];
   for (const k of MAIN_PLANETS) {
-    const s = chart.planets?.[k]?.sign;
-    if (!s) continue;
+    const rawSign = chart.planets?.[k]?.sign;
+    const s = canonSign(rawSign);
+    if (!s) {
+      if (rawSign) missing.push(`${k}=${rawSign}`);
+      continue;
+    }
     const el = SIGN_TO_ELEMENT[s];
     if (el) counts[el]++;
   }
   const total = counts.fire + counts.earth + counts.air + counts.water;
+  // Si todos los lookups fallaron, dejamos un breadcrumb en consola para que
+  // sea diagnosticable desde el navegador sin tener que pegarse al backend.
+  if (total === 0 && missing.length > 0 && typeof window !== "undefined") {
+    console.warn("[NatalInsights] Balance elemental vacío — signos no reconocidos:", missing);
+  }
   const dominant = (Object.entries(counts) as Array<[keyof typeof counts, number]>).reduce(
     (acc, [k, v]) => (v > acc[1] ? [k, v] : acc),
     ["fire", 0] as [keyof typeof counts, number]
@@ -475,7 +518,7 @@ function ModalityBalanceCard({
 }) {
   const counts = { cardinal: 0, fixed: 0, mutable: 0 };
   for (const k of MAIN_PLANETS) {
-    const s = chart.planets?.[k]?.sign;
+    const s = canonSign(chart.planets?.[k]?.sign);
     if (!s) continue;
     const m = SIGN_TO_MODALITY[s];
     if (m) counts[m]++;

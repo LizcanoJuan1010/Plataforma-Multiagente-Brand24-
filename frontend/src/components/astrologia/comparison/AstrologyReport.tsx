@@ -154,6 +154,12 @@ export function AstrologyReport({
 
   // "Imprimir PDF" — usa window.print() de la página actual. El CSS @media
   // print de abajo neutraliza el overlay del modal y deja sólo el reporte.
+  //
+  // Importante: damos 450ms de gracia para que las animaciones de
+  // framer-motion del overlay+card terminen (cardAnim dura 250ms). Si
+  // imprimíamos antes el snapshot quedaba con opacity intermedia y/o
+  // contenido todavía transladándose, generando previsualizaciones con
+  // bloques ausentes ("menos info que el reporte en pantalla").
   const handlePrint = useCallback(() => {
     if (isCapacitor()) {
       toast.info("Impresión solo disponible en navegador web", {
@@ -167,7 +173,7 @@ export function AstrologyReport({
       } catch {
         toast.error("Tu navegador bloqueó la impresión");
       }
-    }, 100);
+    }, 450);
   }, []);
 
   // "Descargar PDF" — generación real client-side, funciona igual en web y
@@ -322,6 +328,29 @@ export function AstrologyReport({
             font-family: Georgia, 'Cormorant Garamond', serif !important;
             box-shadow: none !important;
             border-radius: 0 !important;
+            /* En pantalla el reporte usa overflow-hidden para clipear el
+               radius/sombra. En print esto puede recortar contenido si algún
+               navegador hereda height — forzamos overflow visible. */
+            overflow: visible !important;
+          }
+          /* Resetear transforms/opacity que framer-motion deja aplicados
+             después de animar. Sin esto, si window.print() se dispara antes
+             de que la animación termine, el snapshot impreso queda
+             transladado o transparente y se pierden bloques enteros. */
+          .astro-report-printable,
+          .astro-report-printable * {
+            transform: none !important;
+            opacity: 1 !important;
+            filter: none !important;
+          }
+          /* Cualquier contenedor scrollable interno (max-h-* + overflow)
+             se desbloquea en print para que las páginas A4 muestren el total. */
+          .astro-report-printable [class*="max-h-"],
+          .astro-report-printable [class*="overflow-y-auto"],
+          .astro-report-printable [class*="overflow-auto"],
+          .astro-report-printable [class*="overflow-y-scroll"] {
+            max-height: none !important;
+            overflow: visible !important;
           }
           .no-print { display: none !important; }
           .print-page-break { page-break-after: always; break-after: page; }

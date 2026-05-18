@@ -238,6 +238,30 @@ def _extract_point(subject: Any, internal_name: str) -> dict | None:
     return None
 
 
+# Kerykeion v5 expone el signo como abreviación de 3 letras ("Gem", "Sco",
+# "Cap", ...). El frontend espera el nombre completo English ("Gemini",
+# "Scorpio", "Capricorn") para mapear elementos/modalidades. Expandimos acá
+# para no obligar al frontend a duplicar el dict.
+_KER_SIGN_ABBREV_TO_FULL = {
+    "Ari": "Aries", "Tau": "Taurus", "Gem": "Gemini", "Can": "Cancer",
+    "Leo": "Leo", "Vir": "Virgo", "Lib": "Libra", "Sco": "Scorpio",
+    "Sag": "Sagittarius", "Cap": "Capricorn", "Aqu": "Aquarius", "Pis": "Pisces",
+}
+
+
+def _expand_sign(raw_sign: Any) -> str:
+    """Devuelve el nombre completo del signo (English) o '' si no se pudo
+    determinar. Tolerante a:
+      - Abreviaciones de Kerykeion ("Gem" → "Gemini").
+      - Nombres ya completos ("Gemini" → "Gemini").
+      - Caso vacío / None.
+    """
+    if not raw_sign:
+        return ""
+    s = str(raw_sign).strip()
+    return _KER_SIGN_ABBREV_TO_FULL.get(s, s)
+
+
 def _serialize_point(raw: dict | None, default_name: str) -> dict | None:
     """Normaliza un punto al shape estable que usa el frontend."""
     if not raw:
@@ -246,7 +270,11 @@ def _serialize_point(raw: dict | None, default_name: str) -> dict | None:
     abs_pos = raw.get("abs_pos") or raw.get("absolute_position") or pos
     return {
         "name": raw.get("name") or default_name,
-        "sign": raw.get("sign") or raw.get("zodiac_sign") or "",
+        "sign": _expand_sign(raw.get("sign") or raw.get("zodiac_sign")),
+        # Kerykeion v5 ya provee element/quality directamente. Los exponemos
+        # para que widgets futuros no tengan que mapearlos desde el signo.
+        "element": (raw.get("element") or "").lower() or None,
+        "quality": (raw.get("quality") or "").lower() or None,
         "position": round(float(pos), 2),
         "abs_pos": round(float(abs_pos), 2),
         "house": raw.get("house") or raw.get("house_name") or "",
@@ -329,7 +357,7 @@ def subject_to_dict(subject: Any, *, include_minor_points: bool = True) -> dict:
             if isinstance(val, dict):
                 pos = val.get("position") or val.get("longitude") or 0
                 houses[f"house_{i}"] = {
-                    "sign": val.get("sign") or val.get("zodiac_sign") or "",
+                    "sign": _expand_sign(val.get("sign") or val.get("zodiac_sign")),
                     "position": round(float(pos), 2),
                 }
                 break

@@ -14,6 +14,14 @@ const isCapacitorBuild = process.env.BUILD_TARGET === "capacitor";
 const nextConfig: NextConfig = {
   output: isCapacitorBuild ? "export" : "standalone",
   trailingSlash: isCapacitorBuild ? true : undefined,
+  // TypeScript se valida fuera del build (npm run lint / tsc --noEmit) porque
+  // el worker que Next.js usa para typechecking durante `next build` consume
+  // mucha RAM extra y en VPS pequeños se queda sin memoria (SIGKILL). El
+  // build sigue siendo seguro: si el código compila, sirve. Los errores de
+  // tipo se atrapan en CI / pre-deploy con tsc directamente.
+  typescript: {
+    ignoreBuildErrors: true,
+  },
   images: {
     unoptimized: isCapacitorBuild,
     formats: ["image/webp", "image/avif"],
