@@ -54,15 +54,15 @@ function Unit({ value, suffix, pad = true, accent = false }: UnitProps) {
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
             className={`absolute inset-0 flex items-center justify-center text-[13px] leading-none ${
               accent
-                ? "text-campaign-yellow"
-                : "text-campaign-text dark:text-white"
+                ? "text-amber-600 dark:text-campaign-yellow"
+                : "text-slate-900 dark:text-white"
             }`}
           >
             {text}
           </motion.span>
         </AnimatePresence>
       </span>
-      <span className="text-[9px] font-bold text-campaign-text-sec dark:text-slate-400 leading-none">
+      <span className="text-[9px] font-bold text-slate-600 dark:text-slate-400 leading-none">
         {suffix}
       </span>
     </span>
@@ -76,7 +76,7 @@ export function ElectionCountdownBar() {
   const data = useCountdown();
 
   return (
-    <div className="election-countdown-bar relative w-full bg-white dark:bg-[#0b1426] border-b border-slate-200 dark:border-[#1e3054]">
+    <div className="election-countdown-bar relative w-full bg-gradient-to-r from-campaign-primary/[0.08] via-campaign-yellow/[0.06] to-campaign-primary/[0.08] dark:from-[#0b1426] dark:via-[#0b1426] dark:to-[#0b1426] border-b border-campaign-primary/15 dark:border-[#1e3054]">
       <div
         aria-hidden
         className="absolute inset-0 bg-gradient-to-r from-transparent via-campaign-primary/[0.05] to-transparent dark:via-[#4A7AE5]/[0.06] pointer-events-none"
@@ -98,7 +98,7 @@ export function ElectionCountdownBar() {
         </div>
 
         {/* Label — shortens on small screens */}
-        <span className="text-[9.5px] sm:text-[10px] font-black uppercase tracking-[0.15em] sm:tracking-[0.18em] text-campaign-primary/80 dark:text-[#4A7AE5] whitespace-nowrap">
+        <span className="text-[9.5px] sm:text-[10px] font-black uppercase tracking-[0.15em] sm:tracking-[0.18em] text-campaign-dark dark:text-[#4A7AE5] whitespace-nowrap">
           <span className="hidden sm:inline">Elección presidencial</span>
           <span className="sm:hidden">Elecciones</span>
         </span>

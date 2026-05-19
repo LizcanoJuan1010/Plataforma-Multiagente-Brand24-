@@ -5,7 +5,8 @@ import type { InterviewAnalysis, CandidatePosition } from "@/types/social-media"
 import {
   Mic, Play, ChevronDown, ChevronUp, AlertTriangle, Eye, Clock,
   Loader2, Search, SlidersHorizontal, X, ThumbsUp, BarChart3, Target,
-  UserCheck,
+  UserCheck, Brain, Sparkles, Swords, ArrowRight, Quote, TrendingUp,
+  ShieldAlert,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -224,6 +225,171 @@ export default function EntrevistasPage() {
     if (!stats?.candidatesInResults || stats.candidatesInResults.size === 0) return positions;
     return positions.filter((p) => stats.candidatesInResults.has(p.candidate_id));
   }, [positions, stats]);
+
+  // ──────────────────────────────────────────────────────────────────
+  //  Perfilamiento IA: trae los perfiles agregados cacheados por
+  //  candidato para mostrarlos en una card resumen en esta misma vista.
+  // ──────────────────────────────────────────────────────────────────
+  type CandidateAIProfile = {
+    candidate_id: string;
+    candidate_name: string;
+    interviews_count: number;
+    total_views?: number;
+    avg_aggressiveness?: number | null;
+    strengths: { title: string; evidence: string }[];
+    weaknesses: { title: string; evidence: string }[];
+    compromising_moments: {
+      quote: string;
+      severity?: string;
+      video_title?: string;
+      why_problematic?: string;
+    }[];
+    narrative_summary: string;
+    generated_at?: string;
+  };
+  const [aiProfiles, setAiProfiles] = useState<Record<string, CandidateAIProfile | null>>({});
+  const [aiProfileLoading, setAiProfileLoading] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState<Record<string, boolean>>({});
+
+  // Lista derivada de candidatos presentes en los resultados (o seleccionados)
+  const candidatesForAI = useMemo(() => {
+    if (selectedCandidates.length > 0) return selectedCandidates;
+    if (stats?.candidatesInResults) return Array.from(stats.candidatesInResults);
+    return [];
+  }, [selectedCandidates, stats]);
+
+  // Carga perfiles cacheados al cambiar la lista de candidatos visibles
+  useEffect(() => {
+    if (candidatesForAI.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      setAiProfileLoading(true);
+      try {
+        const results = await Promise.all(
+          candidatesForAI.map(async (cid) => {
+            try {
+              const res = await fetch(
+                `${PALOMA_OS_URL}/api/social/interviews/candidate-analysis/${encodeURIComponent(cid)}`,
+              );
+              if (!res.ok) return [cid, null] as const;
+              const data = await res.json();
+              return [cid, (data?.profile as CandidateAIProfile) || null] as const;
+            } catch {
+              return [cid, null] as const;
+            }
+          }),
+        );
+        if (cancelled) return;
+        setAiProfiles((prev) => {
+          const next = { ...prev };
+          for (const [cid, prof] of results) next[cid] = prof;
+          return next;
+        });
+      } finally {
+        if (!cancelled) setAiProfileLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [candidatesForAI]);
+
+  const generateAIProfile = useCallback(async (cid: string) => {
+    setAiGenerating((s) => ({ ...s, [cid]: true }));
+    try {
+      await fetch(`${PALOMA_OS_URL}/api/social/interviews/candidate-analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ candidate_id: cid, candidate_label: candidates[cid] || cid }),
+      });
+      // Poll: esperar a que aparezca el perfil
+      for (let i = 0; i < 24; i++) {
+        await new Promise((r) => setTimeout(r, 5000));
+        try {
+          const r = await fetch(
+            `${PALOMA_OS_URL}/api/social/interviews/candidate-analysis/${encodeURIComponent(cid)}`,
+          );
+          const data = await r.json();
+          if (data?.profile) {
+            setAiProfiles((prev) => ({ ...prev, [cid]: data.profile }));
+            break;
+          }
+        } catch { /* keep polling */ }
+      }
+    } catch (e) {
+      console.error("[ai-profile] generate failed:", e);
+    } finally {
+      setAiGenerating((s) => ({ ...s, [cid]: false }));
+    }
+  }, [candidates]);
+
+  // ──────────────────────────────────────────────────────────────────
+  //  Mapa de Confrontación: agrega ataques cruzados entre candidatos.
+  //  Construye atacante → atacado con conteo y citas top.
+  // ──────────────────────────────────────────────────────────────────
+  type AttackEdge = {
+    attacker: string;
+    target: string;          // texto literal del oponente (no necesariamente candidate_id)
+    targetCandidate?: string; // si pudimos mapearlo a un candidate_id conocido
+    count: number;
+    samples: { quote: string; criticism: string; video_title?: string }[];
+  };
+
+  const attackMatrix = useMemo(() => {
+    if (interviews.length === 0) return null;
+    // Mapa de aliases reconocibles → candidate_id (extiende con CANDIDATE_LABELS)
+    const labelToId: Record<string, string> = {};
+    Object.entries(candidates).forEach(([id, label]) => {
+      labelToId[label.toLowerCase()] = id;
+      // primer apellido como heurística rápida
+      const last = label.split(" ").slice(-1)[0]?.toLowerCase();
+      if (last && last.length > 3) labelToId[last] = id;
+    });
+    const map = new Map<string, AttackEdge>();
+    let totalAttacks = 0;
+    for (const iv of interviews) {
+      if (!iv.opponent_attacks?.length) continue;
+      for (const a of iv.opponent_attacks) {
+        const target = (a.opponent || "").trim();
+        if (!target) continue;
+        const targetId = labelToId[target.toLowerCase()]
+          || labelToId[target.toLowerCase().split(" ").slice(-1)[0]];
+        const key = `${iv.candidate_id}→${targetId || target.toLowerCase()}`;
+        const cur = map.get(key);
+        if (cur) {
+          cur.count += 1;
+          if (cur.samples.length < 3 && a.quote) {
+            cur.samples.push({
+              quote: a.quote,
+              criticism: a.criticism,
+              video_title: iv.video_title,
+            });
+          }
+        } else {
+          map.set(key, {
+            attacker: iv.candidate_id,
+            target,
+            targetCandidate: targetId,
+            count: 1,
+            samples: a.quote
+              ? [{ quote: a.quote, criticism: a.criticism, video_title: iv.video_title }]
+              : [],
+          });
+        }
+        totalAttacks += 1;
+      }
+    }
+    const edges = Array.from(map.values()).sort((a, b) => b.count - a.count);
+    // Top atacantes y top atacados
+    const byAttacker: Record<string, number> = {};
+    const byTarget: Record<string, number> = {};
+    edges.forEach((e) => {
+      byAttacker[e.attacker] = (byAttacker[e.attacker] || 0) + e.count;
+      const tk = e.targetCandidate || e.target;
+      byTarget[tk] = (byTarget[tk] || 0) + e.count;
+    });
+    const topAttacker = Object.entries(byAttacker).sort((a, b) => b[1] - a[1])[0];
+    const topTarget = Object.entries(byTarget).sort((a, b) => b[1] - a[1])[0];
+    return { edges, totalAttacks, topAttacker, topTarget };
+  }, [interviews, candidates]);
 
   // Toggle candidate selection
   const toggleCandidate = (id: string) => {
@@ -633,6 +799,296 @@ export default function EntrevistasPage() {
                   </div>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ───────── Card: Perfilamiento IA por Candidato ───────── */}
+          {candidatesForAI.length > 0 && (
+            <div className="rounded-2xl border border-campaign-primary/30 dark:border-[#1e3054] bg-gradient-to-br from-campaign-primary/[0.04] via-white to-campaign-yellow/[0.04] dark:from-[#0f1729] dark:via-[#162036] dark:to-[#0f1729] p-5 shadow-sm">
+              <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-campaign-primary to-campaign-dark flex items-center justify-center shadow-md">
+                    <Brain size={18} className="text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-campaign-text dark:text-white flex items-center gap-1.5">
+                      Perfilamiento IA por Candidato
+                      <Sparkles size={12} className="text-campaign-yellow" />
+                    </h3>
+                    <p className="text-[11px] text-campaign-text-sec dark:text-slate-400 mt-0.5">
+                      Perfil agregado generado a partir de todas las entrevistas analizadas
+                    </p>
+                  </div>
+                </div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-campaign-primary bg-campaign-primary/10 px-2 py-1 rounded-md">
+                  {candidatesForAI.length} {candidatesForAI.length === 1 ? "candidato" : "candidatos"}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {candidatesForAI.map((cid) => {
+                  const prof = aiProfiles[cid];
+                  const label = candidates[cid] || cid;
+                  const color = CANDIDATE_COLORS[cid] || "#3182CE";
+                  const generating = !!aiGenerating[cid];
+                  const compromise = prof?.compromising_moments?.[0];
+
+                  return (
+                    <div
+                      key={cid}
+                      className="rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] p-4 hover:shadow-md transition-shadow"
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: color }}
+                          />
+                          <p className="text-sm font-bold text-campaign-text dark:text-white truncate">
+                            {label}
+                          </p>
+                          {prof && (
+                            <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 bg-emerald-100 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded">
+                              Perfilado
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => goToCandidateDashboard(cid)}
+                          className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-campaign-primary hover:underline flex items-center gap-1"
+                        >
+                          Abrir <ArrowRight size={11} />
+                        </button>
+                      </div>
+
+                      {!prof && !aiProfileLoading && !generating && (
+                        <div className="py-3 text-center">
+                          <p className="text-[11px] text-campaign-text-sec dark:text-slate-500 mb-2">
+                            Aún no se ha generado el perfil agregado de este candidato.
+                          </p>
+                          <button
+                            onClick={() => generateAIProfile(cid)}
+                            className="text-[11px] font-bold px-3 py-1.5 rounded-lg bg-campaign-primary text-white hover:bg-campaign-dark transition-colors inline-flex items-center gap-1.5"
+                          >
+                            <Sparkles size={12} /> Generar perfil con IA
+                          </button>
+                        </div>
+                      )}
+
+                      {(aiProfileLoading || generating) && !prof && (
+                        <div className="flex items-center gap-2 py-3 text-[11px] text-campaign-text-sec dark:text-slate-400">
+                          <Loader2 size={12} className="animate-spin text-campaign-primary" />
+                          {generating ? "Analizando entrevistas con IA…" : "Cargando perfil…"}
+                        </div>
+                      )}
+
+                      {prof && (
+                        <>
+                          {/* Métricas mini */}
+                          <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                              {prof.interviews_count} entrevistas
+                            </span>
+                            {typeof prof.avg_aggressiveness === "number" && prof.avg_aggressiveness > 0 && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-orange-500/10 text-orange-600 dark:text-orange-400">
+                                Agr {prof.avg_aggressiveness}/10
+                              </span>
+                            )}
+                            {typeof prof.total_views === "number" && prof.total_views > 0 && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-gray-500/10 text-gray-600 dark:text-gray-400">
+                                {fmt(prof.total_views)} vistas
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Resumen narrativo */}
+                          {prof.narrative_summary && (
+                            <p className="text-[12px] text-campaign-text dark:text-slate-300 leading-relaxed line-clamp-3 mb-3 italic">
+                              {prof.narrative_summary}
+                            </p>
+                          )}
+
+                          {/* Strengths */}
+                          {prof.strengths?.length > 0 && (
+                            <div className="mb-2">
+                              <p className="text-[9px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 mb-1 flex items-center gap-1">
+                                <TrendingUp size={10} /> Fortalezas
+                              </p>
+                              <ul className="space-y-0.5">
+                                {prof.strengths.slice(0, 2).map((s, i) => (
+                                  <li key={i} className="text-[11px] text-campaign-text dark:text-slate-300 flex items-start gap-1.5">
+                                    <span className="text-emerald-500 mt-0.5">+</span>
+                                    <span className="line-clamp-1">{s.title}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {/* Weaknesses */}
+                          {prof.weaknesses?.length > 0 && (
+                            <div className="mb-2">
+                              <p className="text-[9px] font-black uppercase tracking-wider text-red-700 dark:text-red-400 mb-1 flex items-center gap-1">
+                                <ShieldAlert size={10} /> Debilidades
+                              </p>
+                              <ul className="space-y-0.5">
+                                {prof.weaknesses.slice(0, 2).map((w, i) => (
+                                  <li key={i} className="text-[11px] text-campaign-text dark:text-slate-300 flex items-start gap-1.5">
+                                    <span className="text-red-500 mt-0.5">−</span>
+                                    <span className="line-clamp-1">{w.title}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {/* Top compromising moment */}
+                          {compromise?.quote && (
+                            <div className="mt-3 pt-3 border-t border-gray-100 dark:border-[#1e3054]">
+                              <p className="text-[9px] font-black uppercase tracking-wider text-orange-700 dark:text-orange-400 mb-1 flex items-center gap-1">
+                                <Quote size={10} /> Momento comprometedor top
+                                {compromise.severity && (
+                                  <span className="ml-1 px-1 py-px text-[8px] rounded bg-orange-500/15 text-orange-700 dark:text-orange-300">
+                                    {compromise.severity}
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[11px] italic text-campaign-text-sec dark:text-slate-400 line-clamp-2">
+                                &ldquo;{compromise.quote}&rdquo;
+                              </p>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ───────── Card: Frente de Batalla ───────── */}
+          {attackMatrix && attackMatrix.edges.length > 0 && (
+            <div className="rounded-2xl border border-purple-300/40 dark:border-purple-500/20 bg-gradient-to-br from-purple-50 via-white to-rose-50 dark:from-[#1a1425] dark:via-[#162036] dark:to-[#1a1425] p-5 shadow-sm">
+              <div className="flex items-start justify-between gap-3 mb-4 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-rose-600 flex items-center justify-center shadow-md">
+                    <Swords size={18} className="text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-campaign-text dark:text-white">
+                      Frente de Batalla
+                    </h3>
+                    <p className="text-[11px] text-campaign-text-sec dark:text-slate-400 mt-0.5">
+                      Red de ataques cruzados detectados en las entrevistas analizadas
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-purple-700 dark:text-purple-300 bg-purple-500/10 px-2 py-1 rounded-md">
+                    {attackMatrix.totalAttacks} ataques · {attackMatrix.edges.length} pares
+                  </span>
+                </div>
+              </div>
+
+              {/* Headlines: top attacker / top target */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                {attackMatrix.topAttacker && (
+                  <div className="rounded-xl bg-white/70 dark:bg-[#0f1729]/70 border border-purple-200/60 dark:border-purple-500/15 p-3 flex items-center gap-3">
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: CANDIDATE_COLORS[attackMatrix.topAttacker[0]] || "#7c3aed" }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-purple-700 dark:text-purple-300">
+                        Mayor atacante
+                      </p>
+                      <p className="text-sm font-bold text-campaign-text dark:text-white truncate">
+                        {candidates[attackMatrix.topAttacker[0]] || attackMatrix.topAttacker[0]}
+                      </p>
+                      <p className="text-[10px] text-campaign-text-sec dark:text-slate-400">
+                        {attackMatrix.topAttacker[1]} ataques emitidos
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {attackMatrix.topTarget && (
+                  <div className="rounded-xl bg-white/70 dark:bg-[#0f1729]/70 border border-rose-200/60 dark:border-rose-500/15 p-3 flex items-center gap-3">
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: CANDIDATE_COLORS[attackMatrix.topTarget[0]] || "#e11d48" }}
+                    />
+                    <div className="min-w-0">
+                      <p className="text-[9px] font-black uppercase tracking-widest text-rose-700 dark:text-rose-300">
+                        Más atacado
+                      </p>
+                      <p className="text-sm font-bold text-campaign-text dark:text-white truncate capitalize">
+                        {candidates[attackMatrix.topTarget[0]] || attackMatrix.topTarget[0]}
+                      </p>
+                      <p className="text-[10px] text-campaign-text-sec dark:text-slate-400">
+                        {attackMatrix.topTarget[1]} ataques recibidos
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Top edges */}
+              <div className="space-y-1.5">
+                {attackMatrix.edges.slice(0, 6).map((e, i) => {
+                  const attackerLabel = candidates[e.attacker] || e.attacker;
+                  const targetLabel = e.targetCandidate
+                    ? (candidates[e.targetCandidate] || e.targetCandidate)
+                    : e.target;
+                  const attackerColor = CANDIDATE_COLORS[e.attacker] || "#7c3aed";
+                  const targetColor = e.targetCandidate
+                    ? (CANDIDATE_COLORS[e.targetCandidate] || "#e11d48")
+                    : "#94a3b8";
+                  const maxCount = attackMatrix.edges[0].count;
+                  const pct = Math.round((e.count / maxCount) * 100);
+                  return (
+                    <div
+                      key={i}
+                      className="group rounded-lg bg-white/70 dark:bg-[#0f1729]/60 border border-gray-200/70 dark:border-[#1e3054] p-2.5 hover:border-purple-300 dark:hover:border-purple-500/30 transition-colors"
+                    >
+                      <div className="flex items-center gap-2 text-xs">
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white truncate max-w-[40%]"
+                          style={{ backgroundColor: attackerColor }}
+                        >
+                          {String(attackerLabel).split(" ")[0]}
+                        </span>
+                        <ArrowRight size={12} className="text-purple-500 shrink-0" />
+                        <span
+                          className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white truncate max-w-[40%] capitalize"
+                          style={{ backgroundColor: targetColor }}
+                        >
+                          {String(targetLabel).split(" ")[0]}
+                        </span>
+                        <div className="flex-1 h-1.5 bg-gray-200 dark:bg-[#1e3054] rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-purple-500 to-rose-500"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                        <span className="text-[11px] font-bold tabular-nums text-campaign-text dark:text-white w-6 text-right">
+                          {e.count}
+                        </span>
+                      </div>
+                      {e.samples[0]?.quote && (
+                        <p className="hidden group-hover:block mt-2 text-[11px] italic text-campaign-text-sec dark:text-slate-400 line-clamp-2 pl-1 border-l-2 border-purple-300 dark:border-purple-500/40">
+                          &ldquo;{e.samples[0].quote}&rdquo;
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+                {attackMatrix.edges.length > 6 && (
+                  <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 text-center pt-1">
+                    + {attackMatrix.edges.length - 6} pares adicionales
+                  </p>
+                )}
+              </div>
             </div>
           )}
 

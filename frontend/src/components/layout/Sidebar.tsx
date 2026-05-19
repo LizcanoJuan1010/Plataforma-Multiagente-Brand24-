@@ -45,6 +45,7 @@ import {
   TrendingUp,
   TrendingDown,
   Receipt,
+  Mic,
   type LucideIcon,
 } from "lucide-react";
 import { CondorIcon } from "@/components/icons/CondorIcon";
@@ -112,6 +113,7 @@ const NAV_CONFIG: NavSection[] = [
           { href: "/redes-sociales", icon: BarChart3, label: "Dashboard Redes" },
           { href: "/redes-sociales/menciones", icon: Search, label: "Menciones" },
           { href: "/redes-sociales/respuestas", icon: MessageSquare, label: "Respuestas" },
+          { href: "/redes-sociales/entrevistas", icon: Mic, label: "Entrevistas" },
           { href: "/redes-sociales/configuracion", icon: Settings, label: "Configuracion" },
         ],
       },
@@ -382,7 +384,7 @@ export function Sidebar({ isOpen, setIsOpen, collapsed = false }: SidebarProps) 
           {NAV_CONFIG.map(renderSection)}
         </nav>
 
-        <div className="p-4 relative z-10 bg-slate-100/60 dark:bg-[#080d1a]/50 border-t border-slate-200 dark:border-[#1e3054]">
+        <div className="p-4 relative z-10 border-t border-slate-200 dark:border-[#1e3054]">
           <button
             onClick={() => signOut()}
             className="flex items-center justify-center space-x-3 w-full px-4 py-3 border border-slate-300 dark:border-white/10 rounded-xl text-slate-700 dark:text-slate-300 hover:text-campaign-red dark:hover:text-white transition-all hover:bg-campaign-red/10 dark:hover:bg-campaign-red/20 hover:border-campaign-red/40 dark:hover:border-campaign-red/30"

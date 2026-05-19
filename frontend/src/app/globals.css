@@ -214,6 +214,25 @@ body {
 :root:not(.dark) [class*="bg-\[#1C2B45\]"] {
   background-color: #f1f5f9 !important;
 }
+/* Variantes adicionales de fondos dark (sin cobertura previa) */
+:root:not(.dark) [class*="bg-\[#060B16\]"],
+:root:not(.dark) [class*="bg-\[#0a1020\]"],
+:root:not(.dark) [class*="bg-\[#0a1628\]"],
+:root:not(.dark) [class*="bg-\[#0c1425\]"],
+:root:not(.dark) [class*="bg-\[#0d1526\]"],
+:root:not(.dark) [class*="bg-\[#0d1829\]"],
+:root:not(.dark) [class*="bg-\[#0f172a\]"],
+:root:not(.dark) [class*="bg-\[#0f1a2e\]"],
+:root:not(.dark) [class*="bg-\[#0b1426\]"] {
+  background-color: #ffffff !important;
+}
+:root:not(.dark) [class*="bg-\[#1a1425\]"],
+:root:not(.dark) [class*="bg-\[#1a2744\]"],
+:root:not(.dark) [class*="bg-\[#1a2844\]"],
+:root:not(.dark) [class*="bg-\[#243352\]"],
+:root:not(.dark) [class*="bg-\[#2a3f6a\]"] {
+  background-color: #f1f5f9 !important;
+}
 
 /* --- Borders --- */
 :root:not(.dark) [class*="border-\[#1e3054\]"] {
@@ -227,6 +246,16 @@ body {
 }
 :root:not(.dark) [class*="border-\[#1F3F78\]"] {
   border-color: #cbd5e1 !important;
+}
+:root:not(.dark) [class*="border-\[#2C3B55\]"],
+:root:not(.dark) [class*="border-\[#2a3f6a\]"],
+:root:not(.dark) [class*="border-\[#2a4070\]"],
+:root:not(.dark) [class*="border-\[#2a4170\]"],
+:root:not(.dark) [class*="border-\[#162036\]"],
+:root:not(.dark) [class*="border-\[#0f1729\]"],
+:root:not(.dark) [class*="border-\[#0B1120\]"],
+:root:not(.dark) [class*="border-\[#080E1A\]"] {
+  border-color: #e2e8f0 !important;
 }
 
 /* --- Text on content cards (not nav) --- */
@@ -385,11 +414,22 @@ body {
   color: #475569 !important;
 }
 
-/* --- Banner de cuenta regresiva electoral: blindar el bg en light mode.
-   Algunos overrides genéricos pueden estarle pegando un tinte oscuro;
-   este selector específico gana por especificidad. */
+/* --- Banner de cuenta regresiva electoral: en light mode usamos un
+   gradiente sutil azul/amarillo (definido en el componente) para que
+   la zona se distinga visualmente del topbar blanco. No forzamos bg. */
 :root:not(.dark) .election-countdown-bar {
-  background-color: #ffffff !important;
+  /* gradiente aplicado vía Tailwind en el componente */
+  box-shadow: 0 1px 0 rgba(31, 63, 120, 0.04);
+}
+/* En light mode los textos blancos del countdown y del header sin un
+   color base explícito deben tornar oscuros para no quedar invisibles
+   sobre el bg claro. Sólo aplica cuando el elemento tiene únicamente
+   variantes dark de color (sin otra clase text-* base). */
+:root:not(.dark) .election-countdown-bar [class*="text-white"] {
+  color: #0f172a !important;
+}
+:root:not(.dark) header [class*="text-white"]:not([class*="text-campaign"]):not([class*="text-slate"]):not([class*="text-gray"]):not([class*="text-rose"]):not([class*="text-cyan"]) {
+  color: #0f172a !important;
 }
 
 /* --- Botones con bgs muy oscuros: el "text-white" interno ya quedó ajustado.
