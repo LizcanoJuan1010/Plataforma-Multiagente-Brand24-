@@ -1,0 +1,94 @@
+# PalomaOS — Reglas y umbrales del módulo Fiscal.
+# Editable en caliente: el worker recarga este archivo en cada ciclo si su mtime cambió.
+# Fuente: Ley 80/1993, Ley 1150/2007, Ley 1882/2018, Decreto 1082/2015.
+
+# Salario Mínimo Mensual Legal Vigente — Colombia, decretado anualmente.
+# Actualizar al inicio del año fiscal (decreto del gobierno nacional).
+smmlv:
+  year: 2026
+  value_cop: 1423500
+
+# Umbrales legales de modalidad de contratación (en múltiplos de SMMLV)
+# Definidos por el Estatuto General de Contratación (Ley 80 + Decreto 1082).
+modalidad_thresholds_smmlv:
+  minima_cuantia: 10           # < 10 SMMLV
+  contratacion_directa: 88     # < 88 SMMLV
+  seleccion_abreviada: 280     # < 280 SMMLV
+  licitacion_publica: 850      # > 280 SMMLV (límite indicativo superior)
+
+# Pesos de cada heurística para scoring final (0-10 escala suelta).
+# Suma de 2-3 reglas fuertes debe pasar `flag_threshold`.
+rule_weights:
+  FRACCIONAMIENTO_OBJETO:     5.0
+  FRACCIONAMIENTO_VALOR:      4.0
+  VALOR_JUSTO_BAJO_UMBRAL:    3.5
+  BENFORD_ANOMALO:            1.0
+  CONTRATISTA_PULPO:          3.0
+  CONTRATISTA_RECURRENTE:     1.0
+  ENTIDAD_DIRECTA_EXCESIVA:   1.5
+  VALOR_ATIPICO:              2.0
+  DURACION_ANOMALA:           2.0
+  PROVEEDOR_FANTASMA:         3.5
+  CLUSTER_VALORES:            1.0
+  CONCENTRACION_PROVEEDORES:  1.0
+  CONTRATO_ESPEJO:            4.5
+
+# Umbrales de severidad
+severity:
+  flag_threshold: 7.0     # score >= este valor → flag (severidad media)
+  critical_threshold: 12.0 # score >= este valor → severidad critica
+
+# Validación de fechas: rechazar contratos con `fecha_de_firma` futura más de N días
+# (los catálogos públicos a veces tienen errores de digitación).
+date_validation:
+  max_future_days: 30
+  reject_pre_year: 2010      # rechaza fechas anteriores a este año
+
+# Heurística-specific tuning
+heuristics:
+  fraccionamiento_objeto:
+    jaccard_min: 0.55
+  fraccionamiento_valor:
+    min_directas_count: 2
+    total_pct_of_limit_min: 0.70
+  valor_justo_bajo_umbral:
+    band_min: 0.85   # 85% del umbral
+    band_max: 1.00   # 100% del umbral
+  contratista_pulpo:
+    min_distinct_entities: 4
+  contratista_recurrente:
+    min_contracts_per_pair: 3
+  entidad_directa_excesiva:
+    min_contracts_per_entity: 4
+    directa_ratio_min: 0.50
+  duracion_anomala:
+    high_value_threshold_cop: 100000000   # >$100M
+    short_duration_days: 15
+    prestacion_max_days: 330
+  proveedor_fantasma:
+    value_threshold_cop: 50000000
+    min_missing_fields: 2
+  cluster_valores:
+    min_value_cop: 1000000
+    value_tolerance_pct: 0.02   # ±2%
+    min_similar_count: 2
+  concentracion_proveedores:
+    small_entity_min_contracts: 5
+    small_entity_max_proveedores: 2
+    big_entity_min_contracts: 8
+    big_entity_max_proveedores: 3
+  contrato_espejo:
+    jaccard_min: 0.70
+    min_tokens: 4
+  benford:
+    min_contracts_per_entity: 20
+    chi2_threshold: 0.10
+
+# Frecuencia y comportamiento del worker
+monitor:
+  collect_window_hours: 96         # ventana de fetch a SECOP
+  rolling_window_size: 2000        # contratos para análisis cross
+  dedup_cache_size: 5000           # cache LRU de IDs vistos
+  analysis_every_n_cycles: 2       # cada cuántos ciclos invocar LLM
+  max_critical_alerts_per_cycle: 5
+  max_medium_alerts_per_cycle: 2

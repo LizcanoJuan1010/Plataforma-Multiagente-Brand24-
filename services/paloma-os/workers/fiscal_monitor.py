@@ -18,6 +18,13 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from config import BASE_DIR, FISCAL_MONITOR_INTERVAL, FISCAL_ALERT_WHATSAPP_PHONE
+from core.fiscal_rules import (
+    get_rules,
+    get_smmlv,
+    get_modalidad_limits_cop,
+    get_rule_weights,
+    get_severity_thresholds,
+)
 from features.activity_log import create_activity, complete_activity
 from core.orchestrator_telemetry import emit_event
 from logger import get_logger
@@ -44,21 +51,10 @@ _fiscal_state = {
 }
 
 # Dedup cache: keep last N contract IDs seen (LRU, FIFO eviction).
-# Antes era un set() y se llamaba .pop() al desbordar, que en Python elimina
-# un elemento ARBITRARIO — causaba que contratos ya vistos volvieran como
-# "nuevos" al azar, disparando alertas duplicadas (bug C3 audit).
 from collections import OrderedDict
 _seen_contracts: "OrderedDict[str, None]" = OrderedDict()
-_MAX_SEEN = 5000
 
-# ---- Umbrales legales Colombia 2026 (Ley 80/1150/1882, Decreto 1082) ----
-SMMLV_2026 = 1_423_500  # Salario Minimo Mensual Legal Vigente 2026
-MINIMA_CUANTIA_LIMIT = 10 * SMMLV_2026              # ~$14.2M
-CONTRATACION_DIRECTA_LIMIT = 88 * SMMLV_2026         # ~$125.3M
-SELECCION_ABREVIADA_LIMIT = 280 * SMMLV_2026          # ~$398.6M
-LICITACION_PUBLICA_LIMIT = 850 * SMMLV_2026            # ~$1,210M
-
-# Distribucion esperada de primeros digitos (Benford's Law)
+# Distribución esperada de primeros dígitos (Ley de Benford) — constante matemática
 _BENFORD = {1: 0.301, 2: 0.176, 3: 0.125, 4: 0.097,
             5: 0.079, 6: 0.067, 7: 0.058, 8: 0.051, 9: 0.046}
 
@@ -68,33 +64,6 @@ _STOPWORDS = frozenset(
     "del contrato prestacion servicios apoyo gestion como dentro del marco "
     "municipio departamento entidad nacional".split()
 )
-
-# Pesos de cada regla para scoring final
-_RULE_WEIGHTS = {
-    "FRACCIONAMIENTO_OBJETO":    5.0,
-    "FRACCIONAMIENTO_VALOR":     4.0,
-    "VALOR_JUSTO_BAJO_UMBRAL":   3.5,
-    "BENFORD_ANOMALO":           1.0,
-    "CONTRATISTA_PULPO":         3.0,
-    "CONTRATISTA_RECURRENTE":    1.0,
-    "ENTIDAD_DIRECTA_EXCESIVA":  1.5,
-    "VALOR_ATIPICO":             2.0,
-    "DURACION_ANOMALA":          2.0,
-    "PROVEEDOR_FANTASMA":        3.5,
-    "CLUSTER_VALORES":           1.0,
-    "CONCENTRACION_PROVEEDORES": 1.0,
-    "CONTRATO_ESPEJO":           4.5,
-}
-
-# Umbral minimo de score para ser flaggeado.
-# Calibrado 2026-05-08: con _RULE_WEIGHTS (max 5.0) un contrato necesita
-# 2-3 reglas fuertes para flaggearse. Threshold previo de 10.0 era muy
-# alto (top score real ~10.5 → 0 críticos en miles de contratos por dia).
-_FLAG_THRESHOLD = 7.0
-# Umbral de score para severidad critica.
-# Bajado de 20.0 → 12.0: 20.0 era estadisticamente inalcanzable y por eso
-# fiscal_alerts no recibia entradas desde 2026-04-29.
-_CRITICAL_THRESHOLD = 12.0
 
 
 def get_fiscal_monitor_status() -> dict:
@@ -296,16 +265,18 @@ async def _collect_recent_contracts() -> list[dict]:
             search_chip,
         )
         from datetime import datetime, timezone, timedelta
-        date_from = (datetime.now(timezone.utc) - timedelta(hours=96)).strftime("%Y-%m-%d")
+        window_h = get_rules()["monitor"]["collect_window_hours"]
+        date_from = (datetime.now(timezone.utc) - timedelta(hours=window_h)).strftime("%Y-%m-%d")
+        year = datetime.now().year
 
-        # Fetch all sources in parallel (sin limite artificialmente bajo)
+        # Fetch all sources in parallel
         results = await asyncio.gather(
-            _fetch_source("SECOP II", get_recent_contracts(hours=96, limit=1000), _normalize_secop2),
+            _fetch_source("SECOP II", get_recent_contracts(hours=window_h, limit=1000), _normalize_secop2),
             _fetch_source("SECOP I", search_secop1_contracts(date_from=date_from, limit=1000), _normalize_secop1),
-            _fetch_source("PACO", search_paco(year=datetime.now().year, limit=1000), _normalize_paco),
-            _fetch_source("SIIF", get_recent_siif(hours=96, limit=1000), _normalize_siif),
-            _fetch_source("SPI", get_recent_spi(hours=96, limit=1000), _normalize_spi),
-            _fetch_source("CHIP", search_chip(year=datetime.now().year, limit=500), _normalize_chip),
+            _fetch_source("PACO", search_paco(year=year, limit=1000), _normalize_paco),
+            _fetch_source("SIIF", get_recent_siif(hours=window_h, limit=1000), _normalize_siif),
+            _fetch_source("SPI", get_recent_spi(hours=window_h, limit=1000), _normalize_spi),
+            _fetch_source("CHIP", search_chip(year=year, limit=500), _normalize_chip),
         )
 
         all_records = []
@@ -337,8 +308,10 @@ async def _collect_recent_contracts() -> list[dict]:
             else:
                 _seen_contracts.move_to_end(cid)  # refresh LRU
 
-        # Trim dedup cache con eviction FIFO (el mas viejo primero)
-        while len(_seen_contracts) > _MAX_SEEN:
+        # Trim dedup cache con eviction FIFO (el más viejo primero).
+        # Tamaño leído de fiscal_rules.yaml (hot-reload).
+        max_seen = get_rules()["monitor"]["dedup_cache_size"]
+        while len(_seen_contracts) > max_seen:
             _seen_contracts.popitem(last=False)
 
         return new_contracts
@@ -373,6 +346,48 @@ def _parse_date(s: str | None) -> datetime | None:
         return datetime.fromisoformat(s.replace("Z", "+00:00").split(".")[0])
     except (ValueError, AttributeError):
         return None
+
+
+def _is_valid_signing_date(date_str: str | None, max_future_days: int, reject_pre_year: int) -> bool:
+    """Valida que la fecha de firma sea plausible.
+
+    Rechaza:
+      - fechas vacías o no parseables (no las descarta, pero retorna False)
+      - fechas > N días en el futuro (errores de digitación SECOP)
+      - fechas anteriores al año mínimo configurable
+    """
+    if not date_str:
+        # Sin fecha no podemos validar; tratamos como aceptable (no fallar
+        # análisis de duración por ausencia de fecha — la heurística R9 ya
+        # gestiona el caso `dur_days is None`).
+        return True
+    parsed = _parse_date(date_str)
+    if parsed is None:
+        return True  # idem: no la rechazamos, solo no es validable
+    now = datetime.now(timezone.utc)
+    # Normaliza naive → aware
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    if parsed.year < reject_pre_year:
+        return False
+    if parsed > now + timedelta(days=max_future_days):
+        return False
+    return True
+
+
+def _filter_invalid_dates(contracts: list[dict]) -> tuple[list[dict], int]:
+    """Filtra contratos con fechas inválidas. Retorna (limpios, descartados)."""
+    rules = get_rules()
+    max_future = rules["date_validation"]["max_future_days"]
+    reject_pre = rules["date_validation"]["reject_pre_year"]
+    clean: list[dict] = []
+    dropped = 0
+    for c in contracts:
+        if _is_valid_signing_date(c.get("fecha_de_firma"), max_future, reject_pre):
+            clean.append(c)
+        else:
+            dropped += 1
+    return clean, dropped
 
 
 def _parse_duration_days(dur_str: str | None) -> int | None:
@@ -445,7 +460,7 @@ def _iqr_outlier_threshold(values: list[float]) -> float | None:
 
 # ---- Stage 2: Motor de deteccion de anomalias ----
 
-def _build_indexes(all_contracts: list[dict]) -> dict:
+def _build_indexes(all_contracts: list[dict], benford_min: int = 20) -> dict:
     """
     Construye indices invertidos O(n) para consultas O(1) por contrato.
     Se ejecuta una sola vez por ciclo sobre todo el corpus.
@@ -505,7 +520,7 @@ def _build_indexes(all_contracts: list[dict]) -> dict:
     benford_by_entity = {}
     for ent, contracts in by_entity.items():
         ent_values = [_val(c) for c in contracts if _val(c) > 0]
-        if len(ent_values) >= 20:
+        if len(ent_values) >= benford_min:
             benford_by_entity[ent] = _benford_deviation(ent_values)
 
     return {
@@ -549,7 +564,18 @@ def _detect_anomalies(contracts: list[dict], all_recent: list[dict]) -> list[dic
     if not all_recent:
         return []
 
-    idx = _build_indexes(all_recent)
+    rules = get_rules()
+    weights = rules["rule_weights"]
+    h = rules["heuristics"]
+    flag_threshold = rules["severity"]["flag_threshold"]
+    critical_threshold = rules["severity"]["critical_threshold"]
+
+    limits_cop = get_modalidad_limits_cop()
+    minima_cuantia_limit = limits_cop["minima_cuantia"]
+    contratacion_directa_limit = limits_cop["contratacion_directa"]
+    seleccion_abreviada_limit = limits_cop["seleccion_abreviada"]
+
+    idx = _build_indexes(all_recent, benford_min=h["benford"]["min_contracts_per_entity"])
     flagged = []
 
     for c in contracts:
@@ -567,130 +593,132 @@ def _detect_anomalies(contracts: list[dict], all_recent: list[dict]) -> list[dic
         raw_source = c.get("_raw_source", c.get("source", ""))
 
         # ── R1: FRACCIONAMIENTO_OBJETO ──
-        # Misma entidad, objetos con >60% similitud Jaccard, contratos separados
         if ent and obj_tokens and es_directa:
+            jac_min = h["fraccionamiento_objeto"]["jaccard_min"]
             similar_objects = []
             for other_c, other_tokens in idx["obj_tokens_by_entity"].get(ent, []):
                 if other_c is c:
                     continue
-                other_id = other_c.get("proceso_de_compra", "")
-                my_id = c.get("proceso_de_compra", "")
-                if other_id == my_id:
+                if other_c.get("proceso_de_compra", "") == c.get("proceso_de_compra", ""):
                     continue
                 sim = _jaccard(obj_tokens, other_tokens)
-                if sim >= 0.55:
-                    other_nit = other_c.get("documento_proveedor", "")
+                if sim >= jac_min:
                     similar_objects.append((sim, other_c))
             if similar_objects:
                 total_similar = val + sum(_val(s[1]) for s in similar_objects)
                 best_sim = max(s[0] for s in similar_objects)
                 count = len(similar_objects) + 1
-                detail = f"{count}_contratos_similares,sim={best_sim:.0%},total=${total_similar:,.0f}"
-                flags.append(f"FRACCIONAMIENTO_OBJETO:{detail}")
-                # Bonus si el total supera el umbral de directa
-                if total_similar > CONTRATACION_DIRECTA_LIMIT:
-                    score += _RULE_WEIGHTS["FRACCIONAMIENTO_OBJETO"] * 1.5
-                else:
-                    score += _RULE_WEIGHTS["FRACCIONAMIENTO_OBJETO"]
+                flags.append(
+                    f"FRACCIONAMIENTO_OBJETO:{count}_contratos_similares,"
+                    f"sim={best_sim:.0%},total=${total_similar:,.0f}"
+                )
+                bonus = 1.5 if total_similar > contratacion_directa_limit else 1.0
+                score += weights["FRACCIONAMIENTO_OBJETO"] * bonus
 
         # ── R2: FRACCIONAMIENTO_VALOR ──
-        # Mismo (entidad, NIT) con multiples directas que suman sobre umbral
         if es_directa and nit and nit != "No Definido" and ent:
+            cfg = h["fraccionamiento_valor"]
             pair_contracts = idx["by_pair"].get((ent, nit), [])
             directas_pair = [cc for cc in pair_contracts if _is_directa(_mod(cc))]
-            if len(directas_pair) >= 2:
+            if len(directas_pair) >= cfg["min_directas_count"]:
                 total = sum(_val(cc) for cc in directas_pair)
-                if total > CONTRATACION_DIRECTA_LIMIT * 0.7:
-                    severity = "ALTO" if total > CONTRATACION_DIRECTA_LIMIT else "MEDIO"
-                    flags.append(f"FRACCIONAMIENTO_VALOR:{len(directas_pair)}_directas,total=${total:,.0f},{severity}")
-                    mult = 1.5 if severity == "ALTO" else 1.0
-                    score += _RULE_WEIGHTS["FRACCIONAMIENTO_VALOR"] * mult
+                if total > contratacion_directa_limit * cfg["total_pct_of_limit_min"]:
+                    severity = "ALTO" if total > contratacion_directa_limit else "MEDIO"
+                    flags.append(
+                        f"FRACCIONAMIENTO_VALOR:{len(directas_pair)}_directas,"
+                        f"total=${total:,.0f},{severity}"
+                    )
+                    score += weights["FRACCIONAMIENTO_VALOR"] * (1.5 if severity == "ALTO" else 1.0)
 
         # ── R3: VALOR_JUSTO_BAJO_UMBRAL ──
-        # Valor entre 85-100% de un umbral legal (diseñado para esquivarlo)
         if val > 0:
-            thresholds = [
-                ("minima_cuantia", MINIMA_CUANTIA_LIMIT),
-                ("directa", CONTRATACION_DIRECTA_LIMIT),
-                ("abreviada", SELECCION_ABREVIADA_LIMIT),
-            ]
-            for tname, tlimit in thresholds:
+            cfg = h["valor_justo_bajo_umbral"]
+            band_min = cfg["band_min"]
+            band_max = cfg["band_max"]
+            for tname, tlimit in (
+                ("minima_cuantia", minima_cuantia_limit),
+                ("directa", contratacion_directa_limit),
+                ("abreviada", seleccion_abreviada_limit),
+            ):
                 ratio = val / tlimit
-                if 0.85 <= ratio <= 1.0:
-                    pct = ratio * 100
-                    flags.append(f"VALOR_JUSTO_BAJO_UMBRAL:{tname},{pct:.1f}%_del_limite")
-                    # Mas sospechoso cuanto mas cerca del limite
-                    closeness = (ratio - 0.85) / 0.15  # 0 a 1
-                    score += _RULE_WEIGHTS["VALOR_JUSTO_BAJO_UMBRAL"] * (0.5 + closeness * 0.5)
+                if band_min <= ratio <= band_max:
+                    flags.append(
+                        f"VALOR_JUSTO_BAJO_UMBRAL:{tname},{ratio*100:.1f}%_del_limite"
+                    )
+                    closeness = (ratio - band_min) / max(band_max - band_min, 1e-9)
+                    score += weights["VALOR_JUSTO_BAJO_UMBRAL"] * (0.5 + closeness * 0.5)
 
         # ── R4: BENFORD_ANOMALO ──
-        # Desviacion de Benford en los contratos de la entidad
         if ent and ent in idx["benford_by_entity"]:
+            chi2_th = h["benford"]["chi2_threshold"]
             chi2 = idx["benford_by_entity"][ent]
-            if chi2 > 0.1:  # Desviacion significativa (chi2 > umbral empirico)
+            if chi2 > chi2_th:
                 flags.append(f"BENFORD_ANOMALO:chi2={chi2:.3f}")
-                score += _RULE_WEIGHTS["BENFORD_ANOMALO"] * min(chi2 / 0.1, 2.0)
+                score += weights["BENFORD_ANOMALO"] * min(chi2 / chi2_th, 2.0)
 
         # ── R5: CONTRATISTA_PULPO ──
-        # Proveedor con contratos en muchas entidades distintas (red de influencia)
-        # No aplica a PACO/ordenes de compra: proveedores de acuerdos marco (CCE)
-        # naturalmente tienen contratos con cientos de entidades
-        if nit and nit != "No Definido" and nit != "No Aplica" and raw_source not in ("paco",):
+        # No aplica a PACO/órdenes de compra (acuerdos marco).
+        if nit and nit not in ("No Definido", "No Aplica") and raw_source != "paco":
+            min_ents = h["contratista_pulpo"]["min_distinct_entities"]
             n_entities = len(idx["nit_entities"].get(nit, set()))
-            if n_entities >= 4:
+            if n_entities >= min_ents:
                 total_nit_val = sum(_val(cc) for cc in idx["by_nit"].get(nit, []))
-                flags.append(f"CONTRATISTA_PULPO:{n_entities}_entidades,${total_nit_val:,.0f}_total")
-                score += _RULE_WEIGHTS["CONTRATISTA_PULPO"] * min(n_entities / 4, 2.5)
+                flags.append(
+                    f"CONTRATISTA_PULPO:{n_entities}_entidades,${total_nit_val:,.0f}_total"
+                )
+                score += weights["CONTRATISTA_PULPO"] * min(n_entities / min_ents, 2.5)
 
         # ── R6: CONTRATISTA_RECURRENTE ──
-        # Mismo NIT con multiples contratos en misma entidad
         if nit and nit != "No Definido" and ent:
+            min_count = h["contratista_recurrente"]["min_contracts_per_pair"]
             pair_count = len(idx["by_pair"].get((ent, nit), []))
-            if pair_count >= 3:
+            if pair_count >= min_count:
                 total_pair = sum(_val(cc) for cc in idx["by_pair"][(ent, nit)])
-                flags.append(f"CONTRATISTA_RECURRENTE:{pair_count}_contratos_misma_entidad,${total_pair:,.0f}")
-                score += _RULE_WEIGHTS["CONTRATISTA_RECURRENTE"] * min(pair_count / 3, 2.0)
+                flags.append(
+                    f"CONTRATISTA_RECURRENTE:{pair_count}_contratos_misma_entidad,"
+                    f"${total_pair:,.0f}"
+                )
+                score += weights["CONTRATISTA_RECURRENTE"] * min(pair_count / min_count, 2.0)
 
         # ── R7: ENTIDAD_DIRECTA_EXCESIVA ──
-        # Entidad con proporcion anomala de contratacion directa
         if ent and ent in idx["entity_mod"]:
+            cfg = h["entidad_directa_excesiva"]
             mod_counts = idx["entity_mod"][ent]
             total_ent = sum(mod_counts.values())
             directas_ent = sum(v for k, v in mod_counts.items() if "directa" in k)
-            if total_ent >= 4 and directas_ent / total_ent > 0.5:
+            if (
+                total_ent >= cfg["min_contracts_per_entity"]
+                and directas_ent / total_ent > cfg["directa_ratio_min"]
+            ):
                 pct = directas_ent / total_ent * 100
                 flags.append(f"ENTIDAD_DIRECTA_EXCESIVA:{directas_ent}/{total_ent}={pct:.0f}%")
-                excess = (directas_ent / total_ent - 0.5) / 0.5  # 0 a 1
-                score += _RULE_WEIGHTS["ENTIDAD_DIRECTA_EXCESIVA"] * (0.5 + excess * 0.5)
+                excess = (directas_ent / total_ent - cfg["directa_ratio_min"]) / (1 - cfg["directa_ratio_min"])
+                score += weights["ENTIDAD_DIRECTA_EXCESIVA"] * (0.5 + max(0, excess) * 0.5)
 
         # ── R8: VALOR_ATIPICO ──
-        # Outlier estadistico (IQR) dentro de su modalidad
         if val > 0 and mod in idx["outlier_thresholds"]:
             threshold = idx["outlier_thresholds"][mod]
             if threshold and val > threshold:
                 ratio = val / threshold
                 flags.append(f"VALOR_ATIPICO:{ratio:.1f}x_sobre_IQR_de_{mod[:30]}")
-                score += _RULE_WEIGHTS["VALOR_ATIPICO"] * min(ratio - 1, 2.0)
+                score += weights["VALOR_ATIPICO"] * min(ratio - 1, 2.0)
 
         # ── R9: DURACION_ANOMALA ──
-        # Duracion incoherente: muy corta para valor alto, o muy larga para valor bajo
         if dur_days is not None and val > 0:
-            valor_por_dia = val / max(dur_days, 1)
-            # Contrato de >$100M en menos de 15 dias
-            if val > 100_000_000 and dur_days < 15:
+            cfg = h["duracion_anomala"]
+            if val > cfg["high_value_threshold_cop"] and dur_days < cfg["short_duration_days"]:
                 flags.append(f"DURACION_ANOMALA:${val:,.0f}_en_{dur_days}_dias")
-                score += _RULE_WEIGHTS["DURACION_ANOMALA"]
-            # Prestacion de servicios personales con duracion > 11 meses
-            # (podria indicar relacion laboral encubierta)
+                score += weights["DURACION_ANOMALA"]
             tipo = (c.get("tipo_de_contrato", "") or "").lower()
-            if "prestaci" in tipo and "servicio" in tipo and dur_days > 330:
+            if "prestaci" in tipo and "servicio" in tipo and dur_days > cfg["prestacion_max_days"]:
                 flags.append(f"DURACION_ANOMALA:prestacion_servicios_{dur_days}_dias")
-                score += _RULE_WEIGHTS["DURACION_ANOMALA"] * 0.7
+                score += weights["DURACION_ANOMALA"] * 0.7
 
         # ── R10: PROVEEDOR_FANTASMA ──
-        # Datos de proveedor incompletos o "No Definido" en contrato de alto valor
-        # Solo aplica a fuentes que tienen datos de proveedor (SECOP, PACO), no a SIIF/SPI/CHIP
-        if val > 50_000_000 and raw_source in ("secop", "secop1", "secop2", "paco"):
+        if (
+            val > h["proveedor_fantasma"]["value_threshold_cop"]
+            and raw_source in ("secop", "secop1", "secop2", "paco")
+        ):
             nit_raw = c.get("documento_proveedor", "") or ""
             nombre_raw = c.get("proveedor_adjudicado", "") or ""
             tipodoc = c.get("tipodocproveedor", "") or ""
@@ -701,61 +729,77 @@ def _detect_anomalies(contracts: list[dict], all_recent: list[dict]) -> list[dic
                 missing.append("nombre")
             if not tipodoc or tipodoc == "No Definido":
                 missing.append("tipo_doc")
-            if len(missing) >= 2:
+            if len(missing) >= h["proveedor_fantasma"]["min_missing_fields"]:
                 flags.append(f"PROVEEDOR_FANTASMA:faltan_{'+'.join(missing)},val=${val:,.0f}")
-                score += _RULE_WEIGHTS["PROVEEDOR_FANTASMA"] * len(missing) / 2
+                score += weights["PROVEEDOR_FANTASMA"] * len(missing) / 2
 
         # ── R11: CLUSTER_VALORES ──
-        # Multiples contratos con valor identico o casi identico en misma entidad
-        # (senal de fraccionamiento con montos copiados)
-        if val > 1_000_000 and ent:
+        cfg = h["cluster_valores"]
+        if val > cfg["min_value_cop"] and ent:
+            tol = cfg["value_tolerance_pct"]
             ent_contracts = idx["by_entity"].get(ent, [])
             similar_val_count = sum(
                 1 for cc in ent_contracts
-                if cc is not c and abs(_val(cc) - val) < val * 0.02 and _val(cc) > 0
+                if cc is not c and abs(_val(cc) - val) < val * tol and _val(cc) > 0
             )
-            if similar_val_count >= 2:
-                flags.append(f"CLUSTER_VALORES:{similar_val_count+1}_contratos_${val:,.0f}_en_{ent[:30]}")
-                score += _RULE_WEIGHTS["CLUSTER_VALORES"] * min(similar_val_count / 2, 2.0)
+            if similar_val_count >= cfg["min_similar_count"]:
+                flags.append(
+                    f"CLUSTER_VALORES:{similar_val_count+1}_contratos_${val:,.0f}_en_{ent[:30]}"
+                )
+                score += weights["CLUSTER_VALORES"] * min(similar_val_count / cfg["min_similar_count"], 2.0)
 
         # ── R12: CONCENTRACION_PROVEEDORES ──
-        # Entidad contrata siempre con mismo grupo reducido de proveedores
         if ent and ent in idx["entity_nits"] and ent in idx["by_entity"]:
+            cfg = h["concentracion_proveedores"]
             n_proveedores = len(idx["entity_nits"][ent])
             n_contratos_ent = len(idx["by_entity"][ent])
-            if n_contratos_ent >= 5 and n_proveedores <= 2:
-                flags.append(f"CONCENTRACION_PROVEEDORES:{n_contratos_ent}_contratos_solo_{n_proveedores}_proveedores")
-                score += _RULE_WEIGHTS["CONCENTRACION_PROVEEDORES"]
-            elif n_contratos_ent >= 8 and n_proveedores <= 3:
-                flags.append(f"CONCENTRACION_PROVEEDORES:{n_contratos_ent}_contratos_solo_{n_proveedores}_proveedores")
-                score += _RULE_WEIGHTS["CONCENTRACION_PROVEEDORES"] * 0.7
+            if (
+                n_contratos_ent >= cfg["small_entity_min_contracts"]
+                and n_proveedores <= cfg["small_entity_max_proveedores"]
+            ):
+                flags.append(
+                    f"CONCENTRACION_PROVEEDORES:{n_contratos_ent}_contratos_solo_"
+                    f"{n_proveedores}_proveedores"
+                )
+                score += weights["CONCENTRACION_PROVEEDORES"]
+            elif (
+                n_contratos_ent >= cfg["big_entity_min_contracts"]
+                and n_proveedores <= cfg["big_entity_max_proveedores"]
+            ):
+                flags.append(
+                    f"CONCENTRACION_PROVEEDORES:{n_contratos_ent}_contratos_solo_"
+                    f"{n_proveedores}_proveedores"
+                )
+                score += weights["CONCENTRACION_PROVEEDORES"] * 0.7
 
         # ── R13: CONTRATO_ESPEJO ──
-        # Dos contratos con objeto casi identico, misma entidad, distinto proveedor
-        # (posible colusión o simulacion de competencia)
-        if ent and obj_tokens and len(obj_tokens) >= 4:
+        cfg = h["contrato_espejo"]
+        if ent and obj_tokens and len(obj_tokens) >= cfg["min_tokens"]:
+            jac_min = cfg["jaccard_min"]
             for other_c, other_tokens in idx["obj_tokens_by_entity"].get(ent, []):
                 if other_c is c:
                     continue
                 other_nit = other_c.get("documento_proveedor", "")
                 if other_nit == nit:
-                    continue  # Mismo proveedor, no es espejo
+                    continue
                 sim = _jaccard(obj_tokens, other_tokens)
-                if sim >= 0.70:
+                if sim >= jac_min:
                     other_val = _val(other_c)
                     val_diff = abs(val - other_val) / max(val, other_val, 1) * 100
                     flags.append(
                         f"CONTRATO_ESPEJO:sim={sim:.0%},otro_NIT={other_nit},"
                         f"val_diff={val_diff:.0f}%"
                     )
-                    score += _RULE_WEIGHTS["CONTRATO_ESPEJO"]
-                    break  # Solo reportar el mas similar
+                    score += weights["CONTRATO_ESPEJO"]
+                    break
 
-        # ── Evaluacion final ──
-        if score >= _FLAG_THRESHOLD:
+        # ── Evaluación final ──
+        if score >= flag_threshold:
             c["anomaly_flags"] = flags
             c["anomaly_score"] = round(score, 2)
-            c["anomaly_severity"] = "critica" if score >= _CRITICAL_THRESHOLD else "media"
+            c["anomaly_severity"] = (
+                "critica" if score >= critical_threshold else "media"
+            )
             flagged.append(c)
 
     # Ordenar por score descendente (los mas sospechosos primero)
@@ -799,11 +843,12 @@ async def _analyze_flagged(flagged: list[dict], orchestrator) -> list[dict]:
         for i, c in enumerate(flagged[:15])
     )
 
+    flag_th, crit_th = get_severity_thresholds()
     prompt = (
         f"TAREA PROACTIVA - ANALISIS DE CONTRATOS SOSPECHOSOS\n\n"
         f"El monitor fiscal ha detectado {len(flagged)} contratos con anomalias.\n"
-        f"  - Criticos (score >= {_CRITICAL_THRESHOLD}): {len(criticos)}\n"
-        f"  - Medios (score >= {_FLAG_THRESHOLD}): {len(medios)}\n"
+        f"  - Criticos (score >= {crit_th}): {len(criticos)}\n"
+        f"  - Medios (score >= {flag_th}): {len(medios)}\n"
         f"Fecha: {datetime.now().strftime('%d/%m/%Y %H:%M')}\n\n"
         f"CONTRATOS FLAGGEADOS (ordenados por score):\n{items_text}\n\n"
         f"INSTRUCCIONES:\n"
@@ -923,29 +968,41 @@ async def fiscal_monitor_loop(orchestrator):
     Ciclo: Recolectar SECOP -> Pre-filtro reglas -> Analisis LLM -> Alertas
     Intervalo: 30 minutos (configurable via FISCAL_MONITOR_INTERVAL)
     """
-    ANALYSIS_EVERY_N_CYCLES = 2  # LLM analysis every 2 cycles (1 hora)
-
     logger.info("[FiscalMonitor] Pipeline fiscal iniciado")
     await asyncio.sleep(60)  # Espera inicial para que otros servicios arranquen
     _fiscal_state["running"] = True
 
     # Keep a rolling window of recent contracts for cross-referencing
     recent_window: list[dict] = []
-    MAX_WINDOW = 2000
 
-    # Backoff exponencial ante fallos consecutivos (fix A12 audit).
-    # Antes: sleep(INTERVAL) fijo aunque SECOP estuviera caido → martilleo.
+    # Backoff exponencial ante fallos consecutivos.
     consecutive_errors = 0
     MAX_BACKOFF = 3600  # 1 hora tope
 
     while True:
         try:
+            # Carga reglas vigentes (hot-reload si fiscal_rules.yaml cambió)
+            rules = get_rules()
+            monitor_cfg = rules["monitor"]
+            max_window = monitor_cfg["rolling_window_size"]
+            max_seen = monitor_cfg["dedup_cache_size"]
+            analysis_every = monitor_cfg["analysis_every_n_cycles"]
+            max_crit_alerts = monitor_cfg["max_critical_alerts_per_cycle"]
+            max_med_alerts = monitor_cfg["max_medium_alerts_per_cycle"]
+
             _fiscal_state["cycle_count"] += 1
             cycle = _fiscal_state["cycle_count"]
             now = datetime.now(timezone.utc).isoformat()
 
             # Stage 1: Collect from all fiscal sources (SECOP I/II, PACO, SIIF, SPI, CHIP)
             new_contracts = await _collect_recent_contracts()
+            new_contracts, dropped_dates = _filter_invalid_dates(new_contracts)
+            if dropped_dates:
+                logger.warning(
+                    "[FiscalMonitor] Descartados %d contratos por fecha inválida "
+                    "(futura >max_future_days o anterior a reject_pre_year)",
+                    dropped_dates,
+                )
             _fiscal_state["last_collection_run"] = now
             _fiscal_state["total_contracts_collected"] += len(new_contracts)
 
@@ -959,8 +1016,8 @@ async def fiscal_monitor_loop(orchestrator):
 
                 # Add to rolling window
                 recent_window.extend(new_contracts)
-                if len(recent_window) > MAX_WINDOW:
-                    recent_window = recent_window[-MAX_WINDOW:]
+                if len(recent_window) > max_window:
+                    recent_window = recent_window[-max_window:]
 
                 # Broadcast new contracts via SSE
                 _broadcast_contracts(new_contracts)
@@ -986,8 +1043,8 @@ async def fiscal_monitor_loop(orchestrator):
                     critical_flagged = [c for c in flagged if c.get("anomaly_severity") == "critica"]
                     medium_flagged = [c for c in flagged if c.get("anomaly_severity") == "media"]
 
-                    targets = [(c, "critica") for c in critical_flagged[:5]]
-                    targets += [(c, "media") for c in medium_flagged[:2]]
+                    targets = [(c, "critica") for c in critical_flagged[:max_crit_alerts]]
+                    targets += [(c, "media") for c in medium_flagged[:max_med_alerts]]
 
                     for cf, sev in targets:
                         rule_alert = {
@@ -1011,7 +1068,7 @@ async def fiscal_monitor_loop(orchestrator):
             )
 
             # Stage 3: LLM Analysis (every N cycles, only if flagged contracts exist)
-            if cycle % ANALYSIS_EVERY_N_CYCLES == 0 and flagged:
+            if cycle % analysis_every == 0 and flagged:
                 _fiscal_state["last_analysis_run"] = now
                 alerts = await _analyze_flagged(flagged, orchestrator)
                 _fiscal_state["total_alerts"] += len(alerts)

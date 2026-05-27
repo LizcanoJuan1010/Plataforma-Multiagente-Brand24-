@@ -5,6 +5,7 @@ Almacena contratos de SECOP, alertas fiscales, perfiles de contratistas,
 analisis diarios y reportes de denuncia.
 """
 import json
+import logging
 import os
 import tempfile
 import uuid
@@ -15,6 +16,28 @@ from pathlib import Path
 from config import FISCAL_DATA_DIR
 from db import get_db
 from storage._mongo_helpers import mongo_fire_and_forget
+
+logger = logging.getLogger("paloma.fiscal_storage")
+
+# Contadores observables — expuestos a /api/health/fiscal
+_storage_stats = {
+    "mongo_writes_ok": 0,
+    "mongo_writes_failed": 0,
+    "mongo_reads_ok": 0,
+    "mongo_reads_failed": 0,
+    "json_fallbacks": 0,
+    "last_failure": None,
+    "last_failure_type": None,
+}
+
+
+def get_storage_stats() -> dict:
+    return dict(_storage_stats)
+
+
+def _record_failure(op: str, exc: Exception):
+    _storage_stats["last_failure"] = f"{op}: {str(exc)[:160]}"
+    _storage_stats["last_failure_type"] = type(exc).__name__
 
 
 # ---- Helpers ----
@@ -114,11 +137,18 @@ async def save_contracts_batch(contracts: list[dict]):
     if db is not None:
         try:
             await db["fiscal_contracts"].insert_many(contracts, ordered=False)
+            _storage_stats["mongo_writes_ok"] += 1
             return
-        except Exception:
-            pass
+        except Exception as e:
+            _storage_stats["mongo_writes_failed"] += 1
+            _record_failure("save_contracts_batch", e)
+            logger.exception(
+                "[fiscal_storage] Mongo insert_many falló (%d contratos), "
+                "cayendo a JSON fallback", len(contracts)
+            )
 
-    # JSON fallback (only if MongoDB unavailable)
+    # JSON fallback (only if MongoDB unavailable o write falló)
+    _storage_stats["json_fallbacks"] += 1
     directory = _ensure_dir("contracts")
     filepath = directory / f"{_today_str()}.json"
     existing = _load_json(filepath)
@@ -204,10 +234,17 @@ async def update_contract_flags_batch_async(flagged_contracts: list[dict]):
                     ))
             if ops:
                 await db["fiscal_contracts"].bulk_write(ops, ordered=False)
+                _storage_stats["mongo_writes_ok"] += 1
             return
-        except Exception:
-            pass
+        except Exception as e:
+            _storage_stats["mongo_writes_failed"] += 1
+            _record_failure("update_contract_flags_batch_async", e)
+            logger.exception(
+                "[fiscal_storage] Mongo bulk_write flags falló (%d contratos)",
+                len(flagged_contracts),
+            )
 
+    _storage_stats["json_fallbacks"] += 1
     update_contract_flags_batch(flagged_contracts)
 
 
@@ -249,7 +286,15 @@ async def get_contracts_async(
             cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
             query: dict = {"collected_at": {"$gte": cutoff}}
             if entity:
-                query["nombre_entidad"] = {"$regex": entity, "$options": "i"}
+                # Match exacto si el caller manda el nombre canónico en mayúsculas;
+                # si no, prefijo case-insensitive (regex anclado al inicio para
+                # poder usar el índice entidad_fecha).
+                if entity.isupper():
+                    query["nombre_entidad"] = entity
+                else:
+                    query["nombre_entidad"] = {
+                        "$regex": f"^{entity}", "$options": "i"
+                    }
             if contractor_nit:
                 query["documento_proveedor"] = contractor_nit
             if min_value is not None:
@@ -258,12 +303,16 @@ async def get_contracts_async(
                 query, {"_id": 0}
             ).sort("fecha_de_firma", -1).limit(limit)
             results = await cursor.to_list(length=limit)
+            _storage_stats["mongo_reads_ok"] += 1
             if results:
                 return results
-            # MongoDB empty — fall through to JSON
-        except Exception:
-            pass
+            # MongoDB sin resultados — fall through to JSON
+        except Exception as e:
+            _storage_stats["mongo_reads_failed"] += 1
+            _record_failure("get_contracts_async", e)
+            logger.exception("[fiscal_storage] Mongo read fiscal_contracts falló")
 
+    _storage_stats["json_fallbacks"] += 1
     return _get_contracts_json(days, entity, contractor_nit, min_value, limit)
 
 
@@ -340,11 +389,19 @@ async def save_fiscal_alert_async(alert: dict):
     if db is not None:
         try:
             await db["fiscal_alerts"].insert_one(alert)
-        except Exception:
-            # JSON fallback on MongoDB error
+            _storage_stats["mongo_writes_ok"] += 1
+        except Exception as e:
+            _storage_stats["mongo_writes_failed"] += 1
+            _storage_stats["json_fallbacks"] += 1
+            _record_failure("save_fiscal_alert_async", e)
+            logger.exception(
+                "[fiscal_storage] Mongo insert_one fiscal_alerts falló (alert_id=%s)",
+                alert.get("id"),
+            )
             _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
     else:
         # JSON fallback when no MongoDB
+        _storage_stats["json_fallbacks"] += 1
         _append_json(_ensure_dir("alerts") / f"{_today_str()}.json", alert)
 
     # Dispatch to Telegram via centralized queue
@@ -397,12 +454,16 @@ async def get_fiscal_alerts_async(
                 query, {"_id": 0}
             ).sort("created_at", -1).limit(limit)
             results = await cursor.to_list(length=limit)
+            _storage_stats["mongo_reads_ok"] += 1
             if results:
                 return results
-            # MongoDB empty — fall through to JSON
-        except Exception:
-            pass
+            # MongoDB sin resultados — fall through to JSON
+        except Exception as e:
+            _storage_stats["mongo_reads_failed"] += 1
+            _record_failure("get_fiscal_alerts_async", e)
+            logger.exception("[fiscal_storage] Mongo read fiscal_alerts falló")
 
+    _storage_stats["json_fallbacks"] += 1
     return _get_fiscal_alerts_json(days, severity, limit)
 
 
@@ -462,8 +523,11 @@ def get_contractor_profile(nit: str) -> dict | None:
                 return asyncio.run(
                     db["fiscal_contractor_profiles"].find_one({"nit": nit}, {"_id": 0})
                 )
-        except Exception:
-            pass
+        except Exception as e:
+            _record_failure("get_contractor_profile", e)
+            logger.exception(
+                "[fiscal_storage] get_contractor_profile(%s) falló", nit
+            )
 
     # JSON fallback
     directory = _ensure_dir("contractors")
@@ -535,10 +599,12 @@ def get_fiscal_reports(limit: int = 20) -> list[dict]:
                     ).sort("created_at", -1).limit(limit)
                     return await cursor.to_list(length=limit)
                 return asyncio.run(_query())
-        except Exception:
-            pass
+        except Exception as e:
+            _record_failure("get_fiscal_reports", e)
+            logger.exception("[fiscal_storage] get_fiscal_reports falló")
 
     # JSON fallback
+    _storage_stats["json_fallbacks"] += 1
     directory = _ensure_dir("reports")
     reports = []
     for filepath in sorted(directory.glob("*.json")):
@@ -562,8 +628,9 @@ def get_report(report_id: str) -> dict | None:
                 return asyncio.run(
                     db["fiscal_reports"].find_one({"id": report_id}, {"_id": 0})
                 )
-        except Exception:
-            pass
+        except Exception as e:
+            _record_failure("get_report", e)
+            logger.exception("[fiscal_storage] get_report(%s) falló", report_id)
 
     # JSON fallback
     directory = _ensure_dir("reports")
@@ -600,8 +667,11 @@ def update_report_status(report_id: str, status: str, notes: str = "") -> dict |
                         projection={"_id": 0},
                     )
                 return asyncio.run(_update())
-        except Exception:
-            pass
+        except Exception as e:
+            _record_failure("update_report_status", e)
+            logger.exception(
+                "[fiscal_storage] update_report_status(%s) falló", report_id
+            )
 
     # JSON fallback
     directory = _ensure_dir("reports")
@@ -636,8 +706,10 @@ def get_fiscal_stats(hours: int = 24) -> dict:
                 pass
             else:
                 return asyncio.run(get_fiscal_stats_async(hours))
-        except Exception:
-            pass
+        except Exception as e:
+            _record_failure("get_fiscal_stats", e)
+            logger.exception("[fiscal_storage] get_fiscal_stats sync wrapper falló")
+    _storage_stats["json_fallbacks"] += 1
     return _get_fiscal_stats_json(hours)
 
 
@@ -660,6 +732,7 @@ async def get_fiscal_stats_async(hours: int = 24) -> dict:
                         "total_value": {"$sum": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
                     }},
                 ]
+                _storage_stats["mongo_reads_ok"] += 1
                 contracts_result = await db["fiscal_contracts"].aggregate(pipeline).to_list(1)
 
                 # Entity counts
@@ -713,10 +786,13 @@ async def get_fiscal_stats_async(hours: int = 24) -> dict:
                     ],
                     "period_hours": hours,
                 }
-            # MongoDB empty — fall through to JSON
-        except Exception:
-            pass
+            # MongoDB sin contratos — fall through to JSON
+        except Exception as e:
+            _storage_stats["mongo_reads_failed"] += 1
+            _record_failure("get_fiscal_stats_async", e)
+            logger.exception("[fiscal_storage] get_fiscal_stats_async falló")
 
+    _storage_stats["json_fallbacks"] += 1
     return _get_fiscal_stats_json(hours)
 
 

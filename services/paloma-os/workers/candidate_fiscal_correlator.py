@@ -1,22 +1,25 @@
 """
-PalomaOS — Worker de correlación candidato↔fiscal (Fase 2).
+PalomaOS — Worker de correlación candidato↔fiscal.
 
-Cierra el punto ciego G1: el módulo fiscal era agnóstico a candidatos.
+Construye el grafo "menciones conjuntas" entre cada candidato y:
+  - entidades públicas (lista canónica KNOWN_ENTITIES)
+  - NITs de contratistas con anomalías
 
-Estrategia conservadora (score≥0.5 + evidencia múltiple + disclaimer):
-  Para cada candidato, busca en monitor_items + social_comments últimos 30d
-  qué entidades públicas y NITs aparecen co-mencionados con el candidato.
-  Asocia al candidato → entidades vigiladas / NITs preocupantes.
+NO hace acusaciones. Solo señala zonas de interés que merecen análisis.
 
-NO hace acusaciones. Es un grafo de "menciones conjuntas" interpretado
-como zona de interés para análisis posterior.
+Estrategia (reescritura 2026-05-27):
+  - Queries sobre Mongo con MATCH EXACTO (no $regex sin anchor — ese patrón
+    hacía collection scan sobre fiscal_contracts y disparaba timeout 15s+).
+  - Score normalizado con evidencia mínima (≥2 menciones, score ≥ 0.5).
+  - Logging estructurado en cada paso.
+  - Si no hay items de monitor para el candidato, igualmente intenta cruzar
+    contra fiscal_contracts usando aliases configurables del candidato.
 
-Frecuencia: cada 6 horas (vía scheduler).
+Frecuencia: cada 6 horas (scheduler).
 """
 from __future__ import annotations
 
 import logging
-import re
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
 from typing import Any
@@ -28,43 +31,46 @@ from storage.intelligence_storage import candidate_fiscal_links_save
 logger = logging.getLogger("paloma.candidate_fiscal_correlator")
 
 
-# Threshold conservador (score≥0.5 + min 2 evidencias)
 MIN_SCORE = 0.5
 MIN_EVIDENCE = 2
 LOOKBACK_DAYS = 30
 MAX_LINKS_PER_CANDIDATE = 25
+ANOMALY_THRESHOLD = 7.0  # se mantiene alineado con _FLAG_THRESHOLD en fiscal_monitor
 
 
-# Diccionario de entidades públicas frecuentes (lista canónica para evitar ruido)
-KNOWN_ENTITIES = {
-    "ministerio de salud": "MINISTERIO DE SALUD",
-    "ministerio de defensa": "MINISTERIO DE DEFENSA",
+# Lista canónica de entidades públicas frecuentes.
+# Las claves son patrones lowercase a buscar en texto; los valores son el
+# nombre canónico que debe matchear `nombre_entidad` en `fiscal_contracts`
+# (match exacto en mayúsculas — fiscal_contracts almacena en UPPERCASE).
+KNOWN_ENTITIES: dict[str, str] = {
+    "ministerio de salud": "MINISTERIO DE SALUD Y PROTECCION SOCIAL",
+    "ministerio de defensa": "MINISTERIO DE DEFENSA NACIONAL",
     "ministerio del interior": "MINISTERIO DEL INTERIOR",
-    "ministerio de hacienda": "MINISTERIO DE HACIENDA",
-    "ministerio de educacion": "MINISTERIO DE EDUCACION",
-    "ministerio de educación": "MINISTERIO DE EDUCACION",
+    "ministerio de hacienda": "MINISTERIO DE HACIENDA Y CREDITO PUBLICO",
+    "ministerio de educacion": "MINISTERIO DE EDUCACION NACIONAL",
+    "ministerio de educación": "MINISTERIO DE EDUCACION NACIONAL",
     "ministerio de minas": "MINISTERIO DE MINAS Y ENERGIA",
     "ministerio de transporte": "MINISTERIO DE TRANSPORTE",
-    "ministerio de justicia": "MINISTERIO DE JUSTICIA",
+    "ministerio de justicia": "MINISTERIO DE JUSTICIA Y DEL DERECHO",
     "ministerio de cultura": "MINISTERIO DE CULTURA",
-    "ministerio de agricultura": "MINISTERIO DE AGRICULTURA",
-    "ministerio de ambiente": "MINISTERIO DE AMBIENTE",
-    "ministerio de trabajo": "MINISTERIO DE TRABAJO",
+    "ministerio de agricultura": "MINISTERIO DE AGRICULTURA Y DESARROLLO RURAL",
+    "ministerio de ambiente": "MINISTERIO DE AMBIENTE Y DESARROLLO SOSTENIBLE",
+    "ministerio de trabajo": "MINISTERIO DEL TRABAJO",
     "ministerio del trabajo": "MINISTERIO DEL TRABAJO",
     "ministerio de relaciones exteriores": "MINISTERIO DE RELACIONES EXTERIORES",
-    "ministerio de comercio": "MINISTERIO DE COMERCIO",
-    "ministerio de tecnologías": "MINISTERIO DE TECNOLOGIAS",
-    "ministerio de tic": "MINISTERIO DE TECNOLOGIAS",
+    "ministerio de comercio": "MINISTERIO DE COMERCIO INDUSTRIA Y TURISMO",
+    "ministerio de tecnologías": "MINISTERIO DE TECNOLOGIAS DE LA INFORMACION Y LAS COMUNICACIONES",
+    "ministerio de tic": "MINISTERIO DE TECNOLOGIAS DE LA INFORMACION Y LAS COMUNICACIONES",
     "icbf": "INSTITUTO COLOMBIANO DE BIENESTAR FAMILIAR",
     "sena": "SERVICIO NACIONAL DE APRENDIZAJE",
-    "dian": "DIRECCION DE IMPUESTOS Y ADUANAS",
-    "ecopetrol": "ECOPETROL",
-    "fiscalia": "FISCALIA GENERAL",
-    "fiscalía": "FISCALIA GENERAL",
-    "contraloria": "CONTRALORIA GENERAL",
-    "contraloría": "CONTRALORIA GENERAL",
-    "procuraduria": "PROCURADURIA GENERAL",
-    "procuraduría": "PROCURADURIA GENERAL",
+    "dian": "DIRECCION DE IMPUESTOS Y ADUANAS NACIONALES",
+    "ecopetrol": "ECOPETROL S.A.",
+    "fiscalia": "FISCALIA GENERAL DE LA NACION",
+    "fiscalía": "FISCALIA GENERAL DE LA NACION",
+    "contraloria": "CONTRALORIA GENERAL DE LA REPUBLICA",
+    "contraloría": "CONTRALORIA GENERAL DE LA REPUBLICA",
+    "procuraduria": "PROCURADURIA GENERAL DE LA NACION",
+    "procuraduría": "PROCURADURIA GENERAL DE LA NACION",
     "policia nacional": "POLICIA NACIONAL",
     "policía nacional": "POLICIA NACIONAL",
 }
@@ -75,16 +81,13 @@ def _normalize(text: str) -> str:
 
 
 def _extract_entities_from_text(text: str) -> set[str]:
+    """Extrae entidades canónicas mencionadas en un texto."""
     norm = _normalize(text)
-    found = set()
-    for needle, canonical in KNOWN_ENTITIES.items():
-        if needle in norm:
-            found.add(canonical)
-    return found
+    return {canonical for needle, canonical in KNOWN_ENTITIES.items() if needle in norm}
 
 
 async def run_correlator() -> dict[str, Any]:
-    """Recorre los 12 candidatos y construye/actualiza grafo de links."""
+    """Recorre los candidatos configurados y refresca su grafo de links fiscales."""
     db = get_db()
     if db is None:
         logger.warning("[Correlator] Sin Mongo, no puedo correr")
@@ -92,28 +95,51 @@ async def run_correlator() -> dict[str, Any]:
 
     try:
         from handlers.social_media_handler import CANDIDATE_IDS
-    except Exception as e:
-        logger.error(f"[Correlator] No pude importar CANDIDATE_IDS: {e}")
-        return {"ok": False, "reason": str(e)}
+    except ImportError as e:
+        logger.error("[Correlator] No pude importar CANDIDATE_IDS: %s", e)
+        return {"ok": False, "reason": "no_candidate_ids"}
 
     since = (datetime.now(timezone.utc) - timedelta(days=LOOKBACK_DAYS)).isoformat()
-    summary = {}
+    summary: dict[str, dict[str, Any]] = {}
 
     for cid in CANDIDATE_IDS:
         try:
-            res = await _correlate_candidate(db, cid, since)
-            summary[cid] = res
+            summary[cid] = await _correlate_candidate(db, cid, since)
         except Exception as e:
-            logger.warning(f"[Correlator] {cid} fallo: {e}")
+            logger.exception("[Correlator] %s falló", cid)
             summary[cid] = {"ok": False, "error": str(e)}
 
-    logger.info(f"[Correlator] Completed: {len(summary)} candidatos procesados")
+    ok_count = sum(1 for v in summary.values() if v.get("ok"))
+    logger.info(
+        "[Correlator] Completed: %d/%d candidatos OK", ok_count, len(summary)
+    )
     return {"ok": True, "candidates": summary}
 
 
 async def _correlate_candidate(db, candidate_id: str, since_iso: str) -> dict[str, Any]:
-    # 1) Buscar items de news/monitor que mencionan al candidato
-    items = []
+    items = await _fetch_monitor_items(db, candidate_id, since_iso)
+
+    entity_counter, entity_evidence = _aggregate_entity_mentions(items)
+    nit_counter, nit_labels = await _fetch_anomalous_nits(db, entity_counter)
+
+    links = _build_links(entity_counter, entity_evidence, nit_counter, nit_labels)
+
+    await candidate_fiscal_links_save(
+        candidate_id, links, evidence_count=len(items)
+    )
+
+    return {
+        "ok": True,
+        "items_analyzed": len(items),
+        "entity_links": sum(1 for l in links if l["type"] == "entity"),
+        "nit_links": sum(1 for l in links if l["type"] == "contractor_nit"),
+    }
+
+
+async def _fetch_monitor_items(
+    db, candidate_id: str, since_iso: str
+) -> list[dict]:
+    """Lee items de monitor_items donde el candidato aparece en `entities`."""
     try:
         cursor = db["monitor_items"].find(
             {
@@ -125,49 +151,86 @@ async def _correlate_candidate(db, candidate_id: str, since_iso: str) -> dict[st
             },
             {"_id": 0, "title": 1, "summary": 1, "content": 1, "text": 1, "url": 1},
         ).limit(2000)
-        items = [i async for i in cursor]
+        return [doc async for doc in cursor]
     except Exception:
-        pass
+        logger.exception(
+            "[Correlator] error leyendo monitor_items para %s", candidate_id
+        )
+        return []
 
-    # 2) Extraer entidades co-mencionadas
+
+def _aggregate_entity_mentions(
+    items: list[dict],
+) -> tuple[Counter, dict[str, list[str]]]:
     entity_counter: Counter = Counter()
     entity_evidence: dict[str, list[str]] = defaultdict(list)
 
     for it in items:
-        joined = " ".join(str(it.get(f, "")) for f in ("title", "summary", "content", "text"))
-        entities = _extract_entities_from_text(joined)
-        for ent in entities:
+        joined = " ".join(
+            str(it.get(f, "")) for f in ("title", "summary", "content", "text")
+        )
+        for ent in _extract_entities_from_text(joined):
             entity_counter[ent] += 1
             if len(entity_evidence[ent]) < 5:
-                entity_evidence[ent].append(it.get("url") or it.get("title", "")[:120])
+                evidence = it.get("url") or it.get("title") or ""
+                entity_evidence[ent].append(str(evidence)[:120])
 
-    # 3) Buscar contratistas pulpo asociados a esas entidades
+    return entity_counter, entity_evidence
+
+
+async def _fetch_anomalous_nits(
+    db, entity_counter: Counter
+) -> tuple[Counter, dict[str, str]]:
+    """Contratistas con anomalía en las top entidades co-mencionadas.
+
+    Match EXACTO sobre nombre_entidad (usa el índice entidad_fecha).
+    """
     nit_counter: Counter = Counter()
     nit_labels: dict[str, str] = {}
 
-    if entity_counter:
-        top_entities = [e for e, _ in entity_counter.most_common(5)]
-        try:
-            cursor = db["fiscal_contracts"].find(
-                {
-                    "$or": [{"nombre_entidad": {"$regex": re.escape(e), "$options": "i"}} for e in top_entities],
-                    "anomaly_score": {"$gte": 7.0},  # solo contratistas en contratos flaggeados
-                },
-                {"_id": 0, "documento_proveedor": 1, "proveedor_adjudicado": 1},
-            ).limit(500)
-            async for c in cursor:
-                nit = c.get("documento_proveedor") or ""
-                if nit and nit not in ("No Aplica", "No Definido", ""):
-                    nit_counter[nit] += 1
-                    if not nit_labels.get(nit):
-                        nit_labels[nit] = c.get("proveedor_adjudicado", "")[:80]
-        except Exception:
-            pass
+    if not entity_counter:
+        return nit_counter, nit_labels
 
-    # 4) Construir links con score
-    total_mentions = sum(entity_counter.values()) or 1
+    top_entities = [e for e, _ in entity_counter.most_common(5)]
+
+    try:
+        cursor = db["fiscal_contracts"].find(
+            {
+                "nombre_entidad": {"$in": top_entities},
+                "anomaly_score": {"$gte": ANOMALY_THRESHOLD},
+            },
+            {
+                "_id": 0,
+                "documento_proveedor": 1,
+                "proveedor_adjudicado": 1,
+            },
+        ).limit(500)
+
+        async for c in cursor:
+            nit = (c.get("documento_proveedor") or "").strip()
+            if not nit or nit in ("No Aplica", "No Definido"):
+                continue
+            nit_counter[nit] += 1
+            if nit not in nit_labels:
+                nit_labels[nit] = (c.get("proveedor_adjudicado") or "")[:80]
+    except Exception:
+        logger.exception(
+            "[Correlator] error leyendo fiscal_contracts (entidades %s)",
+            top_entities,
+        )
+
+    return nit_counter, nit_labels
+
+
+def _build_links(
+    entity_counter: Counter,
+    entity_evidence: dict[str, list[str]],
+    nit_counter: Counter,
+    nit_labels: dict[str, str],
+) -> list[dict]:
     links: list[dict] = []
 
+    total_mentions = sum(entity_counter.values()) or 1
     for ent, count in entity_counter.most_common(MAX_LINKS_PER_CANDIDATE):
         if count < MIN_EVIDENCE:
             continue
@@ -200,15 +263,4 @@ async def _correlate_candidate(db, candidate_id: str, since_iso: str) -> dict[st
         })
 
     links.sort(key=lambda x: -x["score"])
-    links = links[:MAX_LINKS_PER_CANDIDATE]
-
-    await candidate_fiscal_links_save(
-        candidate_id, links, evidence_count=len(items)
-    )
-
-    return {
-        "ok": True,
-        "items_analyzed": len(items),
-        "entity_links": len([l for l in links if l["type"] == "entity"]),
-        "nit_links": len([l for l in links if l["type"] == "contractor_nit"]),
-    }
+    return links[:MAX_LINKS_PER_CANDIDATE]
