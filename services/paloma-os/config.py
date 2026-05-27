@@ -240,6 +240,32 @@ CHIP_DATASET: str = os.getenv("CHIP_DATASET", "5c7g-ptic")
 FISCAL_MONITOR_INTERVAL: int = int(os.getenv("FISCAL_MONITOR_INTERVAL", "1800"))
 FISCAL_ALERT_WHATSAPP_PHONE: str = os.getenv("FISCAL_ALERT_WHATSAPP_PHONE", "")
 
+# DIAN — Facturación electrónica + RUT (servicios públicos)
+DIAN_DATA_DIR = BASE_DIR / "dian_data"
+DIAN_CUFE_LOOKUP_URL: str = os.getenv(
+    "DIAN_CUFE_LOOKUP_URL",
+    "https://catalogo-vpfe.dian.gov.co/Document/FindDocument",
+)
+DIAN_RUT_LOOKUP_URL: str = os.getenv(
+    "DIAN_RUT_LOOKUP_URL",
+    "https://muisca.dian.gov.co/WebRutMuisca/DefConsultaEstadoRUT.faces",
+)
+DIAN_CACHE_TTL_HOURS: int = int(os.getenv("DIAN_CACHE_TTL_HOURS", "720"))  # 30 días
+DIAN_HTTP_TIMEOUT: float = float(os.getenv("DIAN_HTTP_TIMEOUT", "20.0"))
+DIAN_SYNC_INTERVAL: int = int(os.getenv("DIAN_SYNC_INTERVAL", "86400"))  # 24h
+
+# Procuraduría — Sistema de Información de Registro de Sanciones (SIRI)
+PROCURADURIA_INHABILITADOS_URL: str = os.getenv(
+    "PROCURADURIA_INHABILITADOS_URL",
+    "https://www.procuraduria.gov.co/iiac/consultas/consultaPersona.public",
+)
+
+# Contraloría — Sistema de Información de Responsables Fiscales (SIRECI / Boletín)
+CONTRALORIA_BOLETIN_URL: str = os.getenv(
+    "CONTRALORIA_BOLETIN_URL",
+    "https://www.contraloria.gov.co/web/guest/responsables-fiscales-boletin",
+)
+
 # Legal Monitor
 LEGAL_DATA_DIR = BASE_DIR / "legal_data"
 LEGAL_SCAN_INTERVAL: int = int(os.getenv("LEGAL_SCAN_INTERVAL", "1800"))

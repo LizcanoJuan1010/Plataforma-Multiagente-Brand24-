@@ -13,6 +13,10 @@ tools:
 - memory
 - reports
 - alerts
+# Lectura SECOP / DIAN: el agente jurídico necesita ver los datos vivos
+# para no opinar en abstracto. NO incluimos `fiscal_alert_create` ni
+# `fiscal_generate_report` — esas son atribución de fiscal_control.
+- fiscal_read
 temperature: 0.15
 agent_type: critical
 preferred_model: deepseek-v4-pro

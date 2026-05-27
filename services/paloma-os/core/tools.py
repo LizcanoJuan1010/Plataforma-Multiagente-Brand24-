@@ -221,6 +221,25 @@ except ImportError:
     get_contractor_profile = None
     save_report = None
 
+try:
+    from clients.dian_client import (
+        validate_nit as dian_validate_nit_fn,
+        consult_cufe as dian_consult_cufe_fn,
+        consult_rut as dian_consult_rut_fn,
+        check_sanctions as dian_check_sanctions_fn,
+    )
+    from clients.ubl_parser import (
+        parse_ubl_invoice as dian_parse_ubl_fn,
+        validate_ubl_basic as dian_validate_ubl_fn,
+    )
+except ImportError:
+    dian_validate_nit_fn = None
+    dian_consult_cufe_fn = None
+    dian_consult_rut_fn = None
+    dian_check_sanctions_fn = None
+    dian_parse_ubl_fn = None
+    dian_validate_ubl_fn = None
+
 # Pre-compiled regex patterns
 _NON_WORD_RE = re.compile(r'[^\w\s]')
 _SPAM_PATTERN = re.compile(r'login|sign in|log in|fedex|ups\.com', re.IGNORECASE)
@@ -326,6 +345,40 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "parameters": {
                 "type": "object",
                 "properties": {},
+            },
+        },
+    },
+    "list_agents": {
+        "type": "function",
+        "function": {
+            "name": "list_agents",
+            "description": (
+                "Catalogo OFICIAL en tiempo real de los agentes de IA disponibles en la plataforma. "
+                "USALA SIEMPRE que el usuario pregunte cuantos agentes hay, que agentes existen, "
+                "que hace un agente especifico, como activar un agente, o cuales agentes hay en un area. "
+                "Devuelve nombre amigable, area, descripcion breve, y como invocar cada agente. "
+                "Acepta filtros opcionales: 'area' (ej: 'juridico', 'crisis', 'salud', 'redes', 'paid media') "
+                "y 'tema' (busqueda libre por palabra clave en nombre o descripcion, ej: 'penal', 'entrevista', 'video'). "
+                "Sin filtros devuelve el catalogo completo agrupado por area."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "area": {
+                        "type": "string",
+                        "description": (
+                            "Filtra por area/division. Acepta texto libre: 'juridico', 'legal', 'crisis', "
+                            "'salud', 'redes sociales', 'paid media', 'estrategia', 'soporte', 'relaciones publicas'."
+                        ),
+                    },
+                    "tema": {
+                        "type": "string",
+                        "description": (
+                            "Busqueda libre por palabra clave en el nombre o descripcion del agente. "
+                            "Ej: 'penal', 'electoral', 'tributario', 'video', 'whatsapp', 'fiscal'."
+                        ),
+                    },
+                },
             },
         },
     },
@@ -1275,6 +1328,163 @@ TOOL_SCHEMAS: dict[str, dict] = {
                     "days": {"type": "integer", "description": "Periodo de analisis en dias (default 90)", "default": 90},
                 },
                 "required": ["nit"],
+            },
+        },
+    },
+    # ─── DIAN / Facturación electrónica / Sanciones ──────────────────────────
+    "dian_validate_nit": {
+        "type": "function",
+        "function": {
+            "name": "dian_validate_nit",
+            "description": (
+                "Valida un NIT colombiano: estructura y digito de verificacion (DV) segun "
+                "algoritmo oficial DIAN (modulo 11). Util para detectar NITs falsos o "
+                "mal digitados en contratos SECOP."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nit": {
+                        "type": "string",
+                        "description": "NIT con o sin DV. Formatos: '900123456', '900123456-7', '900.123.456-7'.",
+                    },
+                },
+                "required": ["nit"],
+            },
+        },
+    },
+    "dian_consult_cufe": {
+        "type": "function",
+        "function": {
+            "name": "dian_consult_cufe",
+            "description": (
+                "Consulta el estado de un documento electronico (factura, nota credito/debito) "
+                "en el catalogo publico DIAN (catalogo-vpfe.dian.gov.co) usando su CUFE/CUDE. "
+                "Devuelve estado (Aceptado/Rechazado/No encontrado), emisor, receptor y total."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "cufe": {
+                        "type": "string",
+                        "description": "CUFE/CUDE — codigo unico de 96 caracteres hexadecimales.",
+                    },
+                    "force_refresh": {
+                        "type": "boolean",
+                        "description": "Ignorar cache (TTL 30d) y forzar lookup en vivo.",
+                        "default": False,
+                    },
+                },
+                "required": ["cufe"],
+            },
+        },
+    },
+    "dian_consult_rut": {
+        "type": "function",
+        "function": {
+            "name": "dian_consult_rut",
+            "description": (
+                "Consulta estado RUT (Registro Unico Tributario) de un NIT. "
+                "Sirve cache Mongo si existe; si no, valida estructura DV y marca "
+                "el NIT como pendiente de refresh manual (consulta MUISCA requiere captcha)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "nit": {"type": "string", "description": "NIT a consultar."},
+                    "force_refresh": {
+                        "type": "boolean",
+                        "description": "Marcar para refresh manual.",
+                        "default": False,
+                    },
+                },
+                "required": ["nit"],
+            },
+        },
+    },
+    "dian_check_sanctions": {
+        "type": "function",
+        "function": {
+            "name": "dian_check_sanctions",
+            "description": (
+                "Cruza un NIT o cedula contra el indice unificado de sanciones "
+                "(Procuraduria/SIRI inhabilitados + Contraloria/Boletin responsables "
+                "fiscales). Devuelve coincidencias con tipo, fecha, descripcion y vigencia."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "identifier": {
+                        "type": "string",
+                        "description": "NIT o numero de cedula del sujeto a verificar.",
+                    },
+                },
+                "required": ["identifier"],
+            },
+        },
+    },
+    "dian_parse_ubl": {
+        "type": "function",
+        "function": {
+            "name": "dian_parse_ubl",
+            "description": (
+                "Parsea una factura electronica UBL 2.1 DIAN y devuelve campos canonicos: "
+                "CUFE, emisor, adquiriente, totales, IVA, lineas. Tambien valida estructura "
+                "minima (campos obligatorios del Anexo Tecnico DIAN 1.9)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "xml_content": {
+                        "type": "string",
+                        "description": "Contenido XML de la factura (UBL 2.1) como string.",
+                    },
+                },
+                "required": ["xml_content"],
+            },
+        },
+    },
+    "fiscal_legal_check": {
+        "type": "function",
+        "function": {
+            "name": "fiscal_legal_check",
+            "description": (
+                "Tool integrada: dado un contrato SECOP (proceso_de_compra o id_del_portafolio), "
+                "obtiene el detalle del contrato (secop_contract_detail) y simultaneamente "
+                "consulta el corpus juridico (derecho_rag, rama=fiscal_control_juridico) por "
+                "la normativa aplicable a su modalidad/objeto. Cierra el gap fiscal+juridico: "
+                "permite responder 'este contrato cumple Ley 80?' en una sola llamada."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "process_id": {
+                        "type": "string",
+                        "description": "Identificador del proceso de compra o id_del_portafolio.",
+                    },
+                },
+                "required": ["process_id"],
+            },
+        },
+    },
+    "candidate_fiscal_footprint": {
+        "type": "function",
+        "function": {
+            "name": "candidate_fiscal_footprint",
+            "description": (
+                "Obtiene el grafo de menciones conjuntas candidato↔entidad/NIT acumulado por "
+                "el correlator. Devuelve entidades vigiladas y NITs con anomalias asociados "
+                "al candidato, con score y evidencia. NO es acusacion, es 'zona de interes'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "candidate_id": {
+                        "type": "string",
+                        "description": "ID del candidato (ej. 'paloma_valencia', 'ivan_cepeda').",
+                    },
+                },
+                "required": ["candidate_id"],
             },
         },
     },
@@ -2344,6 +2554,9 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "kb_search": ["kb_search"],   # alias para YAMLs que listen `kb_search` directo
     "web_search": ["web_search"],
     "file_reader": ["read_file", "list_documents"],
+    # Catalogo de agentes (usado por platform_guide para responder
+    # preguntas sobre cuantos agentes hay, que hace cada uno, como activarlos).
+    "platform_catalog": ["list_agents"],
     "google_trends": ["google_trends", "google_trends_related", "google_trending"],
     "visualization": ["generate_chart"],
     "memory": ["save_memory"],
@@ -2370,6 +2583,22 @@ SERVER_TOOLS: dict[str, list[str]] = {
         "secop_recent_contracts", "datos_gov_query",
         "fiscal_alert_create", "fiscal_get_alerts", "fiscal_get_stats",
         "fiscal_generate_report", "fiscal_cross_reference",
+        # DIAN / facturación electrónica / sanciones
+        "dian_validate_nit", "dian_consult_cufe", "dian_consult_rut",
+        "dian_check_sanctions", "dian_parse_ubl",
+        # Orquestación fiscal+jurídico
+        "fiscal_legal_check", "candidate_fiscal_footprint",
+    ],
+    # Subset read-only para agentes jurídicos: pueden VER datos vivos
+    # SECOP+DIAN pero no crear alertas ni reportes (eso es atribución de
+    # fiscal_control).
+    "fiscal_read": [
+        "secop_search_contracts", "secop_contract_detail", "secop_contractor_history",
+        "secop_recent_contracts", "datos_gov_query",
+        "fiscal_get_alerts", "fiscal_get_stats", "fiscal_cross_reference",
+        "dian_validate_nit", "dian_consult_cufe", "dian_consult_rut",
+        "dian_check_sanctions", "dian_parse_ubl",
+        "candidate_fiscal_footprint",
     ],
     "legal_monitor": [
         "legal_search", "legal_get_alerts", "legal_risk_summary",
@@ -2535,6 +2764,193 @@ def _list_documents() -> str:
         if p.is_file():
             files.append(str(p.relative_to(DOCS_DIR)))
     return "\n".join(files) if files else "No hay documentos disponibles."
+
+
+# ---- Catalogo de agentes (para platform_guide) ----
+
+# Sinonimos en lenguaje natural -> nombre de division friendly.
+# Mapeamos lo que el usuario podria escribir a la cadena que aparece en
+# division_name del YAML (o un substring). Si el usuario escribe algo no
+# mapeado, hacemos match parcial contra division_name directo.
+_AGENT_AREA_SYNONYMS: dict[str, list[str]] = {
+    "juridico y legal": [
+        "juridico", "jurídico", "legal", "derecho", "abogado", "abogados", "leyes",
+    ],
+    "salud integral": [
+        "salud", "medico", "médico", "medicina", "wearable", "wearables",
+    ],
+    "manejo de crisis y testing": [
+        "crisis", "emergencia", "incidente", "incidentes", "war room emergencia",
+    ],
+    "soporte y war room": [
+        "soporte", "war room", "analisis", "análisis", "cerebro", "investigacion",
+        "investigación", "reporte", "reportes", "brief", "ejecutivo", "agenda",
+        "calendario", "fiscal", "secop",
+    ],
+    "contexto y relaciones publicas": [
+        "redes", "redes sociales", "social", "contenido", "video", "videos",
+        "whatsapp", "comunicacion", "comunicación", "relaciones publicas",
+        "relaciones públicas", "rrpp", "cultural", "entrevista", "entrevistas",
+        "youtube", "perfil", "perfilamiento", "osint",
+    ],
+    "paid media": [
+        "paid", "paid media", "pauta", "publicidad", "ads", "anuncios",
+        "campaña pagada", "google ads", "meta ads",
+    ],
+    "producto y estrategia": [
+        "producto", "estrategia", "tendencias", "trends", "feedback",
+        "retroalimentacion", "retroalimentación", "nudge", "conducta",
+        "conductual", "behavioral",
+    ],
+}
+
+
+def _normalize_text(s: str) -> str:
+    """Quita acentos y baja a minusculas para match flexible."""
+    import unicodedata
+    if not s:
+        return ""
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(c for c in s if unicodedata.category(c) != "Mn")
+    return s.lower().strip()
+
+
+def _match_area_filter(area_query: str, division_name: str) -> bool:
+    """Decide si el filtro 'area' del usuario calza con la division del agente."""
+    if not area_query:
+        return True
+    aq = _normalize_text(area_query)
+    dn = _normalize_text(division_name)
+    if aq in dn:
+        return True
+    # Mapeo por sinonimos
+    for canonical, syns in _AGENT_AREA_SYNONYMS.items():
+        if any(_normalize_text(syn) in aq or aq in _normalize_text(syn) for syn in syns):
+            if canonical in dn:
+                return True
+    return False
+
+
+def _activation_examples(agent) -> list[str]:
+    """Construye 1-2 ejemplos de prompt para activar el agente en el chat."""
+    examples: list[str] = []
+    quick = getattr(agent, "quick_actions", []) or []
+    for qa in quick[:2]:
+        prompt = (qa.get("prompt") or "").strip() if isinstance(qa, dict) else ""
+        if prompt:
+            examples.append(prompt)
+    if not examples:
+        # Fallback generico apoyandose en el nombre del agente
+        examples.append(
+            f"Ayudame con un tema de {agent.name.lower()}."
+        )
+    return examples
+
+
+async def _list_agents(arguments: dict) -> str:
+    """Devuelve el catalogo amigable de agentes para el usuario final.
+
+    NO expone informacion tecnica (tools internas, modelos, IDs internos,
+    config de thinking). Solo: nombre, area, que hace, como activarlo.
+
+    Filtros opcionales:
+    - area: nombre amigable o sinonimo de la division (ej "juridico", "crisis")
+    - tema: palabra clave que se busca en nombre + descripcion
+    """
+    import json as _json
+
+    # Import diferido para evitar ciclo (app.py importa core.tools).
+    # Acceso por atributo en cada call: si se hace `from app import orchestrator`
+    # se captura el valor en el momento del import (probablemente None antes
+    # del startup). Con `app.orchestrator` siempre leemos el actual.
+    try:
+        import app as _app_module
+        _orch = getattr(_app_module, "orchestrator", None)
+    except Exception as e:
+        return f"[ERROR_CATALOGO] No fue posible acceder al catalogo de agentes: {e}"
+
+    if _orch is None:
+        return (
+            "[ERROR_CATALOGO] El orquestador aun no esta inicializado. "
+            "Reintenta en unos segundos."
+        )
+
+    area = (arguments or {}).get("area", "") or ""
+    tema = (arguments or {}).get("tema", "") or ""
+    tema_norm = _normalize_text(tema)
+
+    all_agents = _orch.get_all_agents()
+    total_cargados = len(all_agents)
+
+    # Agrupar por division_name friendly (no por id de division)
+    grouped: dict[str, list] = {}
+    for ag in all_agents:
+        # Filtro por area
+        div_label = (
+            ag.division_name
+            or ag.division.replace("_", " ").title()
+        )
+        if not _match_area_filter(area, div_label):
+            continue
+        # Filtro por tema
+        if tema_norm:
+            blob = _normalize_text(f"{ag.name} {ag.description}")
+            if tema_norm not in blob:
+                continue
+        grouped.setdefault(div_label, []).append(ag)
+
+    if not grouped:
+        return _json.dumps({
+            "total_agentes_en_plataforma": total_cargados,
+            "resultados_filtrados": 0,
+            "filtros_aplicados": {"area": area or None, "tema": tema or None},
+            "mensaje": (
+                "No se encontraron agentes que coincidan con los filtros. "
+                "Sugiere al usuario probar sin filtros o con un termino mas amplio."
+            ),
+        }, ensure_ascii=False, indent=2)
+
+    divisiones_payload = []
+    total_filtrados = 0
+    for div_label, items in grouped.items():
+        items_sorted = sorted(items, key=lambda a: a.name.lower())
+        agentes = []
+        for ag in items_sorted:
+            agentes.append({
+                "nombre": ag.name,
+                "emoji": ag.emoji,
+                "que_hace": ag.description or "Sin descripcion disponible.",
+                "como_activar": [
+                    f"Selecciona '{ag.name}' en el panel lateral de agentes "
+                    f"(seccion '{div_label}') para chatear directo con el.",
+                    "O escribe tu pregunta en el chat unificado y el sistema "
+                    "lo enrutara automaticamente.",
+                ],
+                "ejemplos_de_prompt": _activation_examples(ag),
+            })
+        total_filtrados += len(items_sorted)
+        divisiones_payload.append({
+            "area": div_label,
+            "cantidad": len(items_sorted),
+            "agentes": agentes,
+        })
+
+    divisiones_payload.sort(key=lambda d: d["area"].lower())
+
+    payload = {
+        "total_agentes_en_plataforma": total_cargados,
+        "total_areas": len(divisiones_payload),
+        "resultados_filtrados": total_filtrados,
+        "filtros_aplicados": {"area": area or None, "tema": tema or None},
+        "instrucciones_para_responder": (
+            "Presenta esta informacion al usuario en lenguaje natural y amigable. "
+            "No menciones IDs internos, modelos de IA, ni configuracion tecnica. "
+            "Si el usuario pregunto cuantos hay, da el total. Si pregunto por un area, "
+            "agrupa por area. Incluye 1-2 ejemplos de prompt para que sepa como pedirle al agente."
+        ),
+        "areas": divisiones_payload,
+    }
+    return _json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 # ---- Helpers Google Trends ----
@@ -4727,6 +5143,238 @@ async def _fiscal_cross_reference(arguments: dict) -> str:
         return f"Error en cruce de datos: {e}"
 
 
+# ---- DIAN Tool Implementations ----
+
+async def _dian_validate_nit(arguments: dict) -> str:
+    if not dian_validate_nit_fn:
+        return "Error: clients/dian_client no disponible."
+    nit = arguments.get("nit", "")
+    if not nit:
+        return "Error: se requiere NIT."
+    r = dian_validate_nit_fn(nit)
+    if not r.get("ok"):
+        return f"NIT {nit!r} invalido: {r.get('reason', 'estructura no reconocida')}."
+    lines = [
+        f"## Validacion NIT {r['nit']}",
+        f"- DV provisto: {r['dv_provided'] or '(no provisto)'}",
+        f"- DV calculado: {r['dv_expected']}",
+        f"- Coincide: {'SI' if r['valid'] else 'NO'}",
+    ]
+    if r.get("note"):
+        lines.append(f"- Nota: {r['note']}")
+    return "\n".join(lines)
+
+
+async def _dian_consult_cufe(arguments: dict) -> str:
+    if not dian_consult_cufe_fn:
+        return "Error: clients/dian_client no disponible."
+    cufe = arguments.get("cufe", "")
+    if not cufe:
+        return "Error: se requiere CUFE."
+    force = bool(arguments.get("force_refresh", False))
+    r = await dian_consult_cufe_fn(cufe, force_refresh=force)
+    if not r.get("ok"):
+        return f"Consulta CUFE falló: {r.get('reason', 'desconocido')}."
+    lines = [
+        f"## CUFE {cufe[:12]}... ({r.get('source', 'live')})",
+        f"- Estado DIAN: **{r.get('status', 'Indeterminado')}**",
+        f"- NIT emisor: {r.get('issuer_nit') or 'n/d'}",
+        f"- NIT adquiriente: {r.get('receiver_nit') or 'n/d'}",
+        f"- Total: ${r.get('total_cop'):,.0f} COP" if r.get("total_cop") else "- Total: n/d",
+        f"- Fecha emision: {r.get('issued_at') or 'n/d'}",
+        f"- Consulta: {r.get('checked_at') or 'n/d'}",
+    ]
+    return "\n".join(lines)
+
+
+async def _dian_consult_rut(arguments: dict) -> str:
+    if not dian_consult_rut_fn:
+        return "Error: clients/dian_client no disponible."
+    nit = arguments.get("nit", "")
+    if not nit:
+        return "Error: se requiere NIT."
+    force = bool(arguments.get("force_refresh", False))
+    r = await dian_consult_rut_fn(nit, force_refresh=force)
+    if not r.get("ok"):
+        return f"Consulta RUT falló: {r.get('reason', 'NIT invalido')}."
+    lines = [
+        f"## RUT {r['nit']} ({r.get('source')})",
+        f"- DV válido: {'SI' if r['dv_valid'] else 'NO'}",
+        f"- Estado: {r.get('estado', 'DESCONOCIDO')}",
+        f"- Razón social: {r.get('razon_social') or 'n/d'}",
+        f"- Actividad económica: {r.get('actividad_economica') or 'n/d'}",
+    ]
+    if r.get("responsabilidades"):
+        lines.append("- Responsabilidades: " + ", ".join(r["responsabilidades"]))
+    if r.get("requires_manual_fetch"):
+        lines.append(
+            "- ⚠ Sin datos en cache. MUISCA exige captcha — refrescar vía operador."
+        )
+    return "\n".join(lines)
+
+
+async def _dian_check_sanctions(arguments: dict) -> str:
+    if not dian_check_sanctions_fn:
+        return "Error: clients/dian_client no disponible."
+    ident = arguments.get("identifier", "")
+    if not ident:
+        return "Error: se requiere identifier (NIT o cedula)."
+    r = await dian_check_sanctions_fn(ident)
+    if not r.get("ok"):
+        return f"Consulta sanciones falló: {r.get('reason', 'desconocido')}."
+    if r["found"] == 0:
+        return f"Sin coincidencias en Procuraduría/Contraloría para {r['identifier']}."
+    lines = [f"## Sanciones para {r['identifier']} ({r['found']} coincidencias)"]
+    for it in r["items"][:20]:
+        lines.append(
+            f"- [{it.get('source', '?').upper()}] {it.get('tipo', 'sanción')} | "
+            f"{it.get('fecha', 'fecha n/d')}: {it.get('descripcion', '')[:160]}"
+            + (f" | vigente hasta {it['vigente_hasta']}" if it.get("vigente_hasta") else "")
+        )
+    return "\n".join(lines)
+
+
+async def _dian_parse_ubl(arguments: dict) -> str:
+    if not dian_parse_ubl_fn or not dian_validate_ubl_fn:
+        return "Error: clients/ubl_parser no disponible."
+    xml_content = arguments.get("xml_content", "")
+    if not xml_content:
+        return "Error: se requiere xml_content."
+    xml_bytes = xml_content.encode("utf-8") if isinstance(xml_content, str) else xml_content
+    try:
+        parsed = dian_parse_ubl_fn(xml_bytes)
+    except ValueError as e:
+        return f"Factura UBL invalida: {e}"
+    validation = dian_validate_ubl_fn(xml_bytes)
+    lines = [
+        f"## Factura UBL — {parsed.get('doc_type')} {parsed.get('id') or '(sin ID)'}",
+        f"- CUFE/CUDE: {(parsed.get('cufe') or '')[:24]}...",
+        f"- Fecha emisión: {parsed.get('issue_date') or 'n/d'}",
+        f"- Moneda: {parsed.get('currency')}",
+        f"- Emisor: NIT {parsed['issuer'].get('nit') or 'n/d'} — "
+        f"{parsed['issuer'].get('name') or 'n/d'}",
+        f"- Adquiriente: NIT {parsed['customer'].get('nit') or 'n/d'} — "
+        f"{parsed['customer'].get('name') or 'n/d'}",
+        f"- Subtotal: ${(parsed['totals'].get('subtotal') or 0):,.0f} COP",
+        f"- Total: ${(parsed['totals'].get('total') or 0):,.0f} COP",
+        f"- Líneas: {len(parsed.get('lines', []))}",
+    ]
+    if parsed.get("tax_breakdown"):
+        lines.append("### Impuestos")
+        for t in parsed["tax_breakdown"]:
+            lines.append(
+                f"  - {t.get('name')}: {t.get('rate_pct') or 0}% = "
+                f"${(t.get('amount') or 0):,.0f} COP"
+            )
+    lines.append(
+        f"\n### Validación estructural: {'OK ✓' if validation['ok'] else 'FALLA ✗'}"
+    )
+    for v in validation.get("violations", []):
+        lines.append(f"- ❌ {v}")
+    for w in validation.get("warnings", []):
+        lines.append(f"- ⚠ {w}")
+    return "\n".join(lines)
+
+
+async def _fiscal_legal_check(arguments: dict) -> str:
+    """Une detalle SECOP + normativa juridica aplicable en una sola respuesta."""
+    process_id = arguments.get("process_id", "")
+    if not process_id:
+        return "Error: se requiere process_id."
+    if not secop_detail:
+        return "Error: secop_client no disponible."
+
+    detail = await secop_detail(process_id)
+    if not detail:
+        return f"Sin coincidencias SECOP para process_id={process_id}."
+
+    modalidad = (detail.get("modalidad_de_contratacion") or "").strip()
+    objeto = (detail.get("objeto_del_contrato") or "")[:200]
+    valor = detail.get("valor_del_contrato") or 0
+    entidad = detail.get("nombre_entidad") or "n/d"
+    proveedor = detail.get("proveedor_adjudicado") or "n/d"
+    nit = detail.get("documento_proveedor") or "n/d"
+
+    lines = [
+        f"## Análisis fiscal + jurídico — proceso {process_id}",
+        f"### Datos SECOP",
+        f"- Entidad: {entidad}",
+        f"- Proveedor: {proveedor} (NIT {nit})",
+        f"- Modalidad: {modalidad}",
+        f"- Valor: ${float(valor or 0):,.0f} COP",
+        f"- Objeto: {objeto}",
+    ]
+
+    # Validar NIT del proveedor
+    if dian_validate_nit_fn and nit and nit != "n/d":
+        vn = dian_validate_nit_fn(nit)
+        if vn.get("ok"):
+            estado_dv = "valido" if vn.get("valid") else "INVALIDO"
+            lines.append(f"- DV NIT: {estado_dv} (esperado={vn.get('dv_expected')})")
+
+    # Cruzar con sanciones
+    if dian_check_sanctions_fn and nit and nit != "n/d":
+        try:
+            sanc = await dian_check_sanctions_fn(nit)
+            if sanc.get("found", 0) > 0:
+                lines.append(f"- ⚠ Sanciones registradas: {sanc['found']} coincidencias")
+        except Exception:
+            pass
+
+    # Normativa aplicable vía derecho_rag
+    try:
+        rag_query = (
+            f"normativa aplicable contratacion publica modalidad {modalidad}"
+            f" objeto {objeto[:80]}"
+        )
+        rag_response = await _derecho_rag_search({
+            "query": rag_query,
+            "rama": "fiscal_control_juridico",
+            "limit": 5,
+        })
+        lines.append("\n### Marco jurídico aplicable")
+        lines.append(rag_response)
+    except Exception as e:
+        lines.append(f"\n### Marco jurídico: no disponible ({e})")
+
+    return "\n".join(lines)
+
+
+async def _candidate_fiscal_footprint(arguments: dict) -> str:
+    candidate_id = arguments.get("candidate_id", "")
+    if not candidate_id:
+        return "Error: se requiere candidate_id."
+    try:
+        from storage.intelligence_storage import candidate_fiscal_links_get
+        doc = await candidate_fiscal_links_get(candidate_id)
+    except Exception as e:
+        return f"Error consultando footprint: {e}"
+    if not doc or not doc.get("links"):
+        return f"Sin footprint fiscal para {candidate_id} (correlator aún no ha corrido o sin evidencia)."
+    links = doc.get("links", [])
+    entities = [l for l in links if l["type"] == "entity"][:10]
+    nits = [l for l in links if l["type"] == "contractor_nit"][:10]
+    lines = [
+        f"## Footprint fiscal — {candidate_id}",
+        f"- Items analizados: {doc.get('evidence_count', 0)}",
+        f"- Actualizado: {doc.get('updated_at', 'n/d')}",
+        "\n**Disclaimer**: menciones conjuntas en monitor, NO acusación.",
+    ]
+    if entities:
+        lines.append("\n### Entidades co-mencionadas")
+        for l in entities:
+            lines.append(
+                f"- {l['label']} (score {l['score']}, {l['mentions']} menciones)"
+            )
+    if nits:
+        lines.append("\n### NITs contratistas con anomalías")
+        for l in nits:
+            lines.append(
+                f"- {l['label']} (NIT {l['value']}, score {l['score']})"
+            )
+    return "\n".join(lines)
+
+
 # ---- Strategy Tool Implementations ----
 
 def _get_strategy_directives() -> str:
@@ -5422,6 +6070,7 @@ _TOOL_DISPATCH = {
     "web_search": _web_search,
     "read_file": _read_file,
     "list_documents": _list_documents,
+    "list_agents": _list_agents,
     "google_trends": _google_trends,
     "google_trends_related": _google_trends_related,
     "google_trending": _google_trending,
@@ -5472,6 +6121,15 @@ _TOOL_DISPATCH = {
     "fiscal_get_stats": _fiscal_get_stats,
     "fiscal_generate_report": _fiscal_generate_report,
     "fiscal_cross_reference": _fiscal_cross_reference,
+    # DIAN / facturación electrónica / sanciones
+    "dian_validate_nit": _dian_validate_nit,
+    "dian_consult_cufe": _dian_consult_cufe,
+    "dian_consult_rut": _dian_consult_rut,
+    "dian_check_sanctions": _dian_check_sanctions,
+    "dian_parse_ubl": _dian_parse_ubl,
+    # Orquestación fiscal+jurídico
+    "fiscal_legal_check": _fiscal_legal_check,
+    "candidate_fiscal_footprint": _candidate_fiscal_footprint,
     # Strategy
     "get_strategy_directives": _get_strategy_directives,
     "publish_strategy": _publish_strategy,

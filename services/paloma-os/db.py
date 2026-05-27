@@ -628,6 +628,29 @@ async def ensure_indexes() -> None:
     col = _db["fiscal_contractor_profiles"]
     await col.create_index([("nit", ASCENDING)], unique=True, name="nit_unique")
 
+    # --- DIAN / sanciones (Procuraduría, Contraloría) ---
+    col = _db["dian_pse"]
+    await col.create_index([("nit", ASCENDING)], unique=True, name="dian_pse_nit_unique")
+    await col.create_index([("synced_at", DESCENDING)], name="dian_pse_synced")
+
+    col = _db["dian_sanctions"]
+    await col.create_index([("identifier", ASCENDING)], name="dian_sanc_id")
+    await col.create_index(
+        [("identifier", ASCENDING), ("source", ASCENDING), ("fecha", DESCENDING)],
+        name="dian_sanc_id_src_fecha",
+    )
+
+    col = _db["dian_cufe_cache"]
+    await col.create_index([("key", ASCENDING)], unique=True, name="dian_cufe_key")
+    await col.create_index([("updated_at", DESCENDING)], name="dian_cufe_updated")
+
+    col = _db["dian_rut_cache"]
+    await col.create_index([("key", ASCENDING)], unique=True, name="dian_rut_key")
+    await col.create_index([("updated_at", DESCENDING)], name="dian_rut_updated")
+
+    col = _db["dian_sync_state"]
+    await col.create_index([("started_at", DESCENDING)], name="dian_sync_started")
+
     # --- Fiscal reports ---
     col = _db["fiscal_reports"]
     await col.create_index([("id", ASCENDING)], unique=True, name="report_id_unique")

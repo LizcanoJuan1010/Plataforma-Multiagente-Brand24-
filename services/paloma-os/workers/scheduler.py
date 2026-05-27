@@ -94,6 +94,12 @@ async def _run_correlator_handler() -> dict:
     return await run_correlator()
 
 
+async def _run_dian_sync_handler() -> dict:
+    """Sync diario de fuentes oficiales DIAN/Procuraduría/Contraloría."""
+    from workers.dian_sync_daily import run_dian_sync
+    return await run_dian_sync()
+
+
 # ---- Job Definitions ----
 
 JOBS = [
@@ -207,6 +213,16 @@ JOBS = [
         "schedule_hour": 5,
         "schedule_minute": 15,
         "interval_hours": 6,
+    },
+    {
+        "id": "dian_sync_daily",
+        "name": "Sync DIAN/Procuraduría/Contraloría",
+        "agent_id": "dian_sync_daily",
+        "handler": _run_dian_sync_handler,
+        "prompt": "(handler) sync catálogo PSE + sanciones",
+        "schedule_hour": 4,
+        "schedule_minute": 0,
+        "interval_hours": 24,
     },
     {
         "id": "fiscal_weekly_cross_ref",

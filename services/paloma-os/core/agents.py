@@ -68,6 +68,16 @@ class AgentDefinition:
     thinking_mode: str = ""         # "" | "auto" | "enabled" | "disabled"
     reasoning_effort: str = ""      # "" | "low" | "medium" | "high"
     rag_categories: list[str] = field(default_factory=list)  # categorias default para kb_search
+    # Si True, el agente NO hereda la KB global de campaña ("CONTEXTO DE LA
+    # CANDIDATA"). Necesario para agentes no-políticos (salud, astrología) que
+    # antes recibían el FAQ ciudadano y respondían como la candidata.
+    disable_default_kb: bool = False
+    # Etiqueta del bloque KB inyectado. Default = framing de candidata (legacy).
+    # Agentes meta (platform_guide) usan una etiqueta neutra para no inducir
+    # al LLM a interpretar TODA pregunta como si fuera sobre la candidata
+    # (ej: "¿cuántos agentes legales hay?" → no es personal jurídico de
+    # campaña, son agentes de IA cargados en la plataforma).
+    kb_label: str = "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia)"
 
 
 DIVISIONS: dict[str, dict] = {
@@ -189,6 +199,11 @@ class AgentOrchestrator:
                 thinking_mode=str(data.get("thinking_mode", "") or ""),
                 reasoning_effort=str(data.get("reasoning_effort", "") or ""),
                 rag_categories=list(data.get("rag_categories", []) or []),
+                disable_default_kb=bool(data.get("disable_default_kb", False)),
+                kb_label=str(
+                    data.get("kb_label", "")
+                    or "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia)"
+                ),
             )
             self._agents[agent.id] = agent
             logger.info(f"[Agente] {agent.name} cargado ({len(agent.tools)} tools)")
@@ -277,6 +292,17 @@ class AgentOrchestrator:
             "- Verificacion factual: deep_researcher → reality_checker\n"
             "- Estrategia: social_media_radar → cerebro_central\n"
             "- Crisis: social_media_radar → crisis_predictor → incident_response_commander\n"
+            "- Análisis fiscal+jurídico integrado (contrato SECOP + ley aplicable): "
+            "[fiscal_control, legal_fiscal_control]. Úsalos en SECUENCIA siempre que "
+            "la pregunta combine 'este contrato/proceso/NIT' con 'cumple/incumple/Ley/norma/Art.'. "
+            "fiscal_control trae datos vivos SECOP+DIAN; legal_fiscal_control aplica el marco "
+            "jurídico (Ley 80, 1150, 1474, 610, Decreto 1082). Existe la tool integrada "
+            "`fiscal_legal_check(process_id)` que en una sola llamada combina ambos.\n"
+            "- Validación NIT / Estado RUT / CUFE factura / Sanciones Procuraduría-Contraloría: "
+            "fiscal_control SOLO (tiene tools `dian_validate_nit`, `dian_consult_cufe`, "
+            "`dian_check_sanctions`, `dian_parse_ubl`).\n"
+            "- Solo doctrina jurídica fiscal/tributaria/contratación (sin datos vivos): "
+            "legal_fiscal_control o legal_tributario o legal_contratacion_estatal SOLO.\n"
             "- Escribir post/tuit/hilo/guion corto y directo: content_writer (SOLO)\n"
             "- Escribir contenido con datos frescos: trend_researcher → content_writer\n"
             "- Planear video completo: trend_researcher → video_director\n"
@@ -562,7 +588,12 @@ class AgentOrchestrator:
 
         # 1. Knowledge base SELECTIVA (solo archivos relevantes para este agente)
         # Aplicar filtro de KB del usuario si existe (pasado por request, no state global)
-        if agent.knowledge_files:
+        # disable_default_kb: agentes no-políticos (salud, astrología) saltan
+        # tanto los knowledge_files declarados como el fallback global, para no
+        # heredar "CONTEXTO DE LA CANDIDATA" y responder fuera de su dominio.
+        if agent.disable_default_kb:
+            pass
+        elif agent.knowledge_files:
             kb_parts = []
             kb_dir = DOCS_DIR / "knowledge_base"
             for fname in agent.knowledge_files:
@@ -574,7 +605,7 @@ class AgentOrchestrator:
                     kb_parts.append(fpath.read_text(encoding="utf-8", errors="replace"))
             if kb_parts:
                 parts.append(
-                    "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
+                    f"{agent.kb_label}:\n"
                     + "\n\n".join(kb_parts)
                 )
         elif self._kb:
@@ -589,12 +620,12 @@ class AgentOrchestrator:
                         kb_parts.append(fpath.read_text(encoding="utf-8", errors="replace"))
                 if kb_parts:
                     parts.append(
-                        "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
+                        f"{agent.kb_label}:\n"
                         + "\n\n".join(kb_parts)
                     )
             else:
                 parts.append(
-                    "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia):\n"
+                    f"{agent.kb_label}:\n"
                     + self._kb
                 )
 

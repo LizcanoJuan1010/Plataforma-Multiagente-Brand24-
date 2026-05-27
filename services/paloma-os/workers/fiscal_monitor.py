@@ -1,11 +1,20 @@
 """
-PalomaOS - Monitor Fiscal Proactivo.
-Pipeline: Recoleccion SECOP II -> Pre-filtro anomalias (reglas) -> Analisis LLM -> Alertas.
-Corre como background task 24/7, alimenta el panel de Agentes de Control.
+PalomaOS — Monitor Fiscal Proactivo.
 
-Motor de deteccion de anomalias v2: 13 heuristicas con scoring ponderado,
-indices pre-computados O(1), Benford's Law, analisis temporal, similitud
-textual Jaccard, clustering de valores, y deteccion de redes.
+Pipeline: Recolección SECOP/SIIF/SPI/CHIP/PACO → pre-filtro anomalías (reglas
+config-driven en `fiscal_rules.yaml`) → análisis LLM → alertas.
+
+Corre como background task 24/7 y alimenta el panel de Agentes de Control.
+
+Motor de detección v3: 13 heurísticas con scoring ponderado, índices
+pre-computados O(1), Ley de Benford, análisis temporal, similitud Jaccard,
+clustering de valores y detección de redes.
+
+Notas de fuentes:
+  - SECOP I/II + PACO traen NIT del proveedor → todas las heurísticas aplican.
+  - SIIF (presupuesto), SPI (proyectos inversión) y CHIP (entidades) NO traen
+    NIT de contratista; sus registros pasan por dedup + persistencia pero
+    las heurísticas que dependen de NIT (R5, R6, R10) se saltan automáticamente.
 """
 import asyncio
 import json

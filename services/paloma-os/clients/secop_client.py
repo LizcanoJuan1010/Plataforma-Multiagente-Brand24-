@@ -215,32 +215,6 @@ async def get_recent_contracts(hours: int = 24, limit: int = 100) -> list[dict]:
     return await _query_socrata(SECOP2_CONTRACTS_DATASET, params)
 
 
-async def get_procurement_plans(entity: str = None, year: int = None) -> list[dict]:
-    """
-    Consulta los planes de adquisiciones / procesos de compra en SECOP II.
-
-    Args:
-        entity: Nombre (parcial) de la entidad contratante.
-        year: Año de la vigencia del plan.
-
-    Returns:
-        Lista de procesos de contratación que coinciden con los filtros.
-    """
-    conditions = []
-
-    if entity:
-        conditions.append(f"upper(nombre_entidad) like upper('%{_escape_soql(entity)}%')")
-    if year is not None:
-        conditions.append(f"anno_cargue_secop = '{_escape_soql(str(year))}'")
-
-    params = {
-        "$where": " AND ".join(conditions) if conditions else None,
-        "$limit": "50",
-    }
-
-    return await _query_socrata(SECOP2_PROCESSES_DATASET, params)
-
-
 async def search_datos_gov(
     dataset_id: str,
     where: str = None,
