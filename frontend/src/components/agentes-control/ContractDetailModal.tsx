@@ -48,9 +48,21 @@ function stringify(v: unknown): string | undefined {
 }
 
 function getSecopUrl(c: FiscalContract): string | undefined {
-  // Preferir el campo explícito de SECOP, fallback al derivado por backend.
-  const direct = (c.urlproceso as string | undefined) || (c.urlproceso_derived as string | undefined);
+  // SECOP II devuelve `urlproceso` como objeto `{url: "..."}` (no string).
+  // Aceptamos ambas formas + fallback al derivado por backend.
+  const raw = c.urlproceso;
+  let direct: string | undefined;
+  if (typeof raw === "string") {
+    direct = raw;
+  } else if (raw && typeof raw === "object" && "url" in (raw as Record<string, unknown>)) {
+    const url = (raw as { url?: unknown }).url;
+    if (typeof url === "string") direct = url;
+  }
+  if (!direct && typeof c.urlproceso_derived === "string") {
+    direct = c.urlproceso_derived;
+  }
   if (direct && /^https?:\/\//.test(direct)) return direct;
+
   const portafolio = c.id_del_portafolio || c.proceso_de_compra;
   if (portafolio) {
     return `https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=${encodeURIComponent(
@@ -470,20 +482,32 @@ export function ContractDetailModal({ contract: initial, onClose, entityName }: 
           )}
 
           {/* Recursos */}
-          {(c.origen_de_los_recursos || c.destino_gasto || c.presupuesto_general_de_la_n || c.saldo_cdp) && (
+          {(c.origen_de_los_recursos || c.destino_gasto || c.presupuesto_general_de_la_n || c.presupuesto_general_de_la_nacion_pgn || c.saldo_cdp) && (
             <Section title="Recursos y presupuesto" defaultOpen={false}>
               <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
                 <InfoRow label="Origen de recursos" value={stringify(c.origen_de_los_recursos)} />
                 <InfoRow label="Destino del gasto" value={stringify(c.destino_gasto)} />
-                <InfoRow label="Presupuesto general" value={stringify(c.presupuesto_general_de_la_n)} />
+                <InfoRow
+                  label="Presupuesto general"
+                  value={stringify(c.presupuesto_general_de_la_nacion_pgn ?? c.presupuesto_general_de_la_n)}
+                />
+                <InfoRow label="Recursos propios" value={formatCOP(c.recursos_propios as number | string)} />
+                <InfoRow label="Recursos de crédito" value={formatCOP(c.recursos_de_credito as number | string)} />
+                <InfoRow label="SGR" value={formatCOP(c.sistema_general_de_regal_as as number | string)} />
+                <InfoRow label="SGP" value={formatCOP(c.sistema_general_de_participaciones as number | string)} />
                 <InfoRow label="Saldo CDP" value={formatCOP(c.saldo_cdp as number | string)} />
                 <InfoRow label="Saldo vigencia" value={formatCOP(c.saldo_vigencia as number | string)} />
+                <InfoRow label="Valor facturado" value={formatCOP(c.valor_facturado as number | string)} />
+                <InfoRow label="Valor pagado" value={formatCOP(c.valor_pagado as number | string)} />
+                <InfoRow label="Valor pendiente pago" value={formatCOP(c.valor_pendiente_de_pago as number | string)} />
+                <InfoRow label="Valor pendiente ejecución" value={formatCOP(c.valor_pendiente_de_ejecucion as number | string)} />
+                <InfoRow label="Valor amortizado" value={formatCOP(c.valor_amortizado as number | string)} />
               </div>
             </Section>
           )}
 
           {/* Proceso de selección */}
-          {(c.justificacion_modalidad_de || c.proveedores_invitados || c.condiciones_de_entrega) && (
+          {(c.justificacion_modalidad_de || c.proveedores_invitados || c.condiciones_de_entrega || c.obligaci_n_ambiental) && (
             <Section title="Proceso de selección" defaultOpen={false}>
               <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 space-y-3">
                 {c.justificacion_modalidad_de ? (
@@ -499,35 +523,86 @@ export function ContractDetailModal({ contract: initial, onClose, entityName }: 
                   <InfoRow label="Con invitación" value={stringify(c.proveedores_con_invitacion)} />
                   <InfoRow label="Manifestaron interés" value={stringify(c.proveedores_que_manifestaron)} />
                   <InfoRow label="Pliegos de condiciones" value={stringify(c.pliegos_de_condiciones)} />
-                  <InfoRow label="Liquidación" value={stringify(c.liquidacion)} />
+                  <InfoRow label="Liquidación" value={stringify(c.liquidaci_n ?? c.liquidacion)} />
                   <InfoRow label="Reversión" value={stringify(c.reversion)} />
+                  <InfoRow label="Obligación ambiental" value={stringify(c.obligaci_n_ambiental)} />
+                  <InfoRow label="Obligaciones post-consumo" value={stringify(c.obligaciones_postconsumo)} />
                   <InfoRow label="Condiciones de entrega" value={stringify(c.condiciones_de_entrega)} />
                 </div>
               </div>
             </Section>
           )}
 
-          {/* Representante legal */}
-          {(c.nombre_del_representante_legal || c.numero_de_documento_repre) && (
+          {/* Representante legal — SECOP II usa `nombre_representante_legal` (sin "del") */}
+          {(c.nombre_representante_legal || c.nombre_del_representante_legal || c.identificaci_n_representante_legal) && (
             <Section title="Representante legal del proveedor">
               <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
-                <InfoRow label="Nombre" value={c.nombre_del_representante_legal} icon={User} />
-                <InfoRow label="Tipo documento" value={c.tipo_de_doc_repre} />
-                <InfoRow label="Número documento" value={c.numero_de_documento_repre} />
+                <InfoRow
+                  label="Nombre"
+                  value={c.nombre_representante_legal ?? c.nombre_del_representante_legal}
+                  icon={User}
+                />
+                <InfoRow
+                  label="Tipo documento"
+                  value={c.tipo_de_identificaci_n_representante_legal ?? c.tipo_de_doc_repre}
+                />
+                <InfoRow
+                  label="Número documento"
+                  value={c.identificaci_n_representante_legal ?? c.numero_de_documento_repre}
+                />
                 <InfoRow label="Nacionalidad" value={c.nacionalidad_representante_legal} />
-                <InfoRow label="Género" value={c.genero_repre} />
+                <InfoRow
+                  label="Género"
+                  value={c.g_nero_representante_legal ?? c.genero_repre}
+                />
                 <InfoRow label="Domicilio" value={c.domicilio_del_representante} />
               </div>
             </Section>
           )}
 
-          {/* Supervisión */}
-          {(c.nombre_del_supervisor || c.numero_del_documento_del_supervisor) && (
+          {/* Supervisión — SECOP II usa `nombre_supervisor` y `n_mero_de_documento_supervisor` */}
+          {(c.nombre_supervisor || c.nombre_del_supervisor || c.n_mero_de_documento_supervisor || c.numero_del_documento_del_supervisor) && (
             <Section title="Supervisión / interventoría">
               <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
-                <InfoRow label="Nombre supervisor" value={c.nombre_del_supervisor} icon={User} />
-                <InfoRow label="Tipo documento" value={c.tipo_de_documento_supervisor} />
-                <InfoRow label="Número documento" value={c.numero_del_documento_del_supervisor} />
+                <InfoRow
+                  label="Nombre supervisor"
+                  value={c.nombre_supervisor ?? c.nombre_del_supervisor}
+                  icon={User}
+                />
+                <InfoRow
+                  label="Tipo documento"
+                  value={c.tipo_de_documento_supervisor}
+                />
+                <InfoRow
+                  label="Número documento"
+                  value={c.n_mero_de_documento_supervisor ?? c.numero_del_documento_del_supervisor}
+                />
+              </div>
+            </Section>
+          )}
+
+          {/* Ordenadores de pago y gasto — exclusivo SECOP II */}
+          {(c.nombre_ordenador_de_pago || c.nombre_ordenador_del_gasto) && (
+            <Section title="Ordenadores de pago / gasto" defaultOpen={false}>
+              <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                <InfoRow label="Ordenador de pago" value={c.nombre_ordenador_de_pago} icon={User} />
+                <InfoRow label="Tipo doc (pago)" value={c.tipo_de_documento_ordenador_de_pago} />
+                <InfoRow label="N° doc (pago)" value={c.n_mero_de_documento_ordenador_de_pago} />
+                <InfoRow label="Ordenador del gasto" value={c.nombre_ordenador_del_gasto} icon={User} />
+                <InfoRow label="Tipo doc (gasto)" value={c.tipo_de_documento_ordenador_del_gasto} />
+                <InfoRow label="N° doc (gasto)" value={c.n_mero_de_documento_ordenador_del_gasto} />
+                <InfoRow label="Banco" value={c.nombre_del_banco} />
+                <InfoRow label="Tipo de cuenta" value={c.tipo_de_cuenta} />
+              </div>
+            </Section>
+          )}
+
+          {/* Acuerdo de paz / pilares — campo exclusivo SECOP II reciente */}
+          {(c.pilares_del_acuerdo || c.puntos_del_acuerdo) && (
+            <Section title="Acuerdo de Paz" defaultOpen={false}>
+              <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                <InfoRow label="Pilares del acuerdo" value={stringify(c.pilares_del_acuerdo)} />
+                <InfoRow label="Puntos del acuerdo" value={stringify(c.puntos_del_acuerdo)} />
               </div>
             </Section>
           )}
