@@ -1,8 +1,19 @@
 "use client";
 
-import { useEffect } from "react";
-import { X, AlertTriangle, Shield, Building2, User, DollarSign, Calendar, FileText, MapPin } from "lucide-react";
-import type { FiscalContract } from "@/types/fiscal";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import {
+  X, AlertTriangle, Shield, Building2, User, DollarSign, Calendar, FileText,
+  MapPin, ExternalLink, ChevronDown, ChevronRight, BadgeCheck, BadgeX,
+  Gavel, Scale, History, Loader2,
+} from "lucide-react";
+import type {
+  FiscalContract,
+  DianNitValidation,
+  DianSanctionsResult,
+} from "@/types/fiscal";
+
+const PALOMA_OS_URL = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
 const FLAG_LABELS: Record<string, { label: string; color: string; desc: string }> = {
   FRACCIONAMIENTO_OBJETO:    { label: "Fraccionamiento Objeto",    color: "bg-red-500",     desc: "Objetos contractuales similares divididos en contratos separados" },
@@ -20,13 +31,42 @@ const FLAG_LABELS: Record<string, { label: string; color: string; desc: string }
   CONTRATO_ESPEJO:           { label: "Contrato Espejo",           color: "bg-violet-500",  desc: "Mismo objeto, misma entidad, distinto proveedor" },
 };
 
-function formatCOP(value: number) {
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(2)}B`;
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
-  return `$${value.toLocaleString("es-CO")}`;
+function formatCOP(value: number | string | undefined | null) {
+  if (value === null || value === undefined || value === "") return undefined;
+  const n = typeof value === "string" ? Number(value) : value;
+  if (!Number.isFinite(n) || n === 0) return undefined;
+  if (n >= 1_000_000_000) return `$${(n / 1_000_000_000).toFixed(2)}B`;
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
+  return `$${n.toLocaleString("es-CO")}`;
 }
 
-function InfoRow({ label, value, icon: Icon }: { label: string; value: string | undefined | null; icon?: React.ComponentType<{ size?: number; className?: string }> }) {
+function stringify(v: unknown): string | undefined {
+  if (v === null || v === undefined || v === "") return undefined;
+  if (typeof v === "boolean") return v ? "Sí" : "No";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function getSecopUrl(c: FiscalContract): string | undefined {
+  // Preferir el campo explícito de SECOP, fallback al derivado por backend.
+  const direct = (c.urlproceso as string | undefined) || (c.urlproceso_derived as string | undefined);
+  if (direct && /^https?:\/\//.test(direct)) return direct;
+  const portafolio = c.id_del_portafolio || c.proceso_de_compra;
+  if (portafolio) {
+    return `https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=${encodeURIComponent(
+      String(portafolio),
+    )}`;
+  }
+  return undefined;
+}
+
+function InfoRow({
+  label, value, icon: Icon,
+}: {
+  label: string;
+  value: string | undefined | null;
+  icon?: React.ComponentType<{ size?: number; className?: string }>;
+}) {
   if (!value) return null;
   return (
     <div className="flex items-start gap-3 py-2">
@@ -39,32 +79,137 @@ function InfoRow({ label, value, icon: Icon }: { label: string; value: string | 
   );
 }
 
+function Section({
+  title, children, defaultOpen = false, count,
+}: {
+  title: string;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+  count?: number;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center gap-2 mb-1 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-slate-200 transition-colors"
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <span>{title}</span>
+        {count !== undefined && count > 0 && (
+          <span className="ml-1 text-[9px] text-slate-500">({count})</span>
+        )}
+      </button>
+      {open && children}
+    </section>
+  );
+}
+
 interface ContractDetailModalProps {
   contract: FiscalContract;
   onClose: () => void;
-  entityName?: string; // for AnomalyContract context where entity comes from parent
+  entityName?: string;
 }
 
-export function ContractDetailModal({ contract, onClose, entityName }: ContractDetailModalProps) {
+export function ContractDetailModal({ contract: initial, onClose, entityName }: ContractDetailModalProps) {
+  const router = useRouter();
+  const [full, setFull] = useState<FiscalContract>(initial);
+  const [loadingFull, setLoadingFull] = useState(false);
+  const [nitCheck, setNitCheck] = useState<DianNitValidation | null>(null);
+  const [sanctionsCheck, setSanctionsCheck] = useState<DianSanctionsResult | null>(null);
+  const [actionLoading, setActionLoading] = useState<"nit" | "sanctions" | null>(null);
+
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", handleEsc);
     return () => document.removeEventListener("keydown", handleEsc);
   }, [onClose]);
 
-  const score = contract.anomaly_score ?? 0;
-  const severity = contract.anomaly_severity;
-  const hasAnomalies = score > 0 || (contract.anomaly_flags && contract.anomaly_flags.length > 0);
-  const entity = entityName || contract.nombre_entidad;
+  // Fetch detalle completo al montar — non-blocking, mantiene los 16 campos básicos
+  // mientras llega el resto.
+  useEffect(() => {
+    const id = initial.id || initial.proceso_de_compra || initial.id_del_portafolio;
+    if (!id) return;
+    setLoadingFull(true);
+    fetch(`${PALOMA_OS_URL}/api/fiscal/contract/${encodeURIComponent(String(id))}/full`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((doc) => {
+        if (doc && !doc.error) {
+          setFull({ ...initial, ...doc });
+        }
+      })
+      .catch(() => { /* fallback silencioso a `initial` */ })
+      .finally(() => setLoadingFull(false));
+    // initial es estable por contrato — no relistener
+  }, [initial]);
+
+  const c = full;
+  const score = c.anomaly_score ?? 0;
+  const severity = c.anomaly_severity;
+  const hasAnomalies = score > 0 || (c.anomaly_flags && c.anomaly_flags.length > 0);
+  const entity = entityName || c.nombre_entidad;
+  const secopUrl = useMemo(() => getSecopUrl(c), [c]);
+  const nit = c.documento_proveedor;
+  const processId = c.proceso_de_compra || c.id || c.id_del_portafolio;
+
+  async function checkNit() {
+    if (!nit) return;
+    setActionLoading("nit");
+    try {
+      const res = await fetch(`${PALOMA_OS_URL}/api/dian/nit/${encodeURIComponent(nit)}/validate`);
+      const data = await res.json();
+      setNitCheck(data);
+    } catch (e) {
+      setNitCheck({
+        ok: false, nit, dv_provided: null, dv_expected: null, valid: false,
+        reason: e instanceof Error ? e.message : "error",
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  }
+
+  async function checkSanctions() {
+    if (!nit) return;
+    setActionLoading("sanctions");
+    try {
+      const res = await fetch(`${PALOMA_OS_URL}/api/dian/sanctions/${encodeURIComponent(nit)}`);
+      const data = await res.json();
+      setSanctionsCheck(data);
+    } catch (e) {
+      setSanctionsCheck({
+        ok: false, identifier: nit, found: 0, items: [],
+        reason: e instanceof Error ? e.message : "error",
+      });
+    } finally {
+      setActionLoading(null);
+    }
+  }
+
+  function openLegalAnalysis() {
+    if (!processId) return;
+    const prompt =
+      `Analiza el contrato ${processId} con la tool fiscal_legal_check. ` +
+      `Necesito: detalle SECOP completo, validación NIT del proveedor, ` +
+      `cruce de sanciones (Procuraduría/Contraloría) y normativa aplicable ` +
+      `(Ley 80, Ley 1150, Ley 1474, Decreto 1082). Concluye si hay riesgos jurídicos.`;
+    router.push(`/inteligencia/chat?q=${encodeURIComponent(prompt)}`);
+  }
+
+  function openContractorHistory() {
+    if (!nit) return;
+    // Reutilizar el modal de timeline existente vía deep-link a comparar
+    // (la página tiene el modal ya configurado). Si no, abrir el chat.
+    router.push(`/agentes-control/proveedores?nit=${encodeURIComponent(nit)}`);
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
-      {/* Backdrop */}
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
 
-      {/* Modal */}
       <div
-        className="relative w-full max-w-3xl max-h-[85vh] overflow-y-auto bg-white dark:bg-[#0f1729] rounded-[24px] border border-gray-100 dark:border-[#1e3054] shadow-2xl"
+        className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto bg-white dark:bg-[#0f1729] rounded-[24px] border border-gray-100 dark:border-[#1e3054] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -83,11 +228,12 @@ export function ContractDetailModal({ contract, onClose, entityName }: ContractD
               } />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-black text-campaign-text dark:text-white truncate">
+              <h2 className="text-sm font-black text-campaign-text dark:text-white truncate flex items-center gap-2">
                 Detalle del Contrato
+                {loadingFull && <Loader2 size={12} className="animate-spin text-slate-400" />}
               </h2>
               <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 truncate">
-                {contract.proceso_de_compra || contract.id || "Sin ID"}
+                {processId || "Sin ID"}
               </p>
             </div>
           </div>
@@ -115,9 +261,9 @@ export function ContractDetailModal({ contract, onClose, entityName }: ContractD
                 {severity === "critica" ? "CONTRATO CRITICO" : "CONTRATO EN REVISION"} — Score: {score.toFixed(1)}
               </span>
             </div>
-            {contract.anomaly_flags && contract.anomaly_flags.length > 0 && (
+            {c.anomaly_flags && c.anomaly_flags.length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {contract.anomaly_flags.map((f, i) => {
+                {c.anomaly_flags.map((f, i) => {
                   const key = f.split(":")[0];
                   const info = FLAG_LABELS[key] || { label: key, color: "bg-slate-500", desc: "" };
                   return (
@@ -135,19 +281,122 @@ export function ContractDetailModal({ contract, onClose, entityName }: ContractD
           </div>
         )}
 
+        {/* Quick actions */}
+        <div className="px-6 pt-4 flex flex-wrap gap-2">
+          {nit && (
+            <button
+              type="button"
+              onClick={checkNit}
+              disabled={actionLoading === "nit"}
+              className="flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded-lg bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 border border-blue-500/20 transition-colors disabled:opacity-50"
+            >
+              {actionLoading === "nit"
+                ? <Loader2 size={12} className="animate-spin" />
+                : <BadgeCheck size={12} />}
+              Validar NIT
+            </button>
+          )}
+          {nit && (
+            <button
+              type="button"
+              onClick={checkSanctions}
+              disabled={actionLoading === "sanctions"}
+              className="flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 transition-colors disabled:opacity-50"
+            >
+              {actionLoading === "sanctions"
+                ? <Loader2 size={12} className="animate-spin" />
+                : <Scale size={12} />}
+              Verificar Sanciones
+            </button>
+          )}
+          {nit && (
+            <button
+              type="button"
+              onClick={openContractorHistory}
+              className="flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-400 border border-purple-500/20 transition-colors"
+            >
+              <History size={12} />
+              Otros contratos del NIT
+            </button>
+          )}
+          {processId && (
+            <button
+              type="button"
+              onClick={openLegalAnalysis}
+              className="flex items-center gap-1.5 text-[10px] font-bold px-3 py-1.5 rounded-lg bg-violet-500/10 hover:bg-violet-500/20 text-violet-400 border border-violet-500/20 transition-colors"
+            >
+              <Gavel size={12} />
+              Análisis fiscal + jurídico
+            </button>
+          )}
+        </div>
+
+        {/* Action results (inline) */}
+        {nitCheck && (
+          <div className="mx-6 mt-2 p-3 rounded-xl border bg-blue-500/5 border-blue-500/20">
+            <div className="flex items-center gap-2 mb-1">
+              {nitCheck.valid
+                ? <BadgeCheck size={14} className="text-emerald-400" />
+                : <BadgeX size={14} className="text-red-400" />}
+              <span className="text-[10px] font-black text-blue-400">
+                NIT {nitCheck.nit}: {nitCheck.valid ? "Válido" : "Inválido"}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400">
+              DV esperado: {nitCheck.dv_expected || "n/d"}
+              {nitCheck.dv_provided !== null && ` · DV provisto: ${nitCheck.dv_provided}`}
+              {nitCheck.note && ` · ${nitCheck.note}`}
+              {nitCheck.reason && ` · ${nitCheck.reason}`}
+            </p>
+          </div>
+        )}
+
+        {sanctionsCheck && (
+          <div className="mx-6 mt-2 p-3 rounded-xl border bg-amber-500/5 border-amber-500/20">
+            <div className="flex items-center gap-2 mb-1">
+              <Scale size={14} className={sanctionsCheck.found > 0 ? "text-red-400" : "text-emerald-400"} />
+              <span className="text-[10px] font-black text-amber-400">
+                {sanctionsCheck.found > 0
+                  ? `${sanctionsCheck.found} sanciones encontradas`
+                  : "Sin sanciones registradas"}
+              </span>
+            </div>
+            {sanctionsCheck.found > 0 ? (
+              <ul className="space-y-1 mt-1">
+                {sanctionsCheck.items.slice(0, 5).map((s, i) => (
+                  <li key={i} className="text-[10px] text-slate-400">
+                    <span className="font-bold">[{s.source}]</span> {s.tipo || "sanción"}
+                    {s.fecha && ` · ${s.fecha}`}
+                    {s.descripcion && ` — ${s.descripcion.slice(0, 100)}`}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[10px] text-slate-500">
+                Nota: la base de sanciones (Procuraduría/Contraloría) se sincroniza diariamente y puede estar incompleta.
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Content */}
         <div className="px-6 py-4 space-y-5">
-          {/* Informacion General */}
+          {/* Información General */}
           <section>
-            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Informacion General</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Información General</p>
             <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
               <InfoRow label="Entidad" value={entity} icon={Building2} />
-              <InfoRow label="Modalidad" value={contract.modalidad_de_contratacion} />
-              <InfoRow label="Tipo de Contrato" value={contract.tipo_de_contrato} />
-              <InfoRow label="Estado" value={contract.estado_contrato} />
-              <InfoRow label="Sector" value={contract.sector} />
-              <InfoRow label="Departamento" value={contract.departamento} icon={MapPin} />
-              <InfoRow label="Proceso de Compra" value={contract.proceso_de_compra} />
+              <InfoRow label="Modalidad" value={c.modalidad_de_contratacion} />
+              <InfoRow label="Tipo de Contrato" value={c.tipo_de_contrato} />
+              <InfoRow label="Estado" value={c.estado_contrato} />
+              <InfoRow label="Sector" value={c.sector} />
+              <InfoRow label="Departamento" value={c.departamento} icon={MapPin} />
+              <InfoRow label="Ciudad" value={stringify(c.ciudad)} />
+              <InfoRow label="Proceso de Compra" value={c.proceso_de_compra} />
+              <InfoRow label="ID Portafolio" value={c.id_del_portafolio} />
+              <InfoRow label="Referencia" value={c.referencia_del_contrato} />
+              <InfoRow label="Número Contrato" value={c.numero_de_contrato} />
+              <InfoRow label="Fuente" value={c.source || c._raw_source} />
             </div>
           </section>
 
@@ -155,21 +404,33 @@ export function ContractDetailModal({ contract, onClose, entityName }: ContractD
           <section>
             <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Proveedor</p>
             <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
-              <InfoRow label="Proveedor Adjudicado" value={contract.proveedor_adjudicado} icon={User} />
-              <InfoRow label="NIT / Documento" value={contract.documento_proveedor} />
+              <InfoRow label="Proveedor Adjudicado" value={c.proveedor_adjudicado} icon={User} />
+              <InfoRow label="NIT / Documento" value={c.documento_proveedor} />
+              <InfoRow label="Tipo Documento" value={c.tipodocproveedor} />
+              <InfoRow label="Es PYME" value={stringify(c.es_pyme)} />
             </div>
           </section>
 
-          {/* Valor y Duracion */}
+          {/* Valor y Duración */}
           <section>
-            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Valor y Duracion</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Valor y Duración</p>
             <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
               <InfoRow
                 label="Valor del Contrato"
-                value={contract.valor_del_contrato ? `${formatCOP(Number(contract.valor_del_contrato))} COP` : undefined}
+                value={formatCOP(c.valor_del_contrato) ? `${formatCOP(c.valor_del_contrato)} COP` : undefined}
                 icon={DollarSign}
               />
-              <InfoRow label="Duracion" value={contract.duraci_n_del_contrato} />
+              <InfoRow label="Duración" value={c.duraci_n_del_contrato} />
+              <InfoRow label="Anticipo" value={stringify(c.entrega_anticipo)} />
+              <InfoRow
+                label="Valor Anticipo"
+                value={formatCOP(c.valor_de_anticipo as number | string)}
+              />
+              <InfoRow label="Adiciones" value={stringify(c.adiciones)} />
+              <InfoRow
+                label="Valor Total Adiciones"
+                value={formatCOP(c.valor_total_adiciones as number | string)}
+              />
             </div>
           </section>
 
@@ -177,35 +438,120 @@ export function ContractDetailModal({ contract, onClose, entityName }: ContractD
           <section>
             <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Fechas</p>
             <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
-              <InfoRow label="Fecha de Firma" value={contract.fecha_de_firma?.split("T")[0]} icon={Calendar} />
-              <InfoRow label="Fecha de Fin" value={contract.fecha_de_fin_del_contrato?.split("T")[0]} icon={Calendar} />
-              <InfoRow label="Recolectado" value={contract.collected_at?.split("T")[0]} />
+              <InfoRow label="Fecha de Firma" value={c.fecha_de_firma?.split("T")[0]} icon={Calendar} />
+              <InfoRow label="Fecha de Fin" value={c.fecha_de_fin_del_contrato?.split("T")[0]} icon={Calendar} />
+              <InfoRow label="Recolectado" value={c.collected_at?.split("T")[0]} />
             </div>
           </section>
 
           {/* Objeto Contractual */}
-          {(contract.objeto_del_contrato || contract.descripcion_del_proceso) && (
+          {(c.objeto_del_contrato || c.descripcion_del_proceso) && (
             <section>
               <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Objeto Contractual</p>
               <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 space-y-3">
-                {contract.objeto_del_contrato && (
+                {c.objeto_del_contrato && (
                   <div>
                     <p className="text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 mb-1">Objeto</p>
                     <p className="text-xs text-campaign-text dark:text-slate-300 leading-relaxed">
-                      {contract.objeto_del_contrato}
+                      {c.objeto_del_contrato}
                     </p>
                   </div>
                 )}
-                {contract.descripcion_del_proceso && (
+                {c.descripcion_del_proceso && (
                   <div>
-                    <p className="text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 mb-1">Descripcion del Proceso</p>
+                    <p className="text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 mb-1">Descripción del Proceso</p>
                     <p className="text-xs text-campaign-text dark:text-slate-300 leading-relaxed">
-                      {contract.descripcion_del_proceso}
+                      {c.descripcion_del_proceso}
                     </p>
                   </div>
                 )}
               </div>
             </section>
+          )}
+
+          {/* Recursos */}
+          {(c.origen_de_los_recursos || c.destino_gasto || c.presupuesto_general_de_la_n || c.saldo_cdp) && (
+            <Section title="Recursos y presupuesto" defaultOpen={false}>
+              <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                <InfoRow label="Origen de recursos" value={stringify(c.origen_de_los_recursos)} />
+                <InfoRow label="Destino del gasto" value={stringify(c.destino_gasto)} />
+                <InfoRow label="Presupuesto general" value={stringify(c.presupuesto_general_de_la_n)} />
+                <InfoRow label="Saldo CDP" value={formatCOP(c.saldo_cdp as number | string)} />
+                <InfoRow label="Saldo vigencia" value={formatCOP(c.saldo_vigencia as number | string)} />
+              </div>
+            </Section>
+          )}
+
+          {/* Proceso de selección */}
+          {(c.justificacion_modalidad_de || c.proveedores_invitados || c.condiciones_de_entrega) && (
+            <Section title="Proceso de selección" defaultOpen={false}>
+              <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 space-y-3">
+                {c.justificacion_modalidad_de ? (
+                  <div>
+                    <p className="text-[10px] font-bold text-campaign-text-sec dark:text-slate-500 mb-1">Justificación de modalidad</p>
+                    <p className="text-xs text-campaign-text dark:text-slate-300 leading-relaxed">
+                      {String(c.justificacion_modalidad_de)}
+                    </p>
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                  <InfoRow label="Proveedores invitados" value={stringify(c.proveedores_invitados)} />
+                  <InfoRow label="Con invitación" value={stringify(c.proveedores_con_invitacion)} />
+                  <InfoRow label="Manifestaron interés" value={stringify(c.proveedores_que_manifestaron)} />
+                  <InfoRow label="Pliegos de condiciones" value={stringify(c.pliegos_de_condiciones)} />
+                  <InfoRow label="Liquidación" value={stringify(c.liquidacion)} />
+                  <InfoRow label="Reversión" value={stringify(c.reversion)} />
+                  <InfoRow label="Condiciones de entrega" value={stringify(c.condiciones_de_entrega)} />
+                </div>
+              </div>
+            </Section>
+          )}
+
+          {/* Representante legal */}
+          {(c.nombre_del_representante_legal || c.numero_de_documento_repre) && (
+            <Section title="Representante legal del proveedor">
+              <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                <InfoRow label="Nombre" value={c.nombre_del_representante_legal} icon={User} />
+                <InfoRow label="Tipo documento" value={c.tipo_de_doc_repre} />
+                <InfoRow label="Número documento" value={c.numero_de_documento_repre} />
+                <InfoRow label="Nacionalidad" value={c.nacionalidad_representante_legal} />
+                <InfoRow label="Género" value={c.genero_repre} />
+                <InfoRow label="Domicilio" value={c.domicilio_del_representante} />
+              </div>
+            </Section>
+          )}
+
+          {/* Supervisión */}
+          {(c.nombre_del_supervisor || c.numero_del_documento_del_supervisor) && (
+            <Section title="Supervisión / interventoría">
+              <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6">
+                <InfoRow label="Nombre supervisor" value={c.nombre_del_supervisor} icon={User} />
+                <InfoRow label="Tipo documento" value={c.tipo_de_documento_supervisor} />
+                <InfoRow label="Número documento" value={c.numero_del_documento_del_supervisor} />
+              </div>
+            </Section>
+          )}
+        </div>
+
+        {/* Footer: link al SECOP original */}
+        <div className="sticky bottom-0 bg-white dark:bg-[#0f1729] border-t border-gray-100 dark:border-[#1e3054] px-6 py-3 flex items-center justify-between rounded-b-[24px]">
+          <p className="text-[10px] text-slate-500">
+            Datos públicos · datos.gov.co
+          </p>
+          {secopUrl ? (
+            <a
+              href={secopUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 text-[11px] font-bold px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-colors"
+            >
+              <ExternalLink size={12} />
+              Ver en SECOP
+            </a>
+          ) : (
+            <span className="text-[10px] text-slate-500">
+              Sin URL pública disponible
+            </span>
           )}
         </div>
       </div>

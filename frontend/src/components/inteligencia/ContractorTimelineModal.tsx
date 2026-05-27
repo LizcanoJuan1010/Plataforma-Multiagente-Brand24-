@@ -1,17 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { X, AlertTriangle } from "lucide-react";
+import { X, AlertTriangle, FileText } from "lucide-react";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip,
 } from "recharts";
+import { ContractDetailModal } from "@/components/agentes-control/ContractDetailModal";
+import type { FiscalContract } from "@/types/fiscal";
 
 interface MonthAgg { month: string; count: number; value: number; flagged: number }
+interface ContractRow {
+  id?: string;
+  fecha_de_firma?: string;
+  valor_del_contrato?: number;
+  modalidad_de_contratacion?: string;
+  nombre_entidad?: string;
+  objeto_del_contrato?: string;
+  anomaly_score?: number;
+  anomaly_severity?: "critica" | "media";
+}
 interface Timeline {
   available: boolean;
   nit: string;
   name?: string;
-  contracts?: Record<string, unknown>[];
+  contracts?: ContractRow[];
   monthly?: MonthAgg[];
   by_modality?: Record<string, number>;
   entities?: string[];
@@ -29,6 +41,7 @@ const fmtCOP = (v: number): string => {
 export function ContractorTimelineModal({ nit, onClose }: { nit: string; onClose: () => void }) {
   const [data, setData] = useState<Timeline | null>(null);
   const [loading, setLoading] = useState(true);
+  const [openContract, setOpenContract] = useState<FiscalContract | null>(null);
 
   useEffect(() => {
     fetch(`/api/fiscal/contractor/${encodeURIComponent(nit)}/timeline?days=730`)
@@ -108,7 +121,7 @@ export function ContractorTimelineModal({ nit, onClose }: { nit: string; onClose
               )}
 
               {data.entities && data.entities.length > 0 && (
-                <div>
+                <div className="mb-5">
                   <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-2">Entidades involucradas ({data.entities.length})</p>
                   <ul className="text-xs space-y-1 max-h-60 overflow-auto bg-[#162036] rounded-xl p-3">
                     {data.entities.map((e, i) => (
@@ -117,10 +130,90 @@ export function ContractorTimelineModal({ nit, onClose }: { nit: string; onClose
                   </ul>
                 </div>
               )}
+
+              {data.contracts && data.contracts.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 mb-2">
+                    Contratos ({data.contracts.length})
+                    <span className="ml-2 text-slate-600 font-normal normal-case tracking-normal">click para ver detalle</span>
+                  </p>
+                  <ul className="space-y-1.5 max-h-72 overflow-auto bg-[#162036] rounded-xl p-3">
+                    {data.contracts.map((row, i) => {
+                      const sev = row.anomaly_severity;
+                      const borderColor =
+                        sev === "critica" ? "border-red-500/40" :
+                        sev === "media" ? "border-amber-500/40" :
+                        "border-slate-700/40";
+                      return (
+                        <li key={row.id || i}>
+                          <button
+                            type="button"
+                            onClick={() => setOpenContract({
+                              // Adaptamos al shape FiscalContract; los campos faltantes
+                              // los rellenará /api/fiscal/contract/{id}/full
+                              id: row.id,
+                              nombre_entidad: row.nombre_entidad || "",
+                              documento_proveedor: nit,
+                              proveedor_adjudicado: data.name,
+                              valor_del_contrato: Number(row.valor_del_contrato || 0),
+                              modalidad_de_contratacion: row.modalidad_de_contratacion || "",
+                              fecha_de_firma: row.fecha_de_firma || "",
+                              objeto_del_contrato: row.objeto_del_contrato,
+                              anomaly_score: row.anomaly_score,
+                              anomaly_severity: row.anomaly_severity,
+                            })}
+                            className={`w-full text-left p-2.5 rounded-lg border ${borderColor} bg-slate-900/40 hover:bg-slate-800/60 transition-colors`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold text-slate-200 truncate">
+                                  {row.nombre_entidad || "(sin entidad)"}
+                                </p>
+                                <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                  {(row.objeto_del_contrato || "(sin objeto)").slice(0, 100)}
+                                </p>
+                                <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-500">
+                                  <span>{row.fecha_de_firma?.slice(0, 10) || "n/d"}</span>
+                                  <span>·</span>
+                                  <span>{row.modalidad_de_contratacion || "—"}</span>
+                                  {sev && (
+                                    <>
+                                      <span>·</span>
+                                      <span className={
+                                        sev === "critica" ? "text-red-400 font-bold" :
+                                        "text-amber-400 font-bold"
+                                      }>
+                                        {sev.toUpperCase()} {row.anomaly_score?.toFixed(1)}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1 text-cyan-300 shrink-0">
+                                <span className="text-xs font-bold">
+                                  {fmtCOP(Number(row.valor_del_contrato) || 0)}
+                                </span>
+                                <FileText size={12} className="text-slate-500" />
+                              </div>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </>
           )}
         </div>
       </div>
+
+      {openContract && (
+        <ContractDetailModal
+          contract={openContract}
+          onClose={() => setOpenContract(null)}
+        />
+      )}
     </div>
   );
 }

@@ -5159,6 +5159,86 @@ async def fiscal_contractor_endpoint(nit: str):
     return JSONResponse(profile)
 
 
+@app.get("/api/fiscal/contract/{contract_id}/full")
+async def fiscal_contract_full_endpoint(contract_id: str):
+    """
+    Devuelve el documento crudo COMPLETO de un contrato (todos los campos
+    SECOP II/I/PACO/SIIF/SPI/CHIP que estén persistidos en Mongo).
+    Busca por `id`, luego por `proceso_de_compra`, luego por `id_del_portafolio`.
+    """
+    from db import get_db
+    db = get_db()
+    if db is None:
+        return JSONResponse({"error": "no_db"}, status_code=503)
+
+    doc = None
+    try:
+        for field in ("id", "proceso_de_compra", "id_del_portafolio", "numero_de_contrato"):
+            doc = await db["fiscal_contracts"].find_one(
+                {field: contract_id}, {"_id": 0}
+            )
+            if doc:
+                break
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+    if not doc:
+        return JSONResponse({"error": "Contrato no encontrado"}, status_code=404)
+
+    # Si no viene urlproceso explícito, intentar derivar la URL canónica SECOP.
+    if not doc.get("urlproceso"):
+        portafolio = doc.get("id_del_portafolio") or doc.get("proceso_de_compra")
+        if portafolio:
+            doc["urlproceso_derived"] = (
+                "https://community.secop.gov.co/Public/Tendering/"
+                f"OpportunityDetail/Index?noticeUID={portafolio}"
+            )
+
+    return JSONResponse(doc)
+
+
+# ─── Endpoints REST puente para tools DIAN ─────────────────────────────────
+
+@app.get("/api/dian/nit/{nit}/validate")
+async def dian_nit_validate_endpoint(nit: str):
+    """Valida estructura + dígito de verificación de un NIT colombiano."""
+    try:
+        from clients.dian_client import validate_nit
+    except ImportError:
+        return JSONResponse({"error": "dian_client no disponible"}, status_code=503)
+    return JSONResponse(validate_nit(nit))
+
+
+@app.get("/api/dian/sanctions/{identifier}")
+async def dian_sanctions_endpoint(identifier: str):
+    """Cruza un NIT o cédula contra la base unificada de sanciones."""
+    try:
+        from clients.dian_client import check_sanctions
+    except ImportError:
+        return JSONResponse({"error": "dian_client no disponible"}, status_code=503)
+    return JSONResponse(await check_sanctions(identifier))
+
+
+@app.get("/api/dian/cufe/{cufe}")
+async def dian_cufe_endpoint(cufe: str, force_refresh: bool = Query(False)):
+    """Consulta estado de un documento electrónico DIAN por CUFE."""
+    try:
+        from clients.dian_client import consult_cufe
+    except ImportError:
+        return JSONResponse({"error": "dian_client no disponible"}, status_code=503)
+    return JSONResponse(await consult_cufe(cufe, force_refresh=force_refresh))
+
+
+@app.get("/api/dian/rut/{nit}")
+async def dian_rut_endpoint(nit: str, force_refresh: bool = Query(False)):
+    """Consulta estado RUT de un NIT (cache + DV)."""
+    try:
+        from clients.dian_client import consult_rut
+    except ImportError:
+        return JSONResponse({"error": "dian_client no disponible"}, status_code=503)
+    return JSONResponse(await consult_rut(nit, force_refresh=force_refresh))
+
+
 @app.get("/api/fiscal/reports")
 async def fiscal_reports_endpoint(limit: int = Query(20, ge=1, le=1000)):
     return JSONResponse(fiscal_get_reports_storage(limit=limit))

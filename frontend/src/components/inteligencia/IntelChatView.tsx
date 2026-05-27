@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   Send,
@@ -1027,6 +1028,27 @@ export function IntelChatView() {
     if (!el) return;
     userScrolled.current = el.scrollHeight - el.scrollTop - el.clientHeight >= 80;
   };
+
+  // ── Deep-link `?q=` ── auto-envío del prompt y limpieza del query string.
+  // Se ejecuta UNA VEZ por mount (no por cambio de query) para evitar loops
+  // cuando el usuario navega dentro del chat.
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const deepLinkFiredRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkFiredRef.current) return;
+    const q = searchParams?.get("q");
+    if (!q) return;
+    deepLinkFiredRef.current = true;
+    // Damos un microtick para que el orchestratorChat termine de inicializar.
+    setTimeout(() => {
+      sendMessage(q, [], [], { generation: filters.generation }, { thinking });
+      // Limpiar el query param para no re-disparar si el usuario refresca.
+      router.replace(pathname || "/inteligencia/chat");
+    }, 50);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── Send ──
   const handleSend = () => {

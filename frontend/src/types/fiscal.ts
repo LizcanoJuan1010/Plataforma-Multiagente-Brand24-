@@ -19,6 +19,95 @@ export interface FiscalContract {
   anomaly_score?: number;
   anomaly_severity?: "critica" | "media";
   collected_at?: string;
+  /** Origen del registro: secop|secop1|paco|siif|spi|chip */
+  source?: string;
+  _raw_source?: string;
+
+  // ─── Campos extendidos SECOP II (opcionales, llegan vía /api/fiscal/contract/{id}/full) ───
+  /** URL al detalle público del contrato en community.secop.gov.co */
+  urlproceso?: string;
+  id_del_portafolio?: string;
+  referencia_del_contrato?: string;
+  numero_del_proceso?: string;
+  numero_de_contrato?: string;
+
+  // Recursos
+  origen_de_los_recursos?: string;
+  destino_gasto?: string;
+  presupuesto_general_de_la_n?: string;
+  saldo_cdp?: string | number;
+  saldo_vigencia?: string | number;
+
+  // Adiciones y anticipo
+  adiciones?: number | string;
+  valor_total_adiciones?: number | string;
+  entrega_anticipo?: string | boolean;
+  valor_de_anticipo?: number | string;
+  liquidacion?: string | boolean;
+  reversion?: string | boolean;
+
+  // Pliegos y proceso de selección
+  justificacion_modalidad_de?: string;
+  condiciones_de_entrega?: string;
+  proveedores_invitados?: string | number;
+  proveedores_con_invitacion?: string | number;
+  proveedores_que_manifestaron?: string | number;
+  pliegos_de_condiciones?: string | boolean;
+
+  // Representante legal del proveedor
+  nombre_del_representante_legal?: string;
+  tipo_de_doc_repre?: string;
+  numero_de_documento_repre?: string;
+  nacionalidad_representante_legal?: string;
+  domicilio_del_representante?: string;
+  genero_repre?: string;
+
+  // Supervisión / interventoría
+  nombre_del_supervisor?: string;
+  tipo_de_documento_supervisor?: string;
+  numero_del_documento_del_supervisor?: string;
+
+  // Clasificación tributaria del proveedor
+  es_pyme?: string | boolean;
+  tipodocproveedor?: string;
+  habilita_pago_adelantado?: string | boolean;
+
+  // Geografía / categoría
+  ciudad?: string;
+  localizaci_n?: string;
+  codigo_de_categoria_principal?: string;
+
+  // Catch-all: cualquier campo extra que el doc Mongo traiga sin tipar
+  [extra: string]: unknown;
+}
+
+/** Resultado de dian_validate_nit */
+export interface DianNitValidation {
+  ok: boolean;
+  nit: string;
+  dv_provided: string | null;
+  dv_expected: string | null;
+  valid: boolean;
+  reason?: string;
+  note?: string;
+}
+
+/** Item devuelto por dian_check_sanctions */
+export interface DianSanctionItem {
+  source: "procuraduria" | "contraloria" | "sireci" | string;
+  tipo?: string;
+  fecha?: string;
+  descripcion?: string;
+  vigente_hasta?: string | null;
+  identifier?: string;
+}
+
+export interface DianSanctionsResult {
+  ok: boolean;
+  identifier: string;
+  found: number;
+  items: DianSanctionItem[];
+  reason?: string;
 }
 
 export interface FiscalAlert {
