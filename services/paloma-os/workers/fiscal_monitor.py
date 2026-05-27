@@ -127,9 +127,15 @@ def _normalize_secop1(raw: dict) -> dict:
       plazo_de_ejec_del_contrato, numero_de_proceso, modalidad_de_contratacion,
       tipo_de_contrato, numero_de_contrato, uid.
     """
+    # SECOP I: `numero_de_contrato` se repite entre entidades — combinar con entidad.
+    secop1_base = (
+        raw.get("uid", "")
+        or f"{raw.get('nombre_entidad','')}-{raw.get('numero_de_contrato','')}-{raw.get('fecha_de_firma_del_contrato','')}"
+    )
+    secop1_id = f"secop1:{secop1_base}" if secop1_base.strip("-") else f"secop1:{uuid.uuid4().hex[:12]}"
     return {
         "source": "secop",
-        "id": raw.get("numero_de_contrato", "") or raw.get("uid", "") or str(uuid.uuid4())[:12],
+        "id": secop1_id,
         "nombre_entidad": raw.get("nombre_entidad", ""),
         "documento_proveedor": raw.get("identificacion_del_contratista", ""),
         "proveedor_adjudicado": raw.get("nom_razon_social_contratista", ""),
@@ -151,9 +157,16 @@ def _normalize_paco(raw: dict) -> dict:
       entidad, proveedor, nit_proveedor, total, fecha, fecha_vence,
       solicitud, items, estado, a_o, identificador_de_la_orden.
     """
+    # PACO: identificador_de_la_orden es único. Si no viene, compuesto.
+    paco_base = (
+        raw.get("identificador_de_la_orden", "")
+        or raw.get("solicitud", "")
+        or f"{raw.get('entidad','')}-{raw.get('nit_proveedor','')}-{raw.get('fecha','')}"
+    )
+    paco_id = f"paco:{paco_base}" if paco_base else f"paco:{uuid.uuid4().hex[:12]}"
     return {
         "source": "paco",
-        "id": raw.get("identificador_de_la_orden", "") or raw.get("solicitud", "") or str(uuid.uuid4())[:12],
+        "id": paco_id,
         "nombre_entidad": raw.get("entidad", ""),
         "documento_proveedor": raw.get("nit_proveedor", ""),
         "proveedor_adjudicado": raw.get("proveedor", ""),
@@ -183,9 +196,17 @@ def _normalize_siif(raw: dict) -> dict:
         except (ValueError, TypeError):
             return 0
 
+    # ID compuesto único: SIIF tiene una fila por (entidad, vigencia, periodo, rubro)
+    # — usar solo `entidad_id` daba 4,661 duplicados por NIT entidad.
+    siif_id_parts = [
+        raw.get("entidad_id", ""), raw.get("vigencia_id", ""),
+        raw.get("periodo_id", ""), raw.get("rubro", ""),
+        raw.get("bpin", ""),
+    ]
+    siif_id = "siif:" + ":".join(str(p) for p in siif_id_parts if p) or str(uuid.uuid4())[:12]
     return {
         "source": "siif",
-        "id": raw.get("entidad_id", "") or raw.get("rubro", "") or str(uuid.uuid4())[:12],
+        "id": siif_id,
         "nombre_entidad": raw.get("unidad_ejecutora", raw.get("entidad_id", "")),
         "documento_proveedor": None,
         "proveedor_adjudicado": None,
@@ -208,9 +229,13 @@ def _normalize_spi(raw: dict) -> dict:
       codejecutor, entidadejecutora, departamento,
       ejecucionfisica, ejecucionfinanciera, nomocad.
     """
+    # SPI: el `codigobpin` SÍ es único por proyecto, pero un proyecto puede
+    # tener múltiples filas por revisión. Compuesto con entidad ejecutora.
+    spi_id_parts = [raw.get("codigobpin", ""), raw.get("codejecutor", "")]
+    spi_id = "spi:" + ":".join(str(p) for p in spi_id_parts if p) or str(uuid.uuid4())[:12]
     return {
         "source": "spi",
-        "id": raw.get("codigobpin", "") or str(uuid.uuid4())[:12],
+        "id": spi_id,
         "nombre_entidad": raw.get("entidadejecutora", ""),
         "documento_proveedor": None,
         "proveedor_adjudicado": None,
@@ -235,9 +260,15 @@ def _normalize_chip(raw: dict) -> dict:
       ciudad, departamento, direcci_n, tel_fono, e_mail.
     """
     razon = raw.get("razon_social", "") or raw.get("raz_n_social", "")
+    # CHIP: un NIT aparece en múltiples periodos. Compuesto con periodo/año.
+    chip_id_parts = [
+        raw.get("nit", "") or raw.get("id_entidad", ""),
+        raw.get("a_o", "") or raw.get("periodo", ""),
+    ]
+    chip_id = "chip:" + ":".join(str(p) for p in chip_id_parts if p) or str(uuid.uuid4())[:12]
     return {
         "source": "chip",
-        "id": raw.get("nit", "") or raw.get("id_entidad", "") or str(uuid.uuid4())[:12],
+        "id": chip_id,
         "nombre_entidad": razon,
         "documento_proveedor": raw.get("nit", ""),
         "proveedor_adjudicado": None,

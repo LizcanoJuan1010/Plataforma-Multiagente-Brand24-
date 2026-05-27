@@ -5159,6 +5159,90 @@ async def fiscal_contractor_endpoint(nit: str):
     return JSONResponse(profile)
 
 
+@app.get("/api/fiscal/entities")
+async def fiscal_entities_endpoint(
+    q: str | None = Query(None, description="Búsqueda case-insensitive parcial"),
+    days: int = Query(90, ge=1, le=730),
+    limit: int = Query(100, ge=1, le=1000),
+):
+    """
+    Lista de entidades únicas en los últimos `days` con # de contratos y valor
+    total. Útil para buscador exhaustivo en frontend (no solo top 10).
+    Dedup por id de contrato antes de agrupar.
+    """
+    from db import get_db
+    db = get_db()
+    if db is None:
+        return JSONResponse({"entities": []})
+
+    try:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        match: dict = {"collected_at": {"$gte": cutoff}}
+        if q:
+            # Prefijo case-insensitive (anchor a inicio para usar índice).
+            import re as _re
+            match["nombre_entidad"] = {"$regex": f"^{_re.escape(q)}", "$options": "i"}
+
+        pipeline = [
+            {"$match": match},
+            {"$sort": {"collected_at": -1}},
+            {"$group": {
+                "_id": "$id",
+                "nombre_entidad": {"$first": "$nombre_entidad"},
+                "valor": {"$first": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
+            }},
+            {"$match": {"nombre_entidad": {"$nin": [None, ""]}}},
+            {"$group": {
+                "_id": "$nombre_entidad",
+                "count": {"$sum": 1},
+                "total_value": {"$sum": "$valor"},
+            }},
+            {"$sort": {"count": -1}},
+            {"$limit": limit},
+            {"$project": {"_id": 0, "name": "$_id", "count": 1, "total_value": 1}},
+        ]
+        results = await db["fiscal_contracts"].aggregate(
+            pipeline, allowDiskUse=True
+        ).to_list(length=limit)
+        return JSONResponse({"entities": results, "count": len(results)})
+    except Exception as e:
+        return JSONResponse({"error": str(e), "entities": []}, status_code=500)
+
+
+@app.get("/api/fiscal/alerts/{alert_id}/contracts")
+async def fiscal_alert_contracts_endpoint(alert_id: str):
+    """
+    Devuelve la alerta + los contratos asociados (resueltos por id).
+    """
+    from db import get_db
+    db = get_db()
+    if db is None:
+        return JSONResponse({"error": "no_db"}, status_code=503)
+
+    try:
+        alert = await db["fiscal_alerts"].find_one({"id": alert_id}, {"_id": 0})
+        if not alert:
+            return JSONResponse({"error": "Alerta no encontrada"}, status_code=404)
+
+        contract_ids = alert.get("contracts") or []
+        contracts: list[dict] = []
+        if contract_ids:
+            cursor = db["fiscal_contracts"].find(
+                {"id": {"$in": contract_ids}}, {"_id": 0}
+            ).limit(50)
+            seen_ids: set[str] = set()
+            async for c in cursor:
+                cid = c.get("id")
+                if cid in seen_ids:
+                    continue
+                seen_ids.add(cid)
+                contracts.append(c)
+
+        return JSONResponse({"alert": alert, "contracts": contracts})
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
 @app.get("/api/fiscal/contract/{contract_id}/full")
 async def fiscal_contract_full_endpoint(contract_id: str):
     """

@@ -284,29 +284,37 @@ async def get_contracts_async(
     if db is not None:
         try:
             cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-            query: dict = {"collected_at": {"$gte": cutoff}}
+            match: dict = {"collected_at": {"$gte": cutoff}}
             if entity:
-                # Match exacto si el caller manda el nombre canónico en mayúsculas;
-                # si no, prefijo case-insensitive (regex anclado al inicio para
-                # poder usar el índice entidad_fecha).
                 if entity.isupper():
-                    query["nombre_entidad"] = entity
+                    match["nombre_entidad"] = entity
                 else:
-                    query["nombre_entidad"] = {
+                    match["nombre_entidad"] = {
                         "$regex": f"^{entity}", "$options": "i"
                     }
             if contractor_nit:
-                query["documento_proveedor"] = contractor_nit
+                match["documento_proveedor"] = contractor_nit
             if min_value is not None:
-                query["valor_del_contrato"] = {"$gte": min_value}
-            cursor = db["fiscal_contracts"].find(
-                query, {"_id": 0}
-            ).sort("fecha_de_firma", -1).limit(limit)
-            results = await cursor.to_list(length=limit)
+                match["valor_del_contrato"] = {"$gte": min_value}
+
+            # Dedup por `id` quedándonos con el más reciente. Sin esto el endpoint
+            # devolvía hasta 4,661 filas duplicadas por SIIF/SPI/CHIP (IDs no
+            # únicos antes del fix de normalizers).
+            pipeline = [
+                {"$match": match},
+                {"$sort": {"collected_at": -1}},
+                {"$group": {"_id": "$id", "doc": {"$first": "$$ROOT"}}},
+                {"$replaceRoot": {"newRoot": "$doc"}},
+                {"$sort": {"fecha_de_firma": -1}},
+                {"$limit": limit},
+                {"$project": {"_id": 0}},
+            ]
+            results = await db["fiscal_contracts"].aggregate(
+                pipeline, allowDiskUse=True
+            ).to_list(length=limit)
             _storage_stats["mongo_reads_ok"] += 1
             if results:
                 return results
-            # MongoDB sin resultados — fall through to JSON
         except Exception as e:
             _storage_stats["mongo_reads_failed"] += 1
             _record_failure("get_contracts_async", e)
@@ -723,30 +731,59 @@ async def get_fiscal_stats_async(hours: int = 24) -> dict:
             # Quick check: if MongoDB has fiscal data at all
             has_contracts = await db["fiscal_contracts"].count_documents({}, limit=1)
             if has_contracts > 0:
-                # Contracts aggregation
+                # Contracts aggregation — dedup por `id`, sumando valor solo
+                # del doc más reciente por id (evita inflar el valor total con
+                # duplicados generados antes del fix de IDs únicos).
                 pipeline = [
                     {"$match": {"collected_at": {"$gte": cutoff}}},
+                    {"$sort": {"collected_at": -1}},
+                    {"$group": {
+                        "_id": "$id",
+                        "value": {"$first": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
+                    }},
                     {"$group": {
                         "_id": None,
                         "total_contracts": {"$sum": 1},
-                        "total_value": {"$sum": {"$toDouble": {"$ifNull": ["$valor_del_contrato", 0]}}},
+                        "total_value": {"$sum": "$value"},
                     }},
                 ]
                 _storage_stats["mongo_reads_ok"] += 1
-                contracts_result = await db["fiscal_contracts"].aggregate(pipeline).to_list(1)
+                contracts_result = await db["fiscal_contracts"].aggregate(
+                    pipeline, allowDiskUse=True
+                ).to_list(1)
 
-                # Entity counts
+                # Entity counts — dedup primero por id, luego group por entidad.
                 entity_pipeline = [
                     {"$match": {"collected_at": {"$gte": cutoff}}},
+                    {"$sort": {"collected_at": -1}},
+                    {"$group": {
+                        "_id": "$id",
+                        "nombre_entidad": {"$first": "$nombre_entidad"},
+                    }},
                     {"$group": {"_id": "$nombre_entidad", "count": {"$sum": 1}}},
+                    {"$match": {"_id": {"$ne": None, "$ne": ""}}},
                     {"$sort": {"count": -1}},
                     {"$limit": 10},
                 ]
-                entities = await db["fiscal_contracts"].aggregate(entity_pipeline).to_list(10)
+                entities = await db["fiscal_contracts"].aggregate(
+                    entity_pipeline, allowDiskUse=True
+                ).to_list(10)
 
-                # Contractor counts
+                # Contractor counts — mismo patrón de dedup.
                 contractor_pipeline = [
-                    {"$match": {"collected_at": {"$gte": cutoff}, "documento_proveedor": {"$ne": ""}}},
+                    {"$match": {
+                        "collected_at": {"$gte": cutoff},
+                        "documento_proveedor": {"$ne": ""},
+                    }},
+                    {"$sort": {"collected_at": -1}},
+                    {"$group": {
+                        "_id": "$id",
+                        "documento_proveedor": {"$first": "$documento_proveedor"},
+                        "proveedor_adjudicado": {"$first": "$proveedor_adjudicado"},
+                    }},
+                    {"$match": {"documento_proveedor": {
+                        "$nin": [None, "", "No Definido", "No Aplica"],
+                    }}},
                     {"$group": {
                         "_id": "$documento_proveedor",
                         "count": {"$sum": 1},
@@ -755,7 +792,9 @@ async def get_fiscal_stats_async(hours: int = 24) -> dict:
                     {"$sort": {"count": -1}},
                     {"$limit": 10},
                 ]
-                contractors = await db["fiscal_contracts"].aggregate(contractor_pipeline).to_list(10)
+                contractors = await db["fiscal_contracts"].aggregate(
+                    contractor_pipeline, allowDiskUse=True
+                ).to_list(10)
 
                 # Alerts
                 alert_pipeline = [
