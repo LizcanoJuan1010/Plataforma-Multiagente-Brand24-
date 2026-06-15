@@ -276,6 +276,12 @@ async def lifespan(app: FastAPI):
     await connect_db()
     await ensure_indexes()
     await ensure_salud_indexes(_get_db())
+    # Indices del modulo Camera Vision / Video Wall
+    try:
+        from features.camera_vision.indexes import ensure_camera_indexes
+        await ensure_camera_indexes(_get_db())
+    except Exception as _e:
+        print(f"[Startup] ensure_camera_indexes fallo (no critico): {_e}")
 
     # Rotar activity logs viejos y limpiar .tmp huerfanos
     try:
@@ -397,6 +403,11 @@ async def lifespan(app: FastAPI):
     # Outbox de email del brief: reintenta envíos pending/failed con backoff.
     from features.daily_brief import email_outbox_worker_loop
     bg_manager.start_worker("brief_email_outbox", email_outbox_worker_loop)
+
+    # Camera Vision: supervisa cv-inference y estado de camaras. Sin GPU
+    # configurada (CV_INFERENCE_URL vacio) el worker duerme y no hace nada.
+    from features.camera_vision.worker import camera_supervisor_loop
+    bg_manager.start_worker("camera", camera_supervisor_loop)
 
     # LIGHT workers → event loop principal (necesitan acceso a SSE/streaming)
     from features.alert_dispatcher import alert_dispatcher_loop
@@ -532,6 +543,10 @@ app.include_router(tickets_router)
 
 from features.financiero.router import router as financiero_router
 app.include_router(financiero_router, prefix="/api/financiero", tags=["Financiero"])
+
+# ---- Camera Vision / Video Wall (vigilancia) ----
+from features.camera_vision.router import router as camera_router
+app.include_router(camera_router, prefix="/api/camera", tags=["VideoWall"])
 
 # ---- Inteligencia avanzada (Fases 1-3): facets, drill-down, watchlists,
 # saved searches, fiscal-footprint, presupuesto nacional ----

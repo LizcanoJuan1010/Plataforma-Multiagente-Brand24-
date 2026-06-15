@@ -2,35 +2,32 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Landmark, RefreshCw, Zap, Activity, LayoutGrid, Aperture, Workflow,
+  Landmark, RefreshCw, Zap, Activity, LayoutGrid, Workflow,
   Building2, Award, AlertTriangle, LineChart as LineIcon, AlertCircle,
 } from "lucide-react";
-import { MainLayout } from "@/components/layout/MainLayout";
 import { fetchPgnTree, triggerPgnScan, fmtCOP, fmtPct } from "@/lib/financiero/pgn-api";
 import type { PgnTreeResponse, PgnEntity } from "@/lib/financiero/pgn-types";
 import { BudgetTreemap } from "@/components/agentes-control/presupuesto/BudgetTreemap";
-import { BudgetSunburst } from "@/components/agentes-control/presupuesto/BudgetSunburst";
 import { BudgetSankey } from "@/components/agentes-control/presupuesto/BudgetSankey";
 import { BudgetEntityModal } from "@/components/agentes-control/presupuesto/BudgetEntityModal";
+import { BudgetExecutionsList } from "@/components/agentes-control/presupuesto/BudgetExecutionsList";
 import { PgnSectores } from "@/components/financiero/pgn/PgnSectores";
-import { PgnRanking } from "@/components/financiero/pgn/PgnRanking";
 import { PgnAnomalias } from "@/components/financiero/pgn/PgnAnomalias";
 import { PgnHistorico } from "@/components/financiero/pgn/PgnHistorico";
 
-type HeroView = "treemap" | "sunburst" | "sankey";
+type HeroView = "treemap" | "sankey";
 type TabId = "mapa" | "sectores" | "ranking" | "anomalias" | "historico";
 
 const TABS: { id: TabId; label: string; icon: typeof Building2 }[] = [
   { id: "mapa", label: "Mapa de gasto", icon: LayoutGrid },
   { id: "sectores", label: "Sectores", icon: Building2 },
-  { id: "ranking", label: "Ranking", icon: Award },
+  { id: "ranking", label: "Ejecuciones", icon: Award },
   { id: "anomalias", label: "Anomalías", icon: AlertTriangle },
   { id: "historico", label: "Histórico", icon: LineIcon },
 ];
 
 const HERO_VIEWS: { id: HeroView; label: string; icon: typeof LayoutGrid }[] = [
-  { id: "treemap", label: "Treemap", icon: LayoutGrid },
-  { id: "sunburst", label: "Anillos", icon: Aperture },
+  { id: "treemap", label: "Mapa (heatmap)", icon: LayoutGrid },
   { id: "sankey", label: "Flujo", icon: Workflow },
 ];
 
@@ -84,8 +81,8 @@ export default function PresupuestoControlPage() {
   const sectors = tree?.sectors || [];
 
   return (
-    <MainLayout>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+    <>
+      <div className="space-y-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div className="flex items-start gap-3 min-w-0">
@@ -200,9 +197,6 @@ export default function PresupuestoControlPage() {
                 {heroView === "treemap" && (
                   <BudgetTreemap sectors={sectors} onSelectEntity={pickEntity} drill={heroDrill} onDrillChange={setHeroDrill} />
                 )}
-                {heroView === "sunburst" && (
-                  <BudgetSunburst sectors={sectors} onSelectEntity={pickEntity} />
-                )}
                 {heroView === "sankey" && (
                   <BudgetSankey sectors={sectors} totals={totals} onPickSector={pickSectorFromFlow} />
                 )}
@@ -210,7 +204,7 @@ export default function PresupuestoControlPage() {
             )}
 
             {tab === "sectores" && <PgnSectores onSelectEntity={pickEntity} />}
-            {tab === "ranking" && <PgnRanking onSelectEntity={pickEntity} />}
+            {tab === "ranking" && <BudgetExecutionsList sectors={sectors} onSelectEntity={pickEntity} />}
             {tab === "anomalias" && <PgnAnomalias />}
             {tab === "historico" && <PgnHistorico preselectedEntity={null} />}
           </>
@@ -218,7 +212,7 @@ export default function PresupuestoControlPage() {
       </div>
 
       {selected && <BudgetEntityModal entity={selected} onClose={() => setSelected(null)} />}
-    </MainLayout>
+    </>
   );
 }
 

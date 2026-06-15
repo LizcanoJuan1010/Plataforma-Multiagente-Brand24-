@@ -336,12 +336,29 @@ TOOL_SCHEMAS: dict[str, dict] = {
                                 },
                                 "encabezados": {
                                     "type": "array", "items": {"type": "string"},
-                                    "description": "Para tabla: fila de encabezado.",
+                                    "description": "Para tabla: fila de encabezado (los títulos de columna).",
                                 },
                                 "filas": {
                                     "type": "array",
                                     "items": {"type": "array", "items": {"type": "string"}},
-                                    "description": "Para tabla: filas de datos.",
+                                    "description": (
+                                        "Para tabla: OBLIGATORIO. Lista de filas de DATOS, donde "
+                                        "cada fila es una lista de celdas (strings), una celda por "
+                                        "columna. Ej: [[\"Ana\",\"CEO\"],[\"Beto\",\"CTO\"]]. NUNCA "
+                                        "dejes una tabla solo con 'encabezados' y 'filas' vacía: "
+                                        "incluye SIEMPRE todas las filas de datos. Si la tabla es "
+                                        "grande, usa el campo 'markdown' en su lugar."
+                                    ),
+                                },
+                                "markdown": {
+                                    "type": "string",
+                                    "description": (
+                                        "Alternativa para tabla: la tabla COMPLETA en formato "
+                                        "Markdown (con | y la fila de guiones ---). Útil para "
+                                        "tablas grandes; el sistema la convierte en tabla Word con "
+                                        "todas sus filas. Usa 'markdown' O ('encabezados'+'filas'), "
+                                        "no ambos."
+                                    ),
                                 },
                             },
                             "required": ["tipo"],

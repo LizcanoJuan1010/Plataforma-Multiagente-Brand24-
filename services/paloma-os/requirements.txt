@@ -56,3 +56,6 @@ bcrypt>=4.0.0
 # DIAN / UBL 2.1 parsing — facturas electrónicas colombianas
 defusedxml>=0.7.1
 lxml>=5.1.0
+# Camera Vision: cifrado de credenciales de cámaras (Fernet). Ya viene como
+# dependencia transitiva, se fija explícito para reproducibilidad.
+cryptography>=41.0

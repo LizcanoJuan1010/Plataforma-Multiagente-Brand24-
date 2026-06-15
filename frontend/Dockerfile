@@ -18,7 +18,11 @@ ENV NEXT_PUBLIC_PALOMA_OS_URL=$NEXT_PUBLIC_PALOMA_OS_URL
 ARG PALOMA_OS_URL="http://paloma-os:8000"
 ENV PALOMA_OS_URL=$PALOMA_OS_URL
 
-ENV NODE_OPTIONS="--max-old-space-size=4096"
+# Heap cap 1024: con 2048 el build llevó el host (3.8GB) a swap-thrash y el
+# OOM-killer mató mongodb. next build de esta app usa <800MB de heap (SWC hace
+# el trabajo pesado en Rust), así que 1024 sobra y deja margen para que mongodb/
+# paloma-os no se vean afectados. Si algún día el build pide más, sube a 1280.
+ENV NODE_OPTIONS="--max-old-space-size=1024"
 RUN npm run build
 
 # ---- Stage 3: Runner ----

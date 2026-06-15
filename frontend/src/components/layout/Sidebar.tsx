@@ -181,6 +181,15 @@ const NAV_CONFIG: NavSection[] = [
     ],
   },
   {
+    id: "vigilancia",
+    title: "VIGILANCIA",
+    items: [
+      { href: "/video-wall", icon: Eye, label: "Video Wall" },
+      { href: "/video-wall/camaras", icon: Video, label: "Cámaras" },
+      { href: "/video-wall/eventos", icon: Radar, label: "Eventos" },
+    ],
+  },
+  {
     id: "admin",
     title: "ADMIN",
     adminOnly: true,
@@ -207,7 +216,7 @@ function sectionHrefs(section: NavSection): string[] {
 
 function isRouteActive(href: string, pathname: string): boolean {
   // Exact matches for root-level pages that have sub-routes we don't want to highlight
-  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad", "/financiero"];
+  const exactMatchRoutes = ["/redes-sociales", "/whatsapp", "/agentes-control", "/agentes-juridicos", "/predictor-crisis", "/paloma-os", "/astrologia", "/salud", "/politico", "/seguridad", "/financiero", "/video-wall"];
   if (exactMatchRoutes.includes(href)) {
     return pathname === href;
   }

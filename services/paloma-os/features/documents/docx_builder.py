@@ -238,6 +238,53 @@ def _build_header(doc: Document, wordmark: str = "PalomaOS") -> None:
 
 # ── Render de secciones (camino universal) ─────────────────────────────────
 
+def _normalize_filas(filas) -> list:
+    """Coacciona variantes de forma del modelo a lista-de-listas-de-strings.
+
+    El modelo a veces emite filas como dicts (valores), strings sueltas, o None.
+    Sin esto, esas formas provocaban error o se perdían filas."""
+    out: list = []
+    if not isinstance(filas, (list, tuple)):
+        return out
+    for f in filas:
+        if isinstance(f, (list, tuple)):
+            out.append([str(c) if c is not None else "" for c in f])
+        elif isinstance(f, dict):
+            out.append([str(v) if v is not None else "" for v in f.values()])
+        elif f is None:
+            continue
+        else:
+            out.append([str(f)])
+    return out
+
+
+def _parse_markdown_table(text: str):
+    """Parsea una tabla Markdown → (encabezados, filas). (None, None) si no aplica.
+
+    Los modelos producen tablas Markdown de forma MUCHO más fiable que arrays JSON
+    anidados, así que las aceptamos como fuente alterna (campo `markdown`, o una
+    tabla Markdown que el modelo metió por error dentro de un párrafo)."""
+    import re as _re
+    lines = [l.rstrip() for l in (text or "").splitlines() if l.strip()]
+    pipe_lines = [l for l in lines if "|" in l]
+    if len(pipe_lines) < 2:
+        return None, None
+
+    def _is_sep(l: str) -> bool:
+        return bool(_re.fullmatch(r"[\s|:\-]+", l)) and "-" in l
+
+    sep_idx = next((i for i, l in enumerate(pipe_lines) if _is_sep(l)), None)
+    if not sep_idx:  # None o 0 → no hay header antes del separador
+        return None, None
+
+    def _split(l: str) -> list:
+        return [c.strip() for c in l.strip().strip("|").split("|")]
+
+    encabezados = _split(pipe_lines[sep_idx - 1])
+    filas = [_split(l) for l in pipe_lines[sep_idx + 1:] if not _is_sep(l)]
+    return encabezados, filas
+
+
 def _render_table(doc: Document, encabezados: list, filas: list) -> None:
     cols = max(len(encabezados), max((len(f) for f in filas), default=0))
     if cols == 0:
@@ -287,7 +334,14 @@ def _render_section(doc: Document, block: dict) -> None:
         if nivel == 1:
             _bottom_border(p, ACCENT, size=8)
     elif tipo == "parrafo":
-        doc.add_paragraph(block.get("texto", ""))
+        texto = block.get("texto", "")
+        # Defensa: si el modelo metió una tabla Markdown dentro de un párrafo,
+        # la renderizamos como tabla real en vez de texto plano con pipes.
+        enc_md, fil_md = _parse_markdown_table(texto)
+        if fil_md and enc_md and len(enc_md) >= 2:
+            _render_table(doc, enc_md, _normalize_filas(fil_md))
+        else:
+            doc.add_paragraph(texto)
     elif tipo == "lista":
         estilo = "List Number" if block.get("estilo") == "numerada" else "List Bullet"
         for item in block.get("items", []):
@@ -296,7 +350,21 @@ def _render_section(doc: Document, block: dict) -> None:
             except KeyError:
                 doc.add_paragraph(f"• {item}")
     elif tipo == "tabla":
-        _render_table(doc, block.get("encabezados", []), block.get("filas", []))
+        encabezados = block.get("encabezados", []) or []
+        filas = _normalize_filas(block.get("filas", []))
+        # Fallback Markdown: campo `markdown`, o (si no hay filas) una tabla
+        # Markdown que el modelo metió en `texto`. Recupera tablas que de otro
+        # modo saldrían solo con encabezados (el bug de "filas vacías").
+        md = block.get("markdown") or ""
+        if not filas and not md:
+            md = block.get("texto") or ""
+        if md:
+            enc_md, fil_md = _parse_markdown_table(md)
+            if fil_md:
+                if not encabezados and enc_md:
+                    encabezados = enc_md
+                filas = _normalize_filas(fil_md)
+        _render_table(doc, encabezados, filas)
     elif tipo == "cita":
         try:
             doc.add_paragraph(block.get("texto", ""), style="Intense Quote")

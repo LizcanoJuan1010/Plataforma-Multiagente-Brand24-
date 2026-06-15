@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { Search, X, LineChart as LineIcon, Calendar } from "lucide-react";
 import {
   ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, Legend, CartesianGrid,
@@ -13,6 +13,7 @@ interface Props {
 }
 
 const DAYS_OPTIONS = [30, 60, 90, 180, 365];
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 export function PgnHistorico({ preselectedEntity }: Props) {
   const [query, setQuery] = useState("");
@@ -54,6 +55,26 @@ export function PgnHistorico({ preselectedEntity }: Props) {
   useEffect(() => {
     if (selected) loadHistory(selected, days);
   }, [selected, days, loadHistory]);
+
+  // Eje X adaptativo: rangos largos (>60d) etiquetan por MES (un tick por mes);
+  // rangos cortos etiquetan por DÍA (dd/mm). Evita el amontonamiento diario en 365d.
+  const byMonth = days > 60;
+  const fmtTick = (v: string) => {
+    if (!v) return "";
+    const p = v.split("-"); // [yyyy, mm, dd]
+    if (p.length < 3) return v;
+    return byMonth ? (MESES[parseInt(p[1], 10) - 1] || p[1]) : `${p[2]}/${p[1]}`;
+  };
+  const monthTicks = useMemo(() => {
+    if (!byMonth) return undefined; // recharts genera ticks automáticos por día
+    const seen = new Set<string>();
+    const ticks: string[] = [];
+    for (const r of history) {
+      const ym = r.observed_date?.slice(0, 7); // yyyy-mm
+      if (ym && !seen.has(ym)) { seen.add(ym); ticks.push(r.observed_date); }
+    }
+    return ticks;
+  }, [history, byMonth]);
 
   return (
     <div className="space-y-4">
@@ -156,6 +177,12 @@ export function PgnHistorico({ preselectedEntity }: Props) {
               </p>
             </div>
           ) : (
+            <>
+            <p className="text-[10px] text-slate-500 mb-2">
+              {history.length} {history.length === 1 ? "punto" : "puntos"} en {days} días ·{" "}
+              <span className="text-slate-400">{history[0]?.observed_date}</span> →{" "}
+              <span className="text-slate-400">{history[history.length - 1]?.observed_date}</span>
+            </p>
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={history} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
@@ -164,7 +191,9 @@ export function PgnHistorico({ preselectedEntity }: Props) {
                     dataKey="observed_date"
                     stroke="#475569"
                     fontSize={10}
-                    tickFormatter={(v) => v?.slice(5) || ""}
+                    ticks={monthTicks}
+                    minTickGap={byMonth ? 16 : 12}
+                    tickFormatter={fmtTick}
                   />
                   <YAxis stroke="#475569" fontSize={10} tickFormatter={(v) => fmtCOP(v)} />
                   <Tooltip
@@ -180,6 +209,7 @@ export function PgnHistorico({ preselectedEntity }: Props) {
                 </LineChart>
               </ResponsiveContainer>
             </div>
+            </>
           )}
         </div>
       ) : (

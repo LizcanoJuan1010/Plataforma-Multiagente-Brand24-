@@ -40,6 +40,18 @@ EVOLUTION_API_URL: str = os.getenv("EVOLUTION_API_URL", "http://localhost:8080")
 EVOLUTION_API_KEY: str = os.getenv("EVOLUTION_API_KEY", "")
 WHATSAPP_DATA_DIR = BASE_DIR / "whatsapp_data"
 
+# ---------------------------------------------------------------------------
+# Camera Vision / Video Wall (modulo de vigilancia)
+# El servicio de inferencia GPU vive en un host aparte (dentro del tunel a las
+# camaras). Mientras no exista, CV_INFERENCE_URL queda vacio y el modulo degrada
+# con gracia: el CRUD funciona, pero probe/stream de inferencia responden
+# "no disponible" y el worker de supervision no hace nada.
+CV_INFERENCE_URL: str = os.getenv("CV_INFERENCE_URL", "")          # https del host GPU (/probe, /health)
+CV_MEDIA_BASE: str = os.getenv("CV_MEDIA_BASE", "")               # https://media.pipe-ia.com (HLS)
+CV_INGEST_SECRET: str = os.getenv("CV_INGEST_SECRET", os.getenv("API_SECRET_KEY", ""))
+CAMERA_CRED_KEY: str = os.getenv("ENCRYPTION_KEY", "")            # cifrado de credenciales de camara
+CAMERA_EVENTS_TTL_DAYS: int = int(os.getenv("CAMERA_EVENTS_TTL_DAYS", "30"))
+
 # Social Media - General
 SOCIAL_MEDIA_DATA_DIR = BASE_DIR / "social_media_data"
 SOCIAL_MEDIA_KEYWORDS: list[str] = os.getenv(

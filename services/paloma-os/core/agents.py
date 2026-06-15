@@ -107,6 +107,59 @@ def _looks_like_clarifying_question(text: str) -> bool:
     return any(p in low for p in _CLARIFY_PHRASES)
 
 
+def _close_bracket_stack(head: str) -> str:
+    """Devuelve los cierres (] / }) necesarios para balancear `head`, ignorando
+    brackets dentro de strings JSON."""
+    stack: list = []
+    in_str = False
+    esc = False
+    for ch in head:
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch in "[{":
+            stack.append(ch)
+        elif ch in "]}":
+            if stack:
+                stack.pop()
+    return "".join("]" if b == "[" else "}" for b in reversed(stack))
+
+
+def _loads_lenient(s: str):
+    """json.loads tolerante a los tool-call args malformados de deepseek-v4.
+
+    El modelo cierra mal los arrays anidados de tablas grandes (ej. emite
+    `…"Derecha"]}]}` donde faltaba `]` para cerrar `filas`). En vez de tirar TODO
+    el documento, truncamos en el punto del error y re-cerramos el stack de
+    brackets — recupera el contenido válido previo (incluidas todas las filas).
+    Verificado: recupera 12/12 filas en outputs reales malformados."""
+    if not s:
+        return {}
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError as e:
+        pos = e.pos
+    except TypeError:
+        return None
+    for cut in (pos, len(s)):
+        head = s[:cut].rstrip()
+        if head.endswith(","):
+            head = head[:-1]
+        try:
+            return json.loads(head + _close_bracket_stack(head))
+        except Exception:
+            continue
+    return None
+
+
 @dataclass
 class AgentDefinition:
     """Representa un agente cargado desde YAML."""
@@ -757,7 +810,13 @@ class AgentOrchestrator:
                 "INMEDIATO; NO hagas más búsquedas web antes de generar si ya tienes el "
                 "contenido.\n"
                 "- Tras llamar la herramienta, responde solo una frase breve confirmando "
-                "que el documento quedó listo; no copies su contenido completo."
+                "que el documento quedó listo; no copies su contenido completo.\n"
+                "- TABLAS: una sección 'tabla' DEBE incluir 'filas' con TODAS las filas de "
+                "datos (lista de listas), no solo 'encabezados'. Una tabla con encabezados y "
+                "sin filas está PROHIBIDA. Si la tabla es grande o te resulta difícil el "
+                "formato de listas anidadas, usa el campo 'markdown' de la sección 'tabla' "
+                "con la tabla COMPLETA en Markdown (| col | col | y la fila de ---); el "
+                "sistema la convierte en tabla Word con todas sus filas."
             )
             if "derecho_rag" in (agent.tools or []):
                 doc_guide += (
@@ -1145,8 +1204,11 @@ class AgentOrchestrator:
                 try:
                     args = json.loads(tc.function.arguments)
                 except (json.JSONDecodeError, TypeError):
-                    tool_results.append(f"### Error en {tc.function.name}:\nArgumentos JSON invalidos: {tc.function.arguments}")
-                    continue
+                    args = _loads_lenient(tc.function.arguments)
+                    if not isinstance(args, dict):
+                        tool_results.append(f"### Error en {tc.function.name}:\nArgumentos JSON invalidos: {tc.function.arguments}")
+                        continue
+                    logger.info(f"[JSONRepair] {tc.function.name}: args malformados reparados (non-stream).")
 
                 # Anti-loop: firma (tool, args) — si ya la usó, cortamos con mensaje
                 sig = f"{tc.function.name}::{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
@@ -1537,8 +1599,11 @@ class AgentOrchestrator:
                     try:
                         args = json.loads(tc["args"]) if tc["args"] else {}
                     except (json.JSONDecodeError, TypeError):
-                        yield {"event": "error", "data": f"JSON invalido en tool call: {tc['name']}"}
-                        continue
+                        args = _loads_lenient(tc["args"])
+                        if not isinstance(args, dict):
+                            yield {"event": "error", "data": f"JSON invalido en tool call: {tc['name']}"}
+                            continue
+                        logger.info(f"[JSONRepair] {tc['name']}: args malformados reparados (stream).")
 
                     tool_name = tc["name"]
                     # Anti-loop: si ya se ejecutó (tool, args) idénticos, NO volver

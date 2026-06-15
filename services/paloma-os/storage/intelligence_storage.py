@@ -444,7 +444,7 @@ async def budget_by_sector(sector: str) -> list[dict]:
             return []
         cursor = db["presupuesto_ejecucion"].find(
             {"observed_date": latest["observed_date"], "nombre_sector": sector},
-            {"_id": 0},
+            {"_id": 0, "observed_at_dt": 0},  # excluir datetime (rompe JSONResponse)
         )
         rows = [r async for r in cursor]
         for r in rows:
@@ -459,7 +459,12 @@ async def budget_by_sector(sector: str) -> list[dict]:
 
 
 async def budget_history(entity_codigo: str, days: int = 60) -> list[dict]:
-    """Serie temporal de un código de entidad (codigo_entidad) días recientes."""
+    """Serie temporal de un código de entidad (codigo_entidad) días recientes.
+
+    Una entidad aparece en VARIAS filas por snapshot (distinta fuente de
+    financiación / situación de fondos), así que agregamos por observed_date
+    para tener un único punto por día y que la serie sea legible.
+    """
     db = get_db()
     if db is None:
         return []
@@ -467,9 +472,25 @@ async def budget_history(entity_codigo: str, days: int = 60) -> list[dict]:
     try:
         cursor = db["presupuesto_ejecucion"].find(
             {"codigo_entidad": entity_codigo, "observed_date": {"$gte": since}},
-            {"_id": 0, "observed_date": 1, "apropiacion_vigente": 1, "compromisos": 1, "obligaciones": 1, "pagos": 1, "nombre_entidad": 1},
-        ).sort("observed_date", 1)
-        return [r async for r in cursor]
+            {"_id": 0, "observed_date": 1, "apropiacion_vigente": 1, "compromisos": 1,
+             "obligaciones": 1, "pagos": 1, "nombre_entidad": 1},
+        )
+        by_date: dict[str, dict] = {}
+        async for r in cursor:
+            d = r.get("observed_date")
+            if not d:
+                continue
+            agg = by_date.setdefault(d, {
+                "observed_date": d,
+                "nombre_entidad": r.get("nombre_entidad", ""),
+                "apropiacion_vigente": 0.0, "compromisos": 0.0,
+                "obligaciones": 0.0, "pagos": 0.0,
+            })
+            agg["apropiacion_vigente"] += r.get("apropiacion_vigente", 0) or 0
+            agg["compromisos"] += r.get("compromisos", 0) or 0
+            agg["obligaciones"] += r.get("obligaciones", 0) or 0
+            agg["pagos"] += r.get("pagos", 0) or 0
+        return [by_date[k] for k in sorted(by_date)]
     except Exception:
         return []
 
@@ -497,7 +518,7 @@ async def budget_alerts(
     try:
         cursor = (
             db["alerts"]
-            .find(query, {"_id": 0})
+            .find(query, {"_id": 0, "ts_date": 0})  # excluir datetime (rompe JSONResponse)
             .sort("timestamp", -1)
             .limit(max(1, min(limit, 500)))
         )
@@ -532,7 +553,7 @@ async def budget_ranking(
                 "observed_date": latest["observed_date"],
                 "apropiacion_vigente": {"$gte": min_apropiacion},
             },
-            {"_id": 0},
+            {"_id": 0, "observed_at_dt": 0},  # excluir datetime (rompe JSONResponse)
         )
         rows = [r async for r in cursor]
         for r in rows:

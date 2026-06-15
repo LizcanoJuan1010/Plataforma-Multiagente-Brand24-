@@ -46,6 +46,8 @@ function sectorNode(s: PgnTreeSector): SunNode {
   }
   return {
     name: s.nombre,
+    // recharts SunburstChart NO suma children: cada nodo necesita su propio value.
+    value: Math.max(s.apropiacion || 0, 1),
     fill: budgetColor(s.ejecucion_pct || 0),
     ejecucion_pct: s.ejecucion_pct || 0,
     __sectorName: s.nombre,
@@ -76,7 +78,9 @@ export function BudgetSunburst({ sectors, onSelectEntity }: Props) {
       const sec = live.find((s) => s.nombre === rootName);
       if (sec) return sectorNode(sec);
     }
-    return { name: "PGN", fill: "#1e293b", children: live.map(sectorNode) };
+    const sectorNodes = live.map(sectorNode);
+    const total = sectorNodes.reduce((a, n) => a + (n.value || 0), 0);
+    return { name: "PGN", value: Math.max(total, 1), fill: "#1e293b", children: sectorNodes };
   }, [sectors, rootName]);
 
   const handleClick = (node: SunNode) => {
@@ -120,6 +124,9 @@ export function BudgetSunburst({ sectors, onSelectEntity }: Props) {
           innerRadius={54}
           ringPadding={3}
           stroke="#0f172a"
+          // Etiquetas: blanco limpio, SIN el contorno negro por defecto de recharts
+          // (su default es fill:black + stroke:#FFF con paintOrder 'stroke fill').
+          textOptions={{ fill: "#ffffff", stroke: "transparent", strokeWidth: 0, fontWeight: 600, fontSize: "10px", pointerEvents: "none" } as never}
           onClick={handleClick as never}
         />
       </div>
