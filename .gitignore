@@ -82,6 +82,7 @@ services/paloma-os/alerts/
 services/paloma-os/profiles/
 services/paloma-os/conversations/
 services/paloma-os/monitor_data/
+services/paloma-os/generated_docs/
 services/paloma-os/.venv/
 frontend/.env
 
