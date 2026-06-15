@@ -6,6 +6,7 @@ import { useRef, useEffect, useState } from "react";
 import {
   LayoutDashboard,
   Landmark,
+  PieChart,
   BarChart3,
   Brain,
   HeartPulse,
@@ -120,6 +121,7 @@ const TABS: NavTab[] = [
       { href: "/mapa-politico", icon: Globe, label: "Mapa" },
       { href: "/predictor-crisis", icon: Radar, label: "Crisis" },
       { href: "/agentes-control", icon: Landmark, label: "Fiscal" },
+      { href: "/agentes-control/presupuesto", icon: PieChart, label: "PGN" },
       { href: "/agentes-juridicos", icon: Scale, label: "Juridico" },
       { href: "/calendario", icon: CalendarCheck, label: "Calendario" },
     ],
@@ -155,7 +157,7 @@ const TABS: NavTab[] = [
     subs: [
       { href: "/financiero", icon: DollarSign, label: "Control" },
       { href: "/financiero/plan-compras", icon: ShoppingCart, label: "Compras" },
-      { href: "/financiero/presupuesto-nacion", icon: Landmark, label: "PGN" },
+      { href: "/agentes-control/presupuesto", icon: Landmark, label: "PGN" },
     ],
   },
   {

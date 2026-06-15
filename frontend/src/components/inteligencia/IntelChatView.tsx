@@ -25,6 +25,7 @@ import {
   Search,
 } from "lucide-react";
 import { MarkdownRenderer } from "@/components/paloma-os/MarkdownRenderer";
+import { GeneratedFileAttachment } from "@/components/paloma-os/GeneratedFileAttachment";
 import type { AgentStep, ToolExecution, ChatMessage as ChatMessageType } from "@/types/paloma-os";
 import { useOrchestratorChat } from "@/hooks/useOrchestratorChat";
 import { useFileUpload } from "@/hooks/useFileUpload";
@@ -291,7 +292,7 @@ function ToolItem({ tool, index }: { tool: ToolExecution; index: number }) {
 //  AGENT PIPELINE CARD
 // ═══════════════════════════════════════════════════════════
 
-function AgentCard({ step, isLast, isStreaming }: { step: AgentStep; isLast: boolean; isStreaming: boolean }) {
+function AgentCard({ step, isLast, isStreaming, userId }: { step: AgentStep; isLast: boolean; isStreaming: boolean; userId: string }) {
   const [vis, setVis] = useState(false);
   const [expanded, setExpanded] = useState(true);
   const showCursor = step.status === "active" && isStreaming;
@@ -352,6 +353,15 @@ function AgentCard({ step, isLast, isStreaming }: { step: AgentStep; isLast: boo
                   <MarkdownRenderer>{step.response}</MarkdownRenderer>
                   {showCursor && <TypingCursor />}
                 </div>
+              </div>
+            )}
+
+            {/* Documentos .docx generados — chips de descarga */}
+            {step.generatedFiles && step.generatedFiles.length > 0 && (
+              <div className="flex flex-wrap gap-2 px-4 py-3 border-t" style={{ borderColor: `${step.agent_color}15` }}>
+                {step.generatedFiles.map((f) => (
+                  <GeneratedFileAttachment key={f.file_id} attachment={f} userId={userId} />
+                ))}
               </div>
             )}
 
@@ -1162,7 +1172,7 @@ export function IntelChatView() {
               <div key={i} className="space-y-2 min-w-0">
                 <PlanProgressBar steps={steps} startTime={null} />
                 {steps.map((step, si) => (
-                  <AgentCard key={`${step.agent_id}-${si}`} step={step} isLast={si === steps.length - 1} isStreaming={isCurrent} />
+                  <AgentCard key={`${step.agent_id}-${si}`} step={step} isLast={si === steps.length - 1} isStreaming={isCurrent} userId={userId} />
                 ))}
                 {!isCurrent && msg.jobId && (
                   <FeedbackBar jobId={msg.jobId} userId={userId} />
@@ -1176,7 +1186,7 @@ export function IntelChatView() {
             <div className="space-y-2 min-w-0">
               <PlanProgressBar steps={agentSteps} startTime={orchestrationStartTime} />
               {agentSteps.map((step, si) => (
-                <AgentCard key={`live-${step.agent_id}-${si}`} step={step} isLast={si === agentSteps.length - 1} isStreaming={true} />
+                <AgentCard key={`live-${step.agent_id}-${si}`} step={step} isLast={si === agentSteps.length - 1} isStreaming={true} userId={userId} />
               ))}
             </div>
           )}

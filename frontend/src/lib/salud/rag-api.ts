@@ -193,8 +193,12 @@ export async function searchChunks(
   query: string,
   categoria?: string,
 ): Promise<RAGChunk[]> {
-  const qs = buildQuery({ query, categoria });
-  return request<RAGChunk[]>(`/rag/chunks/search${qs}`);
+  const qs = buildQuery({ q: query, categoria });
+  const res = await request<{ ok: boolean; resultados: RAGChunk[]; total: number } | RAGChunk[]>(
+    `/rag/buscar${qs}`,
+  );
+  if (Array.isArray(res)) return res;
+  return res?.resultados ?? [];
 }
 
 // ================================================================

@@ -9,6 +9,7 @@ import type {
   PgnAlertsResponse,
   PgnRankingResponse,
   PgnEntitiesResponse,
+  PgnTreeResponse,
 } from "./pgn-types";
 
 const BACKEND_BASE = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
@@ -26,6 +27,20 @@ async function getJson<T>(path: string): Promise<T> {
 
 export async function fetchPgnOverview(): Promise<PgnOverviewResponse> {
   return getJson<PgnOverviewResponse>("/api/budget/overview");
+}
+
+export async function fetchPgnTree(): Promise<PgnTreeResponse> {
+  return getJson<PgnTreeResponse>("/api/budget/tree");
+}
+
+// Dispara un escaneo on-demand del monitor presupuestal.
+export async function triggerPgnScan(): Promise<{ ok?: boolean; observed_date?: string; rows_saved?: number; anomalies?: number }> {
+  const res = await fetch(`${BACKEND_BASE}/api/budget/scan-now`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  if (!res.ok) throw new Error(`PGN scan → ${res.status}`);
+  return res.json();
 }
 
 export async function fetchPgnBySector(sector: string): Promise<{ rows: PgnEntity[] }> {

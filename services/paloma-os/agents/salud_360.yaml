@@ -5,6 +5,7 @@ division: salud_integral
 division_name: "Salud Integral"
 description: "Sistema multiagente de inteligencia médica integral. Opera como una mesa de consulta médica virtual coordinando a especialistas."
 color: "#10B981"
+disable_default_kb: true
 tools:
   - web_search
   - firecrawl

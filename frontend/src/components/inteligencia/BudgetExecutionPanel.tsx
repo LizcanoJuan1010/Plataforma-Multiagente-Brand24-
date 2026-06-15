@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { TrendingUp, RefreshCw, AlertCircle } from "lucide-react";
+import Link from "next/link";
+import { TrendingUp, RefreshCw, AlertCircle, ArrowRight } from "lucide-react";
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell,
 } from "recharts";
@@ -153,6 +154,15 @@ export function BudgetExecutionPanel({ className = "" }: { className?: string })
           </span>
         </div>
       </div>
+
+      {/* CTA → módulo interactivo en Control Fiscal */}
+      <Link
+        href="/agentes-control/presupuesto"
+        className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500/15 to-emerald-500/15 border border-amber-500/30 hover:border-amber-400/60 text-amber-200 hover:text-white py-2.5 text-[12px] font-bold transition-colors"
+      >
+        Ver presupuesto interactivo — mapa, anillos y flujo
+        <ArrowRight size={14} />
+      </Link>
     </div>
   );
 }

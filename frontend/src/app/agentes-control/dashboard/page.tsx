@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useFiscalStream } from "@/hooks/useFiscalStream";
 import { ContractDetailModal } from "@/components/agentes-control/ContractDetailModal";
+import { BudgetExecutionPanel } from "@/components/inteligencia/BudgetExecutionPanel";
 import type { FiscalStats, FiscalAlert, FiscalContract, AnomalyAnalysis } from "@/types/fiscal";
 import type { CrisisAlert } from "@/types/whatsapp";
 import Link from "next/link";
@@ -455,6 +456,9 @@ export default function ControlFiscalDashboard() {
           </div>
         ))}
       </div>
+
+      {/* ─── Presupuesto Nacional (PGN) ─── */}
+      <BudgetExecutionPanel />
 
       {/* ─── Anomaly Summary + Alerts Feed ─── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

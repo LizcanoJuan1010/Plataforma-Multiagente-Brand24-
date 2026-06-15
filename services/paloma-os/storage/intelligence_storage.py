@@ -361,6 +361,79 @@ def _aggregate_overview(rows: list[dict], observed_date: str) -> dict:
     }
 
 
+async def budget_tree() -> dict:
+    """Jerarquía sector→entidad del último snapshot.
+
+    Devuelve el mismo agregado que budget_overview() pero con la lista de
+    entidades anidada dentro de cada sector (sectors[].children). Pensado para
+    alimentar treemap / sunburst / sankey en una sola llamada.
+    """
+    db = get_db()
+    if db is None:
+        return _budget_tree_json()
+    try:
+        latest = await db["presupuesto_ejecucion"].find_one(sort=[("observed_date", -1)])
+        if not latest:
+            return {"available": False}
+        observed_date = latest["observed_date"]
+        cursor = db["presupuesto_ejecucion"].find({"observed_date": observed_date}, {"_id": 0})
+        rows = [r async for r in cursor]
+        return _aggregate_tree(rows, observed_date)
+    except Exception:
+        return _budget_tree_json()
+
+
+def _budget_tree_json() -> dict:
+    bd = _ensure_dir("budget")
+    files = sorted(bd.glob("*.json"))
+    if not files:
+        return {"available": False}
+    latest = files[-1]
+    rows = _load_json(latest, [])
+    return _aggregate_tree(rows, latest.stem)
+
+
+def _aggregate_tree(rows: list[dict], observed_date: str) -> dict:
+    base = _aggregate_overview(rows, observed_date)
+    if not base.get("available"):
+        return base
+
+    # Agrupar filas por sector y, dentro, por entidad (una entidad puede venir
+    # en varias filas: distinta fuente de financiación / situación de fondos).
+    by_sector: dict[str, dict] = {}
+    for r in rows:
+        s = r.get("nombre_sector") or "SIN SECTOR"
+        node = by_sector.setdefault(s, {"codigo_sector": r.get("codigo_sector", ""), "children": {}})
+        cod = r.get("codigo_entidad") or r.get("nombre_entidad") or "?"
+        ent = node["children"].setdefault(cod, {
+            "codigo_entidad": r.get("codigo_entidad", ""),
+            "nombre_entidad": r.get("nombre_entidad", ""),
+            "nombre_sector": s,
+            "apropiacion_vigente": 0.0, "compromisos": 0.0,
+            "obligaciones": 0.0, "pagos": 0.0,
+        })
+        ent["apropiacion_vigente"] += r.get("apropiacion_vigente", 0)
+        ent["compromisos"] += r.get("compromisos", 0)
+        ent["obligaciones"] += r.get("obligaciones", 0)
+        ent["pagos"] += r.get("pagos", 0)
+
+    sectors = []
+    for s in base["sectors"]:
+        name = s["nombre"]
+        node = by_sector.get(name, {"codigo_sector": "", "children": {}})
+        children = []
+        for ent in node["children"].values():
+            apr = ent["apropiacion_vigente"]
+            ent["ejecucion_pct"] = round((ent["compromisos"] / apr * 100) if apr > 0 else 0, 2)
+            ent["obligado_pct"] = round((ent["obligaciones"] / apr * 100) if apr > 0 else 0, 2)
+            ent["pagado_pct"] = round((ent["pagos"] / apr * 100) if apr > 0 else 0, 2)
+            children.append(ent)
+        children.sort(key=lambda x: -x["apropiacion_vigente"])
+        sectors.append({**s, "codigo_sector": node["codigo_sector"], "entidades": len(children), "children": children})
+
+    return {**base, "sectors": sectors}
+
+
 async def budget_by_sector(sector: str) -> list[dict]:
     db = get_db()
     if db is None:

@@ -27,6 +27,7 @@ import {
   BarChart3,
   Shield,
   Landmark,
+  PieChart,
   Scale,
   CalendarDays,
   Video,
@@ -146,6 +147,7 @@ const NAV_CONFIG: NavSection[] = [
       { href: "/mapa-politico", icon: Globe, label: "Mapa Politico" },
       { href: "/predictor-crisis", icon: Radar, label: "Predictor de Crisis" },
       { href: "/agentes-control", icon: Landmark, label: "Control Fiscal" },
+      { href: "/agentes-control/presupuesto", icon: PieChart, label: "Presupuesto Nación" },
       { href: "/agentes-juridicos", icon: Scale, label: "Agentes Juridicos" },
       { href: "/calendario", icon: CalendarCheck, label: "Calendario Electoral" },
     ],
@@ -175,7 +177,7 @@ const NAV_CONFIG: NavSection[] = [
     items: [
       { href: "/financiero", icon: DollarSign, label: "Control Financiero" },
       { href: "/financiero/plan-compras", icon: Receipt, label: "Plan de Compras" },
-      { href: "/financiero/presupuesto-nacion", icon: Landmark, label: "Presupuesto Nación" },
+      { href: "/agentes-control/presupuesto", icon: Landmark, label: "Presupuesto Nación" },
     ],
   },
   {

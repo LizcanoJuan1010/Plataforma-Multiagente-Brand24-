@@ -289,6 +289,136 @@ def _score_source(url: str) -> tuple[str, int]:
 # ---- Tool Registry ----
 
 TOOL_SCHEMAS: dict[str, dict] = {
+    "generar_documento": {
+        "type": "function",
+        "function": {
+            "name": "generar_documento",
+            "description": (
+                "Genera un documento Word (.docx) DESCARGABLE, elegante y con la "
+                "identidad visual de campaña (portada, encabezado/pie, estilos). "
+                "Úsala cuando el usuario pida un documento entregable: informe, "
+                "brief, memorando, propuesta, carta, minuta, acta, etc. NO pegues "
+                "el contenido del documento como texto en el chat: estructúralo en "
+                "'secciones' y llama esta herramienta; el sistema produce el archivo "
+                "y muestra un botón de descarga."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "titulo": {"type": "string", "description": "Título principal (portada)."},
+                    "subtitulo": {"type": "string", "description": "Subtítulo opcional."},
+                    "tipo": {
+                        "type": "string",
+                        "description": "Tipo de documento.",
+                        "enum": ["informe", "brief", "memorando", "propuesta",
+                                  "carta", "minuta", "acta", "otro"],
+                    },
+                    "secciones": {
+                        "type": "array",
+                        "description": "Contenido estructurado, en orden.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "tipo": {
+                                    "type": "string",
+                                    "enum": ["heading", "parrafo", "lista", "tabla", "cita", "salto"],
+                                },
+                                "nivel": {"type": "integer", "description": "1-3 para heading."},
+                                "texto": {"type": "string", "description": "Para heading/parrafo/cita."},
+                                "estilo": {
+                                    "type": "string",
+                                    "enum": ["vinetas", "numerada"],
+                                    "description": "Para lista.",
+                                },
+                                "items": {
+                                    "type": "array", "items": {"type": "string"},
+                                    "description": "Para lista.",
+                                },
+                                "encabezados": {
+                                    "type": "array", "items": {"type": "string"},
+                                    "description": "Para tabla: fila de encabezado.",
+                                },
+                                "filas": {
+                                    "type": "array",
+                                    "items": {"type": "array", "items": {"type": "string"}},
+                                    "description": "Para tabla: filas de datos.",
+                                },
+                            },
+                            "required": ["tipo"],
+                        },
+                    },
+                },
+                "required": ["titulo", "secciones"],
+            },
+        },
+    },
+    "generar_tutela": {
+        "type": "function",
+        "function": {
+            "name": "generar_tutela",
+            "description": (
+                "Genera un BORRADOR de Acción de Tutela (Colombia, art. 86 C.P. — "
+                "Decreto 2591/1991) en Word (.docx) descargable, con marca de agua "
+                "de BORRADOR y disclaimer de validación por abogado. Reúne primero "
+                "los hechos conversando; si falta un campo obligatorio, pregúntalo "
+                "antes de llamar. El documento NO es definitivo ni reemplaza a un "
+                "abogado titulado."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ciudad": {"type": "string"},
+                    "juez_competente": {"type": "string"},
+                    "accionante": {
+                        "type": "object",
+                        "properties": {
+                            "nombre": {"type": "string"},
+                            "tipo_id": {"type": "string", "description": "C.C., C.E., NIT, etc."},
+                            "num_id": {"type": "string"},
+                            "domicilio": {"type": "string"},
+                            "email": {"type": "string"},
+                            "telefono": {"type": "string"},
+                        },
+                        "required": ["nombre"],
+                    },
+                    "accionado": {
+                        "type": "object",
+                        "properties": {
+                            "entidad": {"type": "string"},
+                            "naturaleza": {"type": "string", "description": "pública/privada."},
+                            "representante": {"type": "string"},
+                            "direccion_notificacion": {"type": "string"},
+                        },
+                        "required": ["entidad"],
+                    },
+                    "hechos": {"type": "array", "items": {"type": "string"}},
+                    "derechos_vulnerados": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "articulo_cp": {"type": "string"},
+                                "descripcion": {"type": "string"},
+                            },
+                        },
+                    },
+                    "pretensiones": {"type": "array", "items": {"type": "string"}},
+                    "medida_cautelar": {
+                        "type": "object",
+                        "properties": {
+                            "descripcion": {"type": "string"},
+                            "justificacion": {"type": "string"},
+                        },
+                    },
+                    "fundamentos_derecho": {"type": "string"},
+                    "juramento_no_otra_tutela": {"type": "boolean"},
+                    "anexos": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["accionante", "accionado", "hechos",
+                              "derechos_vulnerados", "pretensiones"],
+            },
+        },
+    },
     "web_search": {
         "type": "function",
         "function": {
@@ -2560,6 +2690,9 @@ SERVER_TOOLS: dict[str, list[str]] = {
     "google_trends": ["google_trends", "google_trends_related", "google_trending"],
     "visualization": ["generate_chart"],
     "memory": ["save_memory"],
+    # Generación de documentos descargables
+    "document_generator": ["generar_documento"],  # universal (inyectado a todos)
+    "legal_drafting": ["generar_tutela"],          # solo agentes jurídicos
     "whatsapp": ["whatsapp_send_text", "whatsapp_send_poll", "whatsapp_check_number", "whatsapp_group_info"],
     "compliance": ["whatsapp_compliance_check"],
     "social_media": [
@@ -2656,8 +2789,18 @@ SERVER_TOOLS: dict[str, list[str]] = {
 
 def get_tools_schema(tool_server_names: list[str]) -> list[dict]:
     """Retorna schemas OpenAI function-calling para los servers solicitados (nativos + MCP)."""
+    # Inyección universal de generación de documentos: cualquier agente con tools
+    # puede producir un .docx descargable sin editar su YAML. Los agentes jurídicos
+    # (identificados por tener acceso al corpus `derecho_rag`) además reciben la
+    # herramienta especializada de tutela.
+    effective = list(tool_server_names)
+    if "document_generator" not in effective:
+        effective.append("document_generator")
+    if "derecho_rag" in effective and "legal_drafting" not in effective:
+        effective.append("legal_drafting")
+
     schemas = []
-    for server_name in tool_server_names:
+    for server_name in effective:
         # 1. Tools nativas
         tool_names = SERVER_TOOLS.get(server_name, [])
         for name in tool_names:
@@ -6059,9 +6202,123 @@ async def _generate_video_scenes(arguments: dict) -> str:
     return result
 
 
+# ---- Generación de documentos descargables ----
+
+# Resolver opcional agent_id -> nombre legible (inyectado por app.py tras cargar
+# el orquestador). Desacopla tools.py del registro de agentes (evita import
+# circular). Si no está, se humaniza el agent_id.
+_agent_name_resolver = None
+
+
+def set_agent_name_resolver(fn) -> None:
+    global _agent_name_resolver
+    _agent_name_resolver = fn
+
+
+def _agent_label(agent_id: str) -> str:
+    if agent_id and _agent_name_resolver:
+        try:
+            name = _agent_name_resolver(agent_id)
+            if name:
+                return name
+        except Exception:
+            pass
+    if agent_id:
+        return agent_id.replace("_", " ").title()
+    return "PalomaOS"
+
+
+def _generar_documento(arguments: dict, agent_id: str = "", user_id: str = "") -> dict:
+    """Genera un .docx universal y lo guarda con scoping por usuario."""
+    from features.documents import build_docx
+    from features.documents.storage import save_generated_docx
+
+    titulo = (arguments.get("titulo") or "Documento").strip()
+    secciones = arguments.get("secciones") or []
+    if not secciones:
+        return ("No generé el documento: faltan 'secciones' con el contenido "
+                "estructurado. Arma al menos un encabezado y un párrafo y reintenta.")
+
+    agente = _agent_label(agent_id)
+    try:
+        content = build_docx(arguments, agente=agente)
+    except Exception as e:
+        logger.exception("Error generando .docx")
+        return f"Error generando el documento Word: {e}"
+
+    meta = save_generated_docx(
+        content, filename=f"{titulo}.docx", user_id=user_id or "default",
+        agent_id=agent_id, kind="docx", title=titulo,
+    )
+    return {
+        "type": "generated_file",
+        "text": (
+            f"Documento Word generado: «{titulo}». Está listo para descargar "
+            f"({round(meta['size']/1024)} KB). Dile brevemente al usuario que el "
+            f"documento quedó listo y que puede descargarlo con el botón. NO copies "
+            f"su contenido en el chat."
+        ),
+        "attachment": {
+            "file_id": meta["id"],
+            "filename": meta["filename"],
+            "title": titulo,
+            "kind": "docx",
+            "size": meta["size"],
+            "download_url": f"/api/documents/download/{meta['id']}",
+        },
+    }
+
+
+def _generar_tutela(arguments: dict, agent_id: str = "", user_id: str = "") -> dict:
+    """Genera un BORRADOR de acción de tutela (.docx) con marca de agua."""
+    from features.documents import build_tutela
+    from features.documents.storage import save_generated_docx
+
+    faltan = [k for k in ("accionante", "accionado", "hechos",
+                          "derechos_vulnerados", "pretensiones")
+              if not arguments.get(k)]
+    if faltan:
+        return ("No generé la tutela todavía: faltan datos obligatorios "
+                f"({', '.join(faltan)}). Pregúntalos al usuario y reintenta.")
+
+    agente = _agent_label(agent_id)
+    try:
+        content = build_tutela(arguments, agente=agente)
+    except Exception as e:
+        logger.exception("Error generando tutela")
+        return f"Error generando el borrador de tutela: {e}"
+
+    nombre = (arguments.get("accionante") or {}).get("nombre") or "accionante"
+    titulo = f"Tutela - {nombre}"
+    meta = save_generated_docx(
+        content, filename=f"{titulo}.docx", user_id=user_id or "default",
+        agent_id=agent_id, kind="tutela", title=titulo,
+    )
+    return {
+        "type": "generated_file",
+        "text": (
+            f"BORRADOR de acción de tutela generado para {nombre}. Listo para "
+            f"descargar (.docx). RECUÉRDALE al usuario, de forma clara, que es un "
+            f"BORRADOR que debe ser revisado y firmado por un abogado titulado y "
+            f"que las citas normativas deben verificarse. NO copies el documento "
+            f"en el chat."
+        ),
+        "attachment": {
+            "file_id": meta["id"],
+            "filename": meta["filename"],
+            "title": titulo,
+            "kind": "tutela",
+            "size": meta["size"],
+            "download_url": f"/api/documents/download/{meta['id']}",
+        },
+    }
+
+
 # ---- Tool Dispatch ----
 
 _TOOL_DISPATCH = {
+    "generar_documento": _generar_documento,
+    "generar_tutela": _generar_tutela,
     # derecho_rag externo (Plan v1.1 — Fase 0.5, Atlas corpus juridico)
     "derecho_rag_search": _derecho_rag_search,
     "derecho_rag_health": _derecho_rag_health,
@@ -6191,6 +6448,10 @@ _TOOL_DISPATCH = {
 # Tools that receive agent_id as second parameter
 _AGENT_ID_TOOLS = {"save_memory", "create_alert", "kb_search"}
 
+# Tools de generación de documentos: firma (arguments, agent_id, user_id) y
+# retornan dict {type:"generated_file", text, attachment} en vez de string.
+_DOCUMENT_TOOLS = {"generar_documento", "generar_tutela"}
+
 # Tools that take no arguments
 _NO_ARGS_TOOLS = {"list_documents", "social_get_pending", "legal_get_alerts", "legal_risk_summary", "get_strategy_directives", "get_daily_inputs", "get_trending_hooks", "crisis_history", "get_alerts", "rag_get_dashboard_summary", "derecho_rag_health"}
 # NOTA: ephemeris_void_of_course y ephemeris_mundane_climate aceptan args
@@ -6238,7 +6499,11 @@ async def call_tool(
     # 1. Intentar tool nativa
     handler = _TOOL_DISPATCH.get(name)
     if handler:
-        if name == "save_memory":
+        if name in _DOCUMENT_TOOLS:
+            # Generación de documentos: necesita agent_id (para autoría/portada)
+            # y user_id (para scoping de propiedad del archivo descargable).
+            result = handler(arguments, agent_id, user_id)
+        elif name == "save_memory":
             # Tool con firma especial (agent_id + user_id) — fix 2026-05 para
             # aislamiento por usuario.
             result = handler(arguments, agent_id, user_id)

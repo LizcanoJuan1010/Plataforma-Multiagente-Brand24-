@@ -36,6 +36,76 @@ RESPONSE_TEMPERATURE = 0.7 # Temperatura default para respuestas (override por a
 # Override por agente desde el YAML: campo `max_response_tokens`.
 DEFAULT_MAX_RESPONSE_TOKENS = 8192
 
+# ── Generación de documentos: red de seguridad del "botón de descarga" ──
+# El modelo a veces narra el documento como texto (ej. "[DOCUMENTO GENERADO] …
+# listo para descargar") SIN llamar la herramienta, así que el usuario no
+# recibe ningún archivo. Detectamos esa afirmación y forzamos una llamada real.
+_DOC_TOOL_NAMES = {"generar_documento", "generar_tutela"}
+
+# Frases con las que el modelo "afirma" haber producido un documento descargable.
+_DOC_CLAIM_PHRASES = (
+    "[documento generado]", "documento generado", "documento listo",
+    "listo para descargar", "lista para descargar", "puedes descargar",
+    "para descargarlo", "boton de descarga", "botón de descarga",
+    "documento descargable", "aqui esta tu documento", "aquí está tu documento",
+    "aqui tienes el documento", "aquí tienes el documento",
+    "he generado el documento", "generé el documento", "genere el documento",
+    "tu documento word", "el archivo word", "descarga el word",
+    "documento adjunto", "adjunto el documento",
+)
+
+
+def _claims_generated_document(text: str) -> bool:
+    """True si el texto final del modelo afirma haber generado/adjuntado un
+    documento descargable. Conservador: solo dispara la red de seguridad cuando
+    el modelo cree que terminó (no cuando pide más datos)."""
+    if not text:
+        return False
+    t = text.lower()
+    return any(p in t for p in _DOC_CLAIM_PHRASES)
+
+
+# Petición EXPLÍCITA de un archivo descargable (no basta "informe"/"documento" a
+# secas, demasiado ambiguo: el usuario podría querer solo la respuesta en chat).
+_DOWNLOAD_INTENT_PHRASES = (
+    "descargable", "para descargar", "para descargarlo", "que pueda descargar",
+    "descárgalo", "descargalo", "en word", "en .docx", "en docx",
+    "documento word", "archivo word", "un word", "el word", "formato word",
+    "documento descargable", "bájame", "bajame", "genera el documento",
+    "generame el documento", "genérame el documento", "genera el word",
+    "generame el word", "genérame el word", "dame el word", "quiero el word",
+)
+
+
+def _explicit_download_request(text: str) -> bool:
+    """True si el usuario pidió EXPLÍCITAMENTE un archivo Word descargable."""
+    if not text:
+        return False
+    return any(p in text.lower() for p in _DOWNLOAD_INTENT_PHRASES)
+
+
+# Señales de que el agente está PIDIENDO datos (no entregando): no debemos forzar
+# una generación prematura en ese caso (importante para el flujo de tutela).
+_CLARIFY_PHRASES = (
+    "necesito que me confirmes", "necesito que me digas", "respóndeme",
+    "respondeme", "podrías indicarme", "antes de generar", "antes de redactar",
+    "necesito algunos datos", "necesito la siguiente", "me confirmas",
+    "para poder generar", "qué información", "que informacion necesito",
+    "necesito saber", "cuéntame", "información que necesito",
+    "datos obligatorios", "respóndeme punto por punto",
+)
+
+
+def _looks_like_clarifying_question(text: str) -> bool:
+    """True si la respuesta final parece estar pidiendo más datos al usuario."""
+    if not text:
+        return False
+    t = text.strip()
+    if t.endswith("?"):
+        return True
+    low = t.lower()
+    return any(p in low for p in _CLARIFY_PHRASES)
+
 
 @dataclass
 class AgentDefinition:
@@ -668,6 +738,38 @@ class AgentOrchestrator:
         if agent.search_instructions and agent.tools:
             parts.append(f"INSTRUCCIONES PARA USO DE HERRAMIENTAS:\n{agent.search_instructions}")
 
+        # 8b. Capacidad universal de generación de documentos (.docx descargable).
+        # Se inyecta a todo agente con tools (igual que la tool en get_tools_schema).
+        if agent.tools:
+            doc_guide = (
+                "GENERACIÓN DE DOCUMENTOS DESCARGABLES (.docx) — REGLA CRÍTICA:\n"
+                "- Cuando el usuario pida un documento entregable o descargable (informe, "
+                "brief, memorando, propuesta, carta, oficio, minuta, acta, DERECHO DE "
+                "PETICIÓN, etc.), DEBES llamar la herramienta `generar_documento`. Es la "
+                "ÚNICA forma de que el usuario reciba el archivo y el botón de descarga.\n"
+                "- PROHIBIDO escribir el documento como texto en el chat. PROHIBIDO afirmar "
+                "que el documento 'está listo para descargar', 'aquí está tu documento' o "
+                "escribir marcadores tipo '[DOCUMENTO GENERADO]' SIN haber llamado la "
+                "herramienta: si no la llamas, el usuario NO recibe ningún archivo y queda "
+                "esperando un botón que nunca aparece.\n"
+                "- Si el usuario ya te dio los datos o te pide explícitamente "
+                "'genérame/descárgame el documento/word', llama `generar_documento` DE "
+                "INMEDIATO; NO hagas más búsquedas web antes de generar si ya tienes el "
+                "contenido.\n"
+                "- Tras llamar la herramienta, responde solo una frase breve confirmando "
+                "que el documento quedó listo; no copies su contenido completo."
+            )
+            if "derecho_rag" in (agent.tools or []):
+                doc_guide += (
+                    "\n- Para una ACCIÓN DE TUTELA usa `generar_tutela`: primero reúne los "
+                    "hechos conversando; si falta un campo obligatorio, pregúntalo antes de "
+                    "llamar. El resultado es un BORRADOR que debe revisar y firmar un abogado "
+                    "titulado, y cuyas citas normativas deben verificarse.\n"
+                    "- Para otros documentos jurídicos (DERECHO DE PETICIÓN, oficio, recurso, "
+                    "memorial) usa `generar_documento`, NO `generar_tutela`."
+                )
+            parts.append(doc_guide)
+
         # 9a. §3.4 — Memoria histórica cross-agent relevante a la pregunta del
         # usuario. Búsqueda por keywords sobre la colección `memories` (137 docs);
         # si no hay matches, no se inyecta nada (no metemos ruido).
@@ -796,7 +898,8 @@ class AgentOrchestrator:
                         stream: bool = False, timeout: float = LLM_CALL_TIMEOUT,
                         retries: int = 1,
                         thinking: bool = False,
-                        agent: "AgentDefinition | None" = None):
+                        agent: "AgentDefinition | None" = None,
+                        tool_choice: str | dict | None = None):
         """Llamada al LLM con timeout + retry automático en errores transientes.
         Retries: 1 (original) + 1 reintento = 2 intentos totales por defecto.
 
@@ -816,6 +919,8 @@ class AgentOrchestrator:
         }
         if tools:
             kwargs["tools"] = tools
+            if tool_choice is not None:
+                kwargs["tool_choice"] = tool_choice
 
         # V4 thinking control: solo cuando hablamos directo con deepseek-v4-*.
         # El alias legacy "deepseek-chat" no acepta este parámetro.
@@ -875,28 +980,38 @@ class AgentOrchestrator:
 
     async def _execute_tool(
         self, name: str, args: dict, agent_id: str, user_id: str | None = None
-    ) -> str:
-        """Ejecuta una tool con timeout. Los errores se marcan claramente para que el LLM no los confunda con datos.
+    ) -> tuple[str, dict | None]:
+        """Ejecuta una tool con timeout. Retorna (texto, attachment|None).
 
-        `user_id` se propaga a `call_tool` para que tools sensibles como
-        `save_memory` puedan particionar por usuario (fix 2026-05).
+        Casi todas las tools retornan texto (attachment=None). Las tools de
+        generación de documentos retornan un dict {type:"generated_file", text,
+        attachment}; aquí se normaliza: `text` va al contexto del LLM y
+        `attachment` se emite como adjunto descargable en el SSE.
+
+        Los errores se marcan claramente para que el LLM no los confunda con datos.
+        `user_id` se propaga a `call_tool` para tools que particionan por usuario.
         """
         try:
             result = await asyncio.wait_for(
                 call_tool(name, args, agent_id=agent_id, user_id=user_id),
                 timeout=TOOL_CALL_TIMEOUT,
             )
-            return result
         except asyncio.TimeoutError:
             return (
                 f"[ERROR_HERRAMIENTA] La herramienta '{name}' no respondio en {TOOL_CALL_TIMEOUT}s. "
-                f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error."
+                f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error.",
+                None,
             )
         except Exception as e:
             return (
                 f"[ERROR_HERRAMIENTA] Fallo al ejecutar '{name}': {e}. "
-                f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error."
+                f"NO hay datos disponibles de esta consulta. No inventes una respuesta basada en este error.",
+                None,
             )
+
+        if isinstance(result, dict) and result.get("type") == "generated_file":
+            return (result.get("text", ""), result.get("attachment"))
+        return (result, None)
 
     def _parse_text_tool_call(self, content: str) -> tuple:
         """
@@ -1006,7 +1121,7 @@ class AgentOrchestrator:
                 if parsed_tool:
                     tool_name, tool_args = parsed_tool
                     logger.info(f"[Tool Fallback R{round_num+1}] Parsed text tool call: {tool_name}({tool_args})")
-                    result = await self._execute_tool(tool_name, tool_args, agent.id)
+                    result, _attachment = await self._execute_tool(tool_name, tool_args, agent.id)
                     messages.append({
                         "role": "assistant",
                         "content": f"{cleaned}\n\nHe consultado herramientas (ronda {round_num+1}). Resultados:\n\n### Resultado de {tool_name}:\n{result}",
@@ -1047,7 +1162,7 @@ class AgentOrchestrator:
                 _seen_calls.add(sig)
 
                 logger.info(f"[Tool R{round_num+1}] {tc.function.name}({args})")
-                result = await self._execute_tool(tc.function.name, args, agent.id)
+                result, _attachment = await self._execute_tool(tc.function.name, args, agent.id)
                 tool_results.append(f"### Resultado de {tc.function.name}:\n{result}")
 
             tool_context = "\n\n---\n\n".join(tool_results)
@@ -1192,6 +1307,14 @@ class AgentOrchestrator:
         _seen_calls: set[str] = set()
         # Telemetría server-side (§4.2): contador de loop_prevention triggered.
         loop_prevention_count = 0
+        # Generación de documentos: esquemas de las doc-tools disponibles a este
+        # agente y flag de si ya se produjo un archivo este turno. Sostienen la red
+        # de seguridad del botón de descarga (_close_document_if_claimed).
+        _doc_tool_schemas = [
+            s for s in (tools_schema or [])
+            if (s.get("function") or {}).get("name") in _DOC_TOOL_NAMES
+        ]
+        _document_generated = False
         # Keys time-relative que NO deben formar parte del hash (evitan falsos
         # positivos cuando el LLM legítimamente cambia ventana temporal).
         _TIME_RELATIVE_KEYS = {"days", "since", "until", "from", "to", "now", "today", "as_of"}
@@ -1310,6 +1433,16 @@ class AgentOrchestrator:
                                 f"desde donde se cortó.)_"
                             ),
                         }
+                    # Red de seguridad: si el modelo narró el documento como texto
+                    # en vez de llamar la tool, forzar la generación real (botón).
+                    async for _ev in self._close_document_if_claimed(
+                        final_text=content_buf, messages=messages, agent=agent,
+                        user_id=user_id, doc_tool_schemas=_doc_tool_schemas,
+                        already_generated=_document_generated,
+                        user_message=user_message,
+                        agent_is_legal=("derecho_rag" in (agent.tools or [])),
+                    ):
+                        yield _ev
                     return
 
                 if not tool_calls_acc:
@@ -1344,17 +1477,17 @@ class AgentOrchestrator:
                             }),
                         }
                         await asyncio.sleep(0)  # Flush tool_start
-                        result = await self._execute_tool(tool_name, tool_args, agent.id, user_id=user_id)
+                        result, attachment = await self._execute_tool(tool_name, tool_args, agent.id, user_id=user_id)
                         result_preview = result[:400].replace("\n", " ")
                         if len(result) > 400:
                             result_preview += "..."
-                        yield {
-                            "event": "tool_result",
-                            "data": json.dumps({
-                                "name": tool_name, "label": tool_label,
-                                "preview": result_preview, "chars": len(result), "index": 0,
-                            }),
+                        _tr_data = {
+                            "name": tool_name, "label": tool_label,
+                            "preview": result_preview, "chars": len(result), "index": 0,
                         }
+                        if attachment:
+                            _tr_data["attachment"] = attachment
+                        yield {"event": "tool_result", "data": json.dumps(_tr_data)}
                         if cleaned:
                             messages.append({"role": "assistant", "content": cleaned})
                         messages.append({
@@ -1453,7 +1586,7 @@ class AgentOrchestrator:
                     }
                     await asyncio.sleep(0)  # Flush tool_start antes de ejecutar
 
-                    result = await self._execute_tool(tool_name, args, agent.id, user_id=user_id)
+                    result, attachment = await self._execute_tool(tool_name, args, agent.id, user_id=user_id)
                     result_preview = result[:400].replace("\n", " ")
                     if len(result) > 400:
                         result_preview += "..."
@@ -1480,18 +1613,20 @@ class AgentOrchestrator:
                             }),
                         }
 
-                    yield {
-                        "event": "tool_result",
-                        "data": json.dumps({
-                            "name": tool_name,
-                            "label": tool_label,
-                            "preview": result_preview,
-                            "chars": len(result),
-                            "index": i,
-                            "call_id": call_id,
-                            "is_error": is_error,
-                        }),
+                    _tr_data = {
+                        "name": tool_name,
+                        "label": tool_label,
+                        "preview": result_preview,
+                        "chars": len(result),
+                        "index": i,
+                        "call_id": call_id,
+                        "is_error": is_error,
                     }
+                    if attachment:
+                        _tr_data["attachment"] = attachment
+                        if tool_name in _DOC_TOOL_NAMES:
+                            _document_generated = True
+                    yield {"event": "tool_result", "data": json.dumps(_tr_data)}
                     tool_results.append(f"[{tool_name}]\n{result}")
 
                 tool_context = "\n\n---\n\n".join(tool_results)
@@ -1594,10 +1729,34 @@ class AgentOrchestrator:
                 if parsed_tool:
                     tool_name, tool_args = parsed_tool
                     logger.info(f"[Tool Fallback Final] Parsed text tool call in final response: {tool_name}({tool_args})")
-                    result = await self._execute_tool(tool_name, tool_args, agent.id, user_id=user_id)
-                    yield {"event": "token", "data": "\n\n" + result}
+                    result, attachment = await self._execute_tool(tool_name, tool_args, agent.id, user_id=user_id)
+                    if attachment:
+                        if tool_name in _DOC_TOOL_NAMES:
+                            _document_generated = True
+                        yield {
+                            "event": "tool_result",
+                            "data": json.dumps({
+                                "name": tool_name,
+                                "label": tool_name.replace("_", " ").title(),
+                                "preview": result[:400], "chars": len(result),
+                                "index": 0, "attachment": attachment,
+                            }),
+                        }
+                    else:
+                        yield {"event": "token", "data": "\n\n" + result}
             else:
                 yield {"event": "token", "data": "[El agente no genero respuesta. Intenta reformular tu pregunta.]"}
+
+            # Red de seguridad final: si la síntesis afirmó haber generado un
+            # documento sin llamar la tool, forzar la generación real (botón).
+            async for _ev in self._close_document_if_claimed(
+                final_text=buffer, messages=messages, agent=agent,
+                user_id=user_id, doc_tool_schemas=_doc_tool_schemas,
+                already_generated=_document_generated,
+                user_message=user_message,
+                agent_is_legal=("derecho_rag" in (agent.tools or [])),
+            ):
+                yield _ev
 
             # Aviso visible en la respuesta cuando el LLM se quedó sin espacio.
             # El usuario antes veía "...DIA 4" cortado sin saber por qué; ahora
@@ -1617,6 +1776,134 @@ class AgentOrchestrator:
         except Exception as e:
             logger.error(f"[Orchestrator] Error en respuesta final streaming: {e}", exc_info=True)
             yield {"event": "token", "data": f"[Error al generar respuesta: {str(e)[:100]}]"}
+
+    async def _close_document_if_claimed(
+        self,
+        *,
+        final_text: str,
+        messages: list,
+        agent: "AgentDefinition",
+        user_id: str | None,
+        doc_tool_schemas: list,
+        already_generated: bool,
+        user_message: str = "",
+        agent_is_legal: bool = False,
+    ) -> AsyncGenerator[dict, None]:
+        """Red de seguridad del botón de descarga.
+
+        Fuerza una generación real de documento (y emite el `tool_result` con el
+        adjunto) en dos situaciones en que el usuario se queda sin botón:
+
+        1. El modelo AFIRMÓ haber generado el documento (ej. "[DOCUMENTO
+           GENERADO] … listo para descargar") pero NO llamó la herramienta.
+        2. El usuario pidió EXPLÍCITAMENTE un Word descargable, el agente NO es
+           jurídico (los jurídicos primero reúnen datos para la tutela) y la
+           respuesta final no es una pregunta de aclaración.
+
+        Best-effort: ante cualquier fallo no rompemos la respuesta ya entregada.
+        """
+        if already_generated or not doc_tool_schemas:
+            return
+        claimed = _claims_generated_document(final_text)
+        explicit = (
+            not agent_is_legal
+            and _explicit_download_request(user_message)
+            and not _looks_like_clarifying_question(final_text)
+        )
+        if not (claimed or explicit):
+            return
+        logger.info(
+            f"[DocCloser] {agent.id} disparando red de seguridad del botón "
+            f"(claimed={claimed}, explicit={explicit}) — forzando generación."
+        )
+        try:
+            force_msgs = list(messages)
+            # Adjuntar el borrador que el modelo ya redactó como texto, para que la
+            # llamada forzada reutilice ese contenido en vez de regenerarlo.
+            if final_text and final_text.strip():
+                force_msgs.append({"role": "assistant", "content": final_text})
+            force_msgs += [{
+                "role": "system",
+                "content": (
+                    "ALERTA DE SISTEMA: afirmaste que el documento estaba listo para "
+                    "descargar, pero NO llamaste la herramienta de generación, así que "
+                    "el usuario NO recibió ningún archivo ni botón de descarga. "
+                    "CORRÍGELO AHORA: llama `generar_documento` (o `generar_tutela` si "
+                    "es una acción de tutela) con TODO el contenido del documento, "
+                    "completo y bien estructurado en secciones. Responde ÚNICAMENTE con "
+                    "la llamada a la herramienta, sin texto adicional."
+                ),
+            }]
+            # Forzar la llamada. Preferimos tool_choice="required" (deja que el
+            # modelo elija documento vs tutela); si el proveedor no lo soporta,
+            # caemos a forzar el universal `generar_documento` por nombre.
+            resp = None
+            for _choice in ("required",
+                            {"type": "function",
+                             "function": {"name": "generar_documento"}}):
+                try:
+                    resp = await self._call_llm(
+                        force_msgs,
+                        tools=doc_tool_schemas,
+                        tool_choice=_choice,
+                        temperature=TOOL_TEMPERATURE,
+                        stream=False,
+                        agent=agent,
+                        retries=2,  # resiliente a blips de conexión transitorios
+                    )
+                    break
+                except Exception as e_choice:
+                    logger.warning(
+                        f"[DocCloser] tool_choice={_choice!r} rechazado ({e_choice}); "
+                        f"probando fallback."
+                    )
+                    resp = None
+            if resp is None:
+                logger.warning(
+                    f"[DocCloser] {agent.id}: la llamada forzada falló en todos los "
+                    f"tool_choice; el usuario se queda sin botón."
+                )
+                return
+            choice = resp.choices[0] if getattr(resp, "choices", None) else None
+            message = getattr(choice, "message", None)
+            tool_calls = getattr(message, "tool_calls", None) or []
+            if not tool_calls:
+                logger.warning(
+                    f"[DocCloser] {agent.id}: el modelo no devolvió tool_call pese a "
+                    f"tool_choice forzado; sin botón."
+                )
+            for tc in tool_calls:
+                name = getattr(getattr(tc, "function", None), "name", "")
+                if name not in _DOC_TOOL_NAMES:
+                    continue
+                try:
+                    args = json.loads(tc.function.arguments or "{}")
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                result, attachment = await self._execute_tool(
+                    name, args, agent.id, user_id=user_id or "",
+                )
+                if attachment:
+                    logger.info(
+                        f"[DocCloser] {agent.id} narró un documento sin llamar la tool; "
+                        f"generación forzada vía {name} OK."
+                    )
+                    yield {
+                        "event": "tool_result",
+                        "data": json.dumps({
+                            "name": name,
+                            "label": name.replace("_", " ").title(),
+                            "preview": result[:400],
+                            "chars": len(result),
+                            "index": 0,
+                            "call_id": f"{name}_closer",
+                            "attachment": attachment,
+                        }),
+                    }
+                    return  # un documento basta
+        except Exception as e:
+            logger.warning(f"[DocCloser] no se pudo forzar generación de documento: {e}")
+            return
 
     # ---- Quality Gate (Reflection Pattern) ----
 

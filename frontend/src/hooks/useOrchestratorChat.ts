@@ -294,9 +294,20 @@ export function useOrchestratorChat({ historyLimit = 20, endpoint = "/api/chat/o
                   status: "done" as const,
                   preview: data.preview,
                   chars: data.chars,
+                  attachment: data.attachment,
                 }
               : t
           ),
+          // Documento .docx generado → acumular en el paso para mostrar el chip
+          // de descarga (dedup por file_id).
+          generatedFiles: data.attachment
+            ? [
+                ...(step.generatedFiles ?? []).filter(
+                  (f) => f.file_id !== data.attachment!.file_id
+                ),
+                data.attachment,
+              ]
+            : step.generatedFiles,
         }));
       });
 

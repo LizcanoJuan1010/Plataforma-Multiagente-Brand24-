@@ -35,6 +35,7 @@ from storage.intelligence_storage import (
     candidate_fiscal_links_get,
     budget_overview, budget_by_sector, budget_history,
     budget_alerts, budget_ranking, budget_entities_search,
+    budget_tree,
 )
 
 
@@ -541,6 +542,11 @@ def register_intelligence_routes(app: FastAPI) -> None:
     @app.get("/api/budget/overview")
     async def budget_overview_endpoint():
         return JSONResponse(await budget_overview())
+
+    @app.get("/api/budget/tree")
+    async def budget_tree_endpoint():
+        """Jerarquía sector→entidad del último snapshot (treemap/sunburst/sankey)."""
+        return JSONResponse(await budget_tree())
 
     @app.get("/api/budget/by-sector")
     async def budget_by_sector_endpoint(sector: str = Query(...)):

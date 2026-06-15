@@ -293,6 +293,17 @@ async def lifespan(app: FastAPI):
     orchestrator = AgentOrchestrator()
     orchestrator.load_agents()
 
+    # Resolver agent_id -> nombre legible para la autoría/portada de los
+    # documentos generados (desacopla core/tools del registro de agentes).
+    try:
+        from core.tools import set_agent_name_resolver
+        def _resolve_agent_name(aid: str) -> str:
+            a = orchestrator.get_agent(aid)
+            return a.name if a else ""
+        set_agent_name_resolver(_resolve_agent_name)
+    except Exception as _e:
+        logger.warning(f"No se pudo inyectar el resolver de nombres de agente: {_e}")
+
     # Inject orchestrator into Telegram handler for bidirectional chat
     tg_set_orchestrator(orchestrator)
 
@@ -5707,6 +5718,23 @@ async def video_generation_status(task_id: str):
 async def video_brief_generations(brief_id: str):
     tasks = get_video_generation_tasks_for_brief(brief_id)
     return JSONResponse(tasks)
+
+
+@app.get("/api/documents/download/{file_id}")
+async def documents_download(file_id: str, user_id: str = Query("default")):
+    """Descarga un .docx generado por un agente. Valida propiedad: el archivo
+    solo se sirve si su metadata.user_id coincide con el user_id de la sesión.
+    Devuelve 404 (no 403) cuando no existe o no pertenece al usuario."""
+    from features.documents.storage import get_generated_path, get_generated_metadata
+    path = get_generated_path(file_id, user_id=user_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Documento no encontrado")
+    meta = get_generated_metadata(file_id) or {}
+    return FileResponse(
+        str(path),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=meta.get("filename", path.name),
+    )
 
 
 @app.get("/api/video/generated/{task_id}/download")

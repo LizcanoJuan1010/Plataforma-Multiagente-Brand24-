@@ -52,6 +52,17 @@ export interface AgentStep {
   status: "pending" | "active" | "completed";
   tools: ToolExecution[];
   response: string;
+  // Documentos .docx generados por el agente durante este paso (descargables).
+  generatedFiles?: GeneratedAttachment[];
+}
+
+export interface GeneratedAttachment {
+  file_id: string;
+  filename: string;
+  title?: string;
+  kind?: string; // "docx" | "tutela"
+  size?: number;
+  download_url: string;
 }
 
 export interface FileAttachment {
@@ -84,6 +95,7 @@ export interface ToolExecution {
   preview: string;
   chars: number;
   call_id?: string;
+  attachment?: GeneratedAttachment;
 }
 
 export interface ToolStartPayload {
@@ -101,6 +113,7 @@ export interface ToolResultPayload {
   chars: number;
   index: number;
   call_id?: string;
+  attachment?: GeneratedAttachment;
 }
 
 export interface AgentMemory {
