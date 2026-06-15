@@ -1570,6 +1570,21 @@ class AgentOrchestrator:
                         continue
                     _seen_calls.add(sig)
 
+                    # Un solo documento por turno de agente: el modelo a veces llama
+                    # generar_documento varias veces (títulos/secciones distintas) y
+                    # el usuario terminaría con varios botones para una sola pieza.
+                    if tool_name in _DOC_TOOL_NAMES and _document_generated:
+                        logger.info(
+                            f"[DocGuard] {agent.id}: ya generó un documento este turno; "
+                            f"omitiendo {tool_name} duplicado."
+                        )
+                        tool_results.append(
+                            f"[{tool_name}]\n[YA_GENERADO] El documento ya fue generado y "
+                            f"entregado al usuario en esta misma respuesta con su botón de "
+                            f"descarga. NO lo generes de nuevo; continúa con tu respuesta final."
+                        )
+                        continue
+
                     tool_label = tool_name.replace("_", " ").title()
                     args_preview = json.dumps(args, ensure_ascii=False)[:120]
                     call_id = tc.get("id") or f"{tool_name}_{round_num}_{i}"

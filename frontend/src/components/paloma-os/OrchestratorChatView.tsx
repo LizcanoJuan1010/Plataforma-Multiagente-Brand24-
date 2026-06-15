@@ -10,6 +10,7 @@ import { useFileUpload } from "@/hooks/useFileUpload";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { PlanProgressBar } from "./PlanProgressBar";
 import { HistoryPanel } from "./HistoryPanel";
+import { GeneratedFileAttachment } from "./GeneratedFileAttachment";
 import { getSSEBaseUrl } from "@/lib/sseUrl";
 import {
   FilePreviewList,
@@ -96,10 +97,12 @@ function AgentPipelineCard({
   step,
   isLast,
   isStreaming,
+  userId,
 }: {
   step: AgentStep;
   isLast: boolean;
   isStreaming: boolean;
+  userId: string;
 }) {
   const [visible, setVisible] = useState(false);
   const showCursor = step.status === "active" && isStreaming;
@@ -183,6 +186,15 @@ function AgentPipelineCard({
                 {showCursor && <TypingCursor />}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Documentos generados (.docx descargables) */}
+        {step.generatedFiles && step.generatedFiles.length > 0 && (
+          <div className="px-4 pb-3 space-y-2">
+            {step.generatedFiles.map((f) => (
+              <GeneratedFileAttachment key={f.file_id} attachment={f} userId={userId} />
+            ))}
           </div>
         )}
 
@@ -574,6 +586,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
                   step={step}
                   isLast={si === steps.length - 1}
                   isStreaming={isCurrentResponse}
+                  userId={userId}
                 />
               ))}
             </div>
@@ -590,6 +603,7 @@ export function OrchestratorChatView({ initialMessage }: OrchestratorChatViewPro
                 step={step}
                 isLast={si === agentSteps.length - 1}
                 isStreaming={true}
+                userId={userId}
               />
             ))}
           </div>
