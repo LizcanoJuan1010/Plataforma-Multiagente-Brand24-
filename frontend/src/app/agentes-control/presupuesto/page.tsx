@@ -38,6 +38,7 @@ export default function PresupuestoControlPage() {
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   const [tab, setTab] = useState<TabId>("mapa");
   const [heroView, setHeroView] = useState<HeroView>("treemap");
@@ -47,12 +48,22 @@ export default function PresupuestoControlPage() {
   const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
+    setLoadError(false);
     try {
       const data = await fetchPgnTree();
-      setTree(data);
-      setUpdatedAt(new Date());
+      if (data?.available) {
+        setTree(data);
+        setUpdatedAt(new Date());
+      } else {
+        // El backend respondió pero sin snapshot: sólo reemplazar si aún no
+        // teníamos datos buenos (no degradar una vista que ya funcionaba).
+        setTree((prev) => (prev?.available ? prev : data));
+      }
     } catch {
-      setTree({ available: false });
+      // Timeout / fallo de red: NO pisar los datos buenos ya cargados; sólo
+      // marcamos error para mostrar un aviso suave (no el mensaje de "no hay snapshot").
+      setLoadError(true);
+      setTree((prev) => prev ?? { available: false });
     } finally {
       setLoading(false);
     }
@@ -100,10 +111,17 @@ export default function PresupuestoControlPage() {
           </div>
           <div className="flex items-center gap-2">
             {updatedAt && (
-              <span className="flex items-center gap-1.5 text-[10px] text-slate-500">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                Actualizado {updatedAt.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
-              </span>
+              loadError && tree?.available ? (
+                <span className="flex items-center gap-1.5 text-[10px] text-amber-400" title="La API no respondió; mostrando la última carga.">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  Sin conexión · última {updatedAt.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 text-[10px] text-slate-500">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  Actualizado {updatedAt.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+              )
             )}
             <button
               onClick={load}
@@ -127,6 +145,8 @@ export default function PresupuestoControlPage() {
           <div className="bg-[#162036] border border-[#1e3054] rounded-2xl p-8 text-center">
             <p className="text-sm text-slate-400">Cargando snapshot del presupuesto nacional…</p>
           </div>
+        ) : loadError && !tree?.available ? (
+          <LoadError onRetry={load} loading={loading} />
         ) : !tree?.available || !totals ? (
           <NoSnapshot scanning={scanning} onScan={scanNow} />
         ) : (
@@ -213,6 +233,31 @@ export default function PresupuestoControlPage() {
 
       {selected && <BudgetEntityModal entity={selected} onClose={() => setSelected(null)} />}
     </>
+  );
+}
+
+function LoadError({ onRetry, loading }: { onRetry: () => void; loading: boolean }) {
+  return (
+    <div className="bg-[#162036] border border-amber-500/30 rounded-2xl p-6">
+      <div className="flex items-start gap-3">
+        <AlertCircle size={20} className="text-amber-400 mt-0.5 shrink-0" />
+        <div>
+          <p className="text-sm font-bold text-white">No se pudo cargar el presupuesto</p>
+          <p className="text-xs text-amber-200/80 mt-1">
+            La API tardó demasiado o no respondió (suele pasar cuando los procesos de inteligencia
+            están en un pico de carga). Los datos del PGN existen — reintenta en unos segundos.
+          </p>
+          <button
+            onClick={onRetry}
+            disabled={loading}
+            className="mt-3 flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-200 hover:text-white text-[11px] font-bold transition-colors disabled:opacity-50"
+          >
+            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+            {loading ? "Reintentando…" : "Reintentar"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

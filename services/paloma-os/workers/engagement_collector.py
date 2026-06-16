@@ -7,7 +7,8 @@ import asyncio
 from datetime import datetime, timezone, timedelta
 
 from logger import get_logger
-from config import CANDIDATE_OFFICIAL_ACCOUNTS, ENGAGEMENT_POLL_INTERVAL
+from config import ENGAGEMENT_POLL_INTERVAL
+from core.monitoring_subjects import get_official_accounts
 
 logger = get_logger("engagement_collector")
 
@@ -60,7 +61,7 @@ async def _collect_all_candidate_engagement():
         return
 
     total = 0
-    for candidate_id, accounts in CANDIDATE_OFFICIAL_ACCOUNTS.items():
+    for candidate_id, accounts in get_official_accounts().items():
         try:
             # Twitter
             if accounts.get("twitter"):

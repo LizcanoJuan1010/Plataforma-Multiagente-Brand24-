@@ -14,7 +14,18 @@ from pathlib import Path
 from calendar import timegm
 
 from config import BASE_DIR, SOCIAL_MEDIA_KEYWORDS
+from core.monitoring_subjects import get_monitor_keywords
 from features.activity_log import create_activity, complete_activity
+
+
+def _active_monitor_keywords() -> list[str]:
+    """Keywords del monitor: derivadas de los sujetos ACTIVOS, con fallback a
+    la lista estática de config si el registro está vacío."""
+    try:
+        kws = get_monitor_keywords()
+        return kws or SOCIAL_MEDIA_KEYWORDS
+    except Exception:
+        return SOCIAL_MEDIA_KEYWORDS
 from core.orchestrator_telemetry import emit_event
 from handlers.social_media_handler import _process_and_store
 from logger import get_logger
@@ -403,9 +414,10 @@ def _save_alert(alert: dict):
         "context": alert.get("type", "general"),
     })
 
-    # Dispatch to Telegram via centralized queue (sync-safe)
-    from features.alert_dispatcher import enqueue_alert
-    enqueue_alert({
+    # Dispatch to Telegram via centralized queue (sync-safe), gated by las
+    # reglas dinámicas de sujeto/severidad (monitoring_alert_rules). La alerta
+    # ya quedó almacenada/SSE arriba; aquí solo se decide el push externo.
+    payload = {
         "title": alert.get("title", ""),
         "message": alert.get("message", "")[:500],
         "severity": alert.get("severity", "info"),
@@ -413,7 +425,16 @@ def _save_alert(alert: dict):
         "timestamp": alert.get("created_at", ""),
         "source_name": alert.get("source_name", ""),
         "source_url": alert.get("source_url", ""),
-    })
+        "entities": alert.get("entities", []),
+    }
+    try:
+        from features.alert_rules import should_dispatch
+        _do = should_dispatch(payload)
+    except Exception:
+        _do = True
+    if _do:
+        from features.alert_dispatcher import enqueue_alert
+        enqueue_alert(payload)
 
 
 def _save_digest(digest: dict):
@@ -440,7 +461,7 @@ async def _collect_rss() -> list[dict]:
     """Recolecta noticias de fuentes RSS colombianas relevantes."""
     items = []
 
-    KEYWORDS = SOCIAL_MEDIA_KEYWORDS
+    KEYWORDS = _active_monitor_keywords()
 
     now_utc = datetime.now(timezone.utc)
     max_age = timedelta(hours=24)
@@ -546,7 +567,7 @@ async def _collect_rss() -> list[dict]:
 
                 # Filter: only if keywords are mentioned
                 combined = f"{title} {summary}".lower()
-                if any(kw.lower() in combined for kw in SOCIAL_MEDIA_KEYWORDS):
+                if any(kw.lower() in combined for kw in _active_monitor_keywords()):
                     items.append({
                         "id": uuid.uuid4().hex[:12],
                         "source": "rss",

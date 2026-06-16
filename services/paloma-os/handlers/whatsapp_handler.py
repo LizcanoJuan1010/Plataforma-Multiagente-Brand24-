@@ -48,6 +48,9 @@ recent_alerts: deque = deque(maxlen=50)
 
 # ---- Crisis Detection ----
 
+# Términos GENÉRICOS de crisis (sin nombres de candidatos hard-codeados). La
+# atribución a un sujeto concreto la hace `detect_entities()` sobre el mismo
+# texto, contra el registro dinámico de sujetos activos.
 CRISIS_KEYWORDS = [
     r"escandalo", r"denuncia", r"fraude", r"corrupcion", r"soborno",
     r"investigacion\s+penal", r"captura", r"detencion", r"fake\s*news",
@@ -55,14 +58,19 @@ CRISIS_KEYWORDS = [
     r"abuso\s+de\s+poder", r"lavado\s+de\s+dinero", r"compra\s+de\s+votos",
     r"amenaza", r"atentado", r"violencia\s+politica", r"hackeo",
     r"filtracion", r"video\s+comprometedor", r"audio\s+filtrado",
-    r"paloma\s+valencia.*escandalo", r"paloma\s+valencia.*denuncia",
 ]
 
+# Fallback estático; en runtime se prefiere el patrón dinámico del loader.
 CRISIS_PATTERN = re.compile("|".join(CRISIS_KEYWORDS), re.IGNORECASE)
 
 
 def crisis_keyword_scan(text: str) -> tuple[bool, list[str]]:
-    matches = CRISIS_PATTERN.findall(text)
+    try:
+        from core.monitoring_subjects import get_crisis_pattern
+        pattern = get_crisis_pattern()
+    except Exception:
+        pattern = CRISIS_PATTERN
+    matches = pattern.findall(text)
     return bool(matches), list(set(matches))
 
 

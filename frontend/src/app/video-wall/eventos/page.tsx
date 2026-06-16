@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, AlertTriangle, Radar } from "lucide-react";
+import { Loader2, AlertTriangle, Radar, RefreshCw } from "lucide-react";
 import { fetchCameras, fetchEvents } from "@/lib/cameraApi";
 import { useCameraStream } from "@/hooks/useCameraStream";
 import { EventFeed } from "@/components/video-wall/EventFeed";
@@ -70,8 +70,16 @@ export default function EventosPage() {
           <Loader2 className="animate-spin mr-2" /> Cargando…
         </div>
       ) : error ? (
-        <div className="flex items-center gap-2 p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400">
-          <AlertTriangle size={18} /> {error}
+        <div className="flex flex-col items-center justify-center gap-3 py-14 px-4 text-center rounded-2xl border border-rose-500/30 bg-rose-500/[0.06]">
+          <AlertTriangle size={36} className="text-rose-400" strokeWidth={1.4} />
+          <p className="text-rose-300 font-semibold">No se pudieron cargar los eventos</p>
+          <p className="text-sm text-slate-400 max-w-md">{error}</p>
+          <button
+            onClick={load}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700 text-slate-200 text-sm font-semibold hover:bg-white/5"
+          >
+            <RefreshCw size={16} /> Reintentar
+          </button>
         </div>
       ) : (
         <EventFeed

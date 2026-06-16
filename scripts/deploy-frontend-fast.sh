@@ -98,7 +98,12 @@ done
 # archivos frescos del bind. Downtime real: ~5s.
 echo ""
 echo "[3/3] Recreando container frontend con bind-mount..."
-docker compose -f "$COMPOSE_PROD" -f "$COMPOSE_FAST" up -d --force-recreate frontend
+# --no-deps: NO esperar a las dependencias (depends_on: paloma-os service_healthy).
+# En el VPS paloma-os queda "unhealthy" de forma crónica por presión de memoria;
+# sin --no-deps, compose recrea el frontend pero se NIEGA a arrancarlo mientras
+# paloma-os no esté healthy, dejándolo en estado "Created" -> nginx 502.
+# El frontend no necesita que paloma-os esté healthy para servir (le pega por HTTP).
+docker compose -f "$COMPOSE_PROD" -f "$COMPOSE_FAST" up -d --no-deps --force-recreate frontend
 
 echo ""
 echo "============================================="

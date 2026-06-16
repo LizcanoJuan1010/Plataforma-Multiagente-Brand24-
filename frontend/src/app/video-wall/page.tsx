@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Plus, Cctv, Cpu, Loader2, AlertTriangle, ListVideo } from "lucide-react";
+import { Plus, Cctv, Cpu, Loader2, AlertTriangle, ListVideo, RefreshCw, VideoOff } from "lucide-react";
 import { fetchCameras, fetchModuleStatus, deleteCamera } from "@/lib/cameraApi";
 import { useCameraStream } from "@/hooks/useCameraStream";
 import { CameraTile } from "@/components/video-wall/CameraTile";
@@ -20,10 +20,16 @@ export default function VideoWallPage() {
 
   const load = useCallback(async () => {
     setError(null);
+    setLoading(true);
+    // El estado del módulo (chips + banner GPU) es decorativo: nunca debe
+    // bloquear el render ni dejar la pantalla cargando si Mongo va lento.
+    fetchModuleStatus()
+      .then(setStatus)
+      .catch(() => setStatus(null));
+    // Las cámaras son el contenido principal: gatean el spinner y el error.
     try {
-      const [cams, st] = await Promise.all([fetchCameras(), fetchModuleStatus()]);
+      const cams = await fetchCameras();
       setCameras(cams);
-      setStatus(st);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error al cargar");
     } finally {
@@ -113,16 +119,28 @@ export default function VideoWallPage() {
           <Loader2 className="animate-spin mr-2" /> Cargando…
         </div>
       ) : error ? (
-        <div className="flex items-center gap-2 p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400">
-          <AlertTriangle size={18} /> {error}
+        <div className="flex flex-col items-center justify-center gap-3 py-16 px-4 text-center rounded-2xl border border-rose-500/30 bg-rose-500/[0.06]">
+          <AlertTriangle size={40} className="text-rose-400" strokeWidth={1.4} />
+          <p className="text-rose-300 font-semibold">No se pudo conectar con el servicio de cámaras</p>
+          <p className="text-sm text-slate-400 max-w-md">{error}</p>
+          <button
+            onClick={load}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700 text-slate-200 text-sm font-semibold hover:bg-white/5"
+          >
+            <RefreshCw size={16} /> Reintentar
+          </button>
         </div>
       ) : cameras.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
-          <Cctv size={44} className="text-slate-600" strokeWidth={1.3} />
-          <p className="text-slate-400">Aún no hay cámaras conectadas.</p>
+        <div className="flex flex-col items-center justify-center gap-3 py-16 px-4 text-center rounded-2xl border border-slate-800 bg-slate-900/40">
+          <VideoOff size={44} className="text-slate-600" strokeWidth={1.3} />
+          <p className="text-base font-semibold text-slate-200">No hay cámaras para visualizar</p>
+          <p className="text-sm text-slate-400 max-w-md">
+            Aún no has registrado ninguna cámara. Conecta la primera para empezar a
+            monitorear y analizar con visión computacional.
+          </p>
           <button
             onClick={() => setShowModal(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold mt-1"
           >
             <Plus size={16} /> Conectar la primera cámara
           </button>

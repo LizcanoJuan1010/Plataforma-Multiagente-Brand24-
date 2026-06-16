@@ -717,4 +717,20 @@ async def ensure_indexes() -> None:
     except Exception:
         pass
 
+    # --- Registro dinámico de sujetos monitoreados ---
+    col = _db["monitoring_subjects"]
+    await col.create_index([("slug", ASCENDING)], unique=True, name="subject_slug_unique")
+    await col.create_index(
+        [("is_active", ASCENDING), ("type", ASCENDING)],
+        name="subject_active_type",
+    )
+    await col.create_index([("is_primary", ASCENDING)], name="subject_primary")
+
+    col = _db["monitoring_objective"]
+    await col.create_index([("_id", ASCENDING)], name="objective_id")
+
+    col = _db["monitoring_alert_rules"]
+    await col.create_index([("id", ASCENDING)], name="alert_rule_id")
+    await col.create_index([("is_active", ASCENDING)], name="alert_rule_active")
+
     print("[MongoDB] Indices verificados (50+ colecciones + text indexes RAG + intelligence)")

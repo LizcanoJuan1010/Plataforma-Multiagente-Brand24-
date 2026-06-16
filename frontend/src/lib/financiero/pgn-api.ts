@@ -14,15 +14,24 @@ import type {
 
 const BACKEND_BASE = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 
-async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${BACKEND_BASE}${path}`, {
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-  });
-  if (!res.ok) {
-    throw new Error(`PGN API ${path} → ${res.status}`);
+async function getJson<T>(path: string, timeoutMs = 15000): Promise<T> {
+  // Timeout con AbortController: si el backend está saturado (workers en pico)
+  // y no responde, abortamos en vez de quedarnos "cargando" indefinidamente.
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BACKEND_BASE}${path}`, {
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      signal: ctrl.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`PGN API ${path} → ${res.status}`);
+    }
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
   }
-  return res.json() as Promise<T>;
 }
 
 export async function fetchPgnOverview(): Promise<PgnOverviewResponse> {

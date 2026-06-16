@@ -37,296 +37,37 @@ from storage.social_media_storage import (
     save_comments_batch, save_sentiment_aggregate_async,
 )
 
-# Reusar crisis detection de WhatsApp
-try:
-    from handlers.whatsapp_handler import CRISIS_PATTERN
-except ImportError:
-    CRISIS_PATTERN = re.compile(
-        r"escandalo|denuncia|fraude|corrupcion|soborno|fake\s*news|"
-        r"noticia\s+falsa|desinformacion|manipulacion|amenaza|hackeo|"
-        r"filtracion|video\s+comprometedor|audio\s+filtrado",
-        re.IGNORECASE,
-    )
-
-# Filtro de relevancia: solo guardar comentarios que mencionan temas de campaña
-_RELEVANCE_TERMS = re.compile(
-    # Candidatos presidenciales 2026
-    r"clara\s*lopez|lopez\s*obregon|esperanza\s*democr|"
-    r"oscar\s*lizcano|lizcano\s*arango|coalicion\s*familia|"
-    r"raul\s*botero|botero\s*jaramillo|romper\s*el\s*sistema|"
-    r"miguel\s*uribe|uribe\s*londono|democrata\s*colombiano|"
-    r"sondra\s*macollins|macollins|abogada\s*de\s*hierro|"
-    r"ivan\s*cepeda|cepeda\s*castro|pacto\s*hist|pacto\s*historico|"
-    r"abelardo|espriella|defensores\s*de\s*la\s*patria|"
-    r"claudia\s*lopez|claudia\s*imparables|"
-    r"paloma|valencia|centro\s*democr|palomavalencia|"
-    r"sergio\s*fajardo|fajardo|dignidad\s*compromiso|"
-    r"roy\s*barreras|barreras\s*montealegre|la\s*fuerza\s*partido|"
-    r"pipe\s*cordoba|felipe\s*cordoba|"
-    # Partidos y movimientos
-    r"uribe|uribis|uribismo|"
-    r"colombia\s*humana|"
-    r"partido\s*conservador|partido\s*liberal|cambio\s*radical|"
-    r"alianza\s*verde|polo\s*democr|"
-    r"coalicion|nueva\s*fuerza|"
-    # Gobierno actual y figuras
-    r"petro|gustavo\s*petro|francia\s*marquez|"
-    # Gobierno e instituciones
-    r"gobierno|president|ministr|congres|senado|camara|"
-    r"registradur|CNE|consejo\s*electoral|procuradur|contralor|fiscal|"
-    # Temas electorales
-    r"campana|candidat|eleccion|elecci|votacion|votar|primera\s*vuelta|"
-    r"segunda\s*vuelta|encuesta|tarjeton|inscripcion|"
-    # Temas de campaña clave
-    r"seguridad|inseguridad|econom|reforma|impuesto|tributari|"
-    r"corrupcion|paz\s*total|narcotrafic|extradicion|"
-    r"EPS|salud|pension|educacion|empleo|desempleo|"
-    r"migracion|venezolan|frontera|"
-    r"miner[io]|fracking|ambiental|glifosato|"
-    # Medios y opinion
-    r"derecha|izquierda|oposicion|oficialismo|"
-    r"fake\s*news|desinformacion|manipulacion",
-    re.IGNORECASE,
+# Detección de entidades, relevancia y crisis son DINÁMICAS: provienen del
+# registro de sujetos monitoreados (core/monitoring_subjects.py), no de
+# constantes hard-codeadas. Semilla en core/monitoring_seed_data.py.
+from core.monitoring_subjects import (
+    get_political_entities,
+    get_candidate_ids,
+    get_candidate_priority,
+    get_candidate_search_terms,
+    get_relevance_pattern,
+    get_crisis_pattern,
+    detect_entities,
 )
 
-# ---- Deteccion de entidades politicas para sentimiento por tema ----
-POLITICAL_ENTITIES = {
-    # ---- Candidatos presidenciales 2026 ----
-    "clara_lopez": {
-        "label": "Clara Eugenia López Obregón",
-        "pattern": re.compile(
-            r"clara\s*lopez|lopez\s*obregon|clara\s*eugenia|esperanza\s*democr",
-            re.IGNORECASE,
-        ),
-    },
-    "oscar_lizcano": {
-        "label": "Óscar Mauricio Lizcano Arango",
-        "pattern": re.compile(
-            r"oscar\s*lizcano|lizcano\s*arango|lizcano\s*president|coalicion\s*familia",
-            re.IGNORECASE,
-        ),
-    },
-    "raul_botero": {
-        "label": "Raúl Santiago Botero Jaramillo",
-        "pattern": re.compile(
-            r"raul\s*botero|botero\s*jaramillo|romper\s*el\s*sistema",
-            re.IGNORECASE,
-        ),
-    },
-    "miguel_uribe": {
-        "label": "Miguel Uribe Londoño",
-        "pattern": re.compile(
-            r"miguel\s*uribe|uribe\s*londono|democrata\s*colombiano",
-            re.IGNORECASE,
-        ),
-    },
-    "sondra_macollins": {
-        "label": "Sondra Macollins Garvin Pinto",
-        "pattern": re.compile(
-            r"sondra\s*macollins|macollins\s*garvin|abogada\s*de\s*hierro|macollins",
-            re.IGNORECASE,
-        ),
-    },
-    "ivan_cepeda": {
-        "label": "Iván Cepeda Castro",
-        "pattern": re.compile(
-            r"ivan\s*cepeda|cepeda\s*candidat|cepeda\s*president|senador\s*cepeda|"
-            r"cepeda\s*castro|cepeda\s*pacto|cepeda\s*izquierda|"
-            r"(?<!\w)cepeda(?!\w)(?!.*(?:lorna|actriz|famosos|casa\s*de))",
-            re.IGNORECASE,
-        ),
-    },
-    "abelardo_espriella": {
-        "label": "Abelardo Gabriel de la Espriella",
-        "pattern": re.compile(
-            r"abelardo\s*espriella|de\s*la\s*espriella|abelardo\s*gabriel|"
-            r"defensores\s*de\s*la\s*patria|espriella\s*president",
-            re.IGNORECASE,
-        ),
-    },
-    "claudia_lopez": {
-        "label": "Claudia Nayibe López Hernández",
-        "pattern": re.compile(
-            r"claudia\s*lopez|lopez\s*hernandez|claudia\s*imparables|"
-            r"claudia\s*nayibe|claudia\s*president",
-            re.IGNORECASE,
-        ),
-    },
-    "paloma_valencia": {
-        "label": "Paloma Susana Valencia Laserna",
-        "pattern": re.compile(
-            r"paloma\s*valencia|valencia\s*laserna|palomavalencia|paloma\s*2026|"
-            r"paloma\s*president",
-            re.IGNORECASE,
-        ),
-    },
-    "sergio_fajardo": {
-        "label": "Sergio Fajardo Valderrama",
-        "pattern": re.compile(
-            r"sergio\s*fajardo|fajardo\s*valderrama|fajardo\s*president|"
-            r"dignidad\s*compromiso",
-            re.IGNORECASE,
-        ),
-    },
-    "roy_barreras": {
-        "label": "Roy Leonardo Barreras Montealegre",
-        "pattern": re.compile(
-            r"roy\s*barreras|barreras\s*montealegre|barreras\s*president|"
-            r"la\s*fuerza\s*partido",
-            re.IGNORECASE,
-        ),
-    },
-    "pipe_cordoba": {
-        "label": "Pipe Córdoba",
-        "pattern": re.compile(
-            r"pipe\s*cordoba|felipe\s*cordoba|cordoba\s*president",
-            re.IGNORECASE,
-        ),
-    },
-    # ---- Partidos y movimientos ----
-    "centro_democratico": {
-        "label": "Centro Democrático",
-        "pattern": re.compile(
-            r"centro\s*democr|uribis|uribismo",
-            re.IGNORECASE,
-        ),
-    },
-    "pacto_historico": {
-        "label": "Pacto Histórico",
-        "pattern": re.compile(
-            r"pacto\s*hist|colombia\s*humana|progresismo|progresista",
-            re.IGNORECASE,
-        ),
-    },
-    # ---- Gobierno actual ----
-    "gustavo_petro": {
-        "label": "Gustavo Petro (Presidente)",
-        "pattern": re.compile(
-            r"petro|gustavo\s*petro|presidente\s*petro|gobierno\s*petro",
-            re.IGNORECASE,
-        ),
-    },
-    # ---- Temas clave ----
-    "seguridad": {
-        "label": "Seguridad",
-        "pattern": re.compile(
-            r"seguridad|inseguridad|homicidio|hurto|robo|narcotrafic|extradicion|"
-            r"policia|ejercito|fuerza\s*publica|crimen",
-            re.IGNORECASE,
-        ),
-    },
-    "economia": {
-        "label": "Economía",
-        "pattern": re.compile(
-            r"econom|impuesto|tributari|inflacion|desempleo|empleo|dolar|"
-            r"reforma\s*tributar|salario|costo\s*de\s*vida|pobreza",
-            re.IGNORECASE,
-        ),
-    },
-    "paz_total": {
-        "label": "Paz Total",
-        "pattern": re.compile(
-            r"paz\s*total|proceso\s*de\s*paz|dialogo|negociacion|guerrilla|ELN|FARC|"
-            r"disidencia|cese\s*al\s*fuego",
-            re.IGNORECASE,
-        ),
-    },
-    "salud_eps": {
-        "label": "Salud / EPS",
-        "pattern": re.compile(
-            r"EPS|salud|reforma\s*salud|hospital|pension|sistema\s*de\s*salud",
-            re.IGNORECASE,
-        ),
-    },
-    "corrupcion": {
-        "label": "Corrupción",
-        "pattern": re.compile(
-            r"corrupcion|corrupto|robar|peculado|soborno|clientelism|mermelada",
-            re.IGNORECASE,
-        ),
-    },
+
+# Proxies para consumidores externos que aún hacen
+# `from handlers.social_media_handler import POLITICAL_ENTITIES` etc.
+# (PEP 562: __getattr__ a nivel módulo). Devuelven valores frescos del loader.
+_DYNAMIC_PROXIES = {
+    "POLITICAL_ENTITIES": get_political_entities,
+    "CANDIDATE_IDS": get_candidate_ids,
+    "CANDIDATE_PRIORITY": get_candidate_priority,
+    "CANDIDATE_SEARCH_TERMS": get_candidate_search_terms,
 }
 
 
-CANDIDATE_IDS = [
-    "clara_lopez", "oscar_lizcano", "raul_botero", "miguel_uribe",
-    "sondra_macollins", "ivan_cepeda", "abelardo_espriella",
-    "claudia_lopez", "paloma_valencia", "sergio_fajardo",
-    "roy_barreras", "pipe_cordoba",
-]
+def __getattr__(name):
+    fn = _DYNAMIC_PROXIES.get(name)
+    if fn is not None:
+        return fn()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-# ---- Candidate Priority & Weighted Extraction ----
-# Priority candidates get 3x search queries; others get 1x
-CANDIDATE_PRIORITY = {
-    "paloma_valencia": 3,
-    "abelardo_espriella": 3,
-    "ivan_cepeda": 3,
-    "pipe_cordoba": 3,
-    "clara_lopez": 1,
-    "oscar_lizcano": 1,
-    "raul_botero": 1,
-    "miguel_uribe": 1,
-    "sondra_macollins": 1,
-    "claudia_lopez": 1,
-    "sergio_fajardo": 1,
-    "roy_barreras": 1,
-}
-
-CANDIDATE_SEARCH_TERMS = {
-    "paloma_valencia": [
-        "Paloma Valencia", "PalomaValencia", "Valencia Laserna",
-        "Paloma presidenta 2026", "ConFirmezaYCorazon",
-        "Paloma Centro Democratico", "senadora Paloma Valencia",
-    ],
-    "abelardo_espriella": [
-        "Abelardo de la Espriella", "de la Espriella presidente",
-        "Espriella candidato", "Defensores de la Patria",
-        "Espriella 2026", "abogado Espriella",
-    ],
-    "ivan_cepeda": [
-        "Ivan Cepeda", "Cepeda Castro", "Cepeda presidente",
-        "Cepeda Pacto Historico", "Cepeda candidato 2026",
-        "senador Cepeda", "Cepeda izquierda",
-    ],
-    "pipe_cordoba": [
-        "Pipe Cordoba", "Carlos Felipe Cordoba", "Cordoba Larrarte",
-        "Felipe Cordoba excontralor", "Pipe Cordoba presidente",
-        "Pipe Cordoba 2026", "Volvamos a Confiar", "VolvamosAConfiar",
-        "@pipecordoba",
-    ],
-    "clara_lopez": [
-        "Clara Lopez Obregon", "Esperanza Democratica", "Clara Lopez presidenta",
-        "Clara Eugenia Lopez", "Clara Lopez 2026", "Clara Lopez candidata",
-    ],
-    "oscar_lizcano": [
-        "Oscar Lizcano", "Coalicion FAMILIA", "Lizcano presidente",
-        "Oscar Lizcano 2026", "Lizcano candidato", "Lizcano Arango",
-    ],
-    "raul_botero": [
-        "Raul Botero", "Romper el sistema", "Botero Jaramillo",
-        "Raul Botero presidente", "Botero candidato 2026",
-    ],
-    "miguel_uribe": [
-        "Miguel Uribe Londono", "Democrata Colombiano", "Miguel Uribe presidente",
-        "Miguel Uribe Turbay", "Uribe Turbay 2026", "Miguel Uribe candidato",
-    ],
-    "sondra_macollins": [
-        "Sondra Macollins", "abogada de hierro", "Macollins presidenta",
-        "Macollins 2026", "Macollins candidata",
-    ],
-    "claudia_lopez": [
-        "Claudia Lopez presidenta", "Claudia imparables", "Claudia Lopez 2026",
-        "ClaudiaLopez", "Claudia Lopez Hernandez", "Claudia candidata",
-    ],
-    "sergio_fajardo": [
-        "Sergio Fajardo", "Dignidad Compromiso", "Fajardo presidente",
-        "Fajardo 2026", "Fajardo Valderrama", "Fajardo candidato",
-    ],
-    "roy_barreras": [
-        "Roy Barreras", "La Fuerza partido", "Roy Barreras presidente",
-        "Barreras 2026", "Barreras Montealegre", "Roy candidato",
-    ],
-}
 
 _keyword_cycle_counter = 0
 
@@ -340,8 +81,8 @@ def _get_weighted_keywords_for_cycle() -> list[str]:
     _keyword_cycle_counter += 1
 
     weighted: list[str] = []
-    for cid, terms in CANDIDATE_SEARCH_TERMS.items():
-        weight = CANDIDATE_PRIORITY.get(cid, 1)
+    for cid, terms in get_candidate_search_terms().items():
+        weight = get_candidate_priority().get(cid, 1)
         if not terms:
             continue
         # Usar TODOS los terminos de busqueda del candidato
@@ -356,20 +97,11 @@ def _get_weighted_keywords_for_cycle() -> list[str]:
         "encuesta Invamer Colombia", "encuesta Datexco Colombia",
     ])
 
-    # Tambien incluir los opportunity keywords del config
-    from config import SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS
-    weighted.extend(SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS)
-
+    # Las keywords de oportunidad ya NO se inyectan desde la lista
+    # hard-codeada de candidatos (config.SOCIAL_MEDIA_OPPORTUNITY_KEYWORDS):
+    # los términos de búsqueda salen dinámicamente de los sujetos ACTIVOS
+    # (get_candidate_search_terms) arriba.
     return weighted
-
-
-def detect_entities(text: str) -> list[str]:
-    """Detecta qué entidades políticas se mencionan en un texto."""
-    return [
-        entity_id
-        for entity_id, entity in POLITICAL_ENTITIES.items()
-        if entity["pattern"].search(text)
-    ]
 
 
 # ---- In-memory state ----
@@ -701,7 +433,7 @@ async def _process_and_store(comment: dict) -> dict | None:
         _save_seen_ids()
 
     # Filtro de relevancia: descartar comentarios que no mencionan temas de campaña
-    if not _RELEVANCE_TERMS.search(text):
+    if not get_relevance_pattern().search(text):
         return None
 
     # Filtro de frescura: descartar contenido > 24h
@@ -780,7 +512,7 @@ async def _process_and_store(comment: dict) -> dict | None:
     comment["entities"] = detect_entities(text)
 
     # Crisis
-    comment["is_crisis"] = bool(CRISIS_PATTERN.search(text))
+    comment["is_crisis"] = bool(get_crisis_pattern().search(text))
     comment.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
 
     # --- Engagement & relevance metrics ---
@@ -1884,7 +1616,7 @@ async def _update_daily_sentiment(new_comments: list[dict]):
 
     # Sentimiento por entidad
     by_entity = {}
-    for entity_id, entity_info in POLITICAL_ENTITIES.items():
+    for entity_id, entity_info in get_political_entities().items():
         entity_comments = [
             c for c in all_today
             if entity_id in c.get("entities", [])
@@ -1971,14 +1703,14 @@ async def _update_daily_sentiment(new_comments: list[dict]):
     # Compute presence scores per candidate
     try:
         from features.presence_score import compute_and_store_presence_scores
-        await compute_and_store_presence_scores(all_today, CANDIDATE_IDS)
+        await compute_and_store_presence_scores(all_today, get_candidate_ids())
     except Exception as e:
         logger.error(f"[Social] Error computing presence scores: {e}")
 
     # Compute influencer scores per candidate
     try:
         from features.influencer_score import compute_and_store_influencer_scores
-        influencer_results = await compute_and_store_influencer_scores(all_today, CANDIDATE_IDS)
+        influencer_results = await compute_and_store_influencer_scores(all_today, get_candidate_ids())
         general["top_influencers_scored"] = []
         for cid, inf_list in influencer_results.items():
             for inf in inf_list[:5]:

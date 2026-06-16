@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -361,26 +362,47 @@ def _aggregate_overview(rows: list[dict], observed_date: str) -> dict:
     }
 
 
+# Caché en memoria del árbol agregado. El snapshot del PGN sólo cambia una vez
+# al día, así que recomputarlo (scan de ~557 docs + agregación) en cada carga de
+# página y en cada auto-refresh es desperdicio y, bajo carga de los workers, puede
+# hacer timeout. Cacheamos el último resultado BUENO y, si una recomputación falla
+# o get_db() está caído, servimos el cacheado (stale) en vez de "no hay snapshot".
+_TREE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_TREE_TTL_SECONDS = 300  # 5 min
+
+
 async def budget_tree() -> dict:
-    """Jerarquía sector→entidad del último snapshot.
+    """Jerarquía sector→entidad del último snapshot (con caché TTL + fallback stale).
 
     Devuelve el mismo agregado que budget_overview() pero con la lista de
     entidades anidada dentro de cada sector (sectors[].children). Pensado para
     alimentar treemap / sunburst / sankey en una sola llamada.
     """
-    db = get_db()
-    if db is None:
-        return _budget_tree_json()
+    now = time.time()
+    cached = _TREE_CACHE["data"]
+    # 1) Caché fresca → devuelve sin tocar Mongo (rápido y resiliente bajo carga).
+    if cached is not None and (now - _TREE_CACHE["ts"]) < _TREE_TTL_SECONDS:
+        return cached
+    # 2) Recomputar; ante cualquier problema, servir lo último bueno (stale) si existe.
     try:
+        db = get_db()
+        if db is None:
+            return cached if cached is not None else _budget_tree_json()
         latest = await db["presupuesto_ejecucion"].find_one(sort=[("observed_date", -1)])
         if not latest:
-            return {"available": False}
+            return cached if cached is not None else {"available": False}
         observed_date = latest["observed_date"]
         cursor = db["presupuesto_ejecucion"].find({"observed_date": observed_date}, {"_id": 0})
         rows = [r async for r in cursor]
-        return _aggregate_tree(rows, observed_date)
+        result = _aggregate_tree(rows, observed_date)
+        if result.get("available"):
+            _TREE_CACHE["data"] = result
+            _TREE_CACHE["ts"] = now
+        elif cached is not None:
+            return cached  # no devolver available:false si tenemos algo bueno
+        return result
     except Exception:
-        return _budget_tree_json()
+        return cached if cached is not None else _budget_tree_json()
 
 
 def _budget_tree_json() -> dict:

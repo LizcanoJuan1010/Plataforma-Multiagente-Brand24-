@@ -143,12 +143,20 @@ async def create_alert(
         "category": category,
     })
 
-    # Dispatch to notification channels (fire-and-forget)
+    # Dispatch to notification channels (fire-and-forget), gated by las reglas
+    # dinámicas de sujeto/severidad. La alerta SIEMPRE se almacena arriba; aquí
+    # solo se decide si se empuja a Telegram/canales externos.
     try:
-        from features.notifications import dispatch_alert
-        asyncio.create_task(dispatch_alert(alert))
+        from features.alert_rules import should_dispatch
+        _do_dispatch = should_dispatch(alert)
     except Exception:
-        pass  # Never block alert creation
+        _do_dispatch = True  # fail-open: nunca bloquear por error de reglas
+    if _do_dispatch:
+        try:
+            from features.notifications import dispatch_alert
+            asyncio.create_task(dispatch_alert(alert))
+        except Exception:
+            pass  # Never block alert creation
 
     return alert
 

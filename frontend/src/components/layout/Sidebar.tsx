@@ -33,6 +33,7 @@ import {
   Video,
   CalendarCheck,
   Radar,
+  Cpu,
   Sparkles,
   Database,
   Globe,
@@ -177,7 +178,6 @@ const NAV_CONFIG: NavSection[] = [
     items: [
       { href: "/financiero", icon: DollarSign, label: "Control Financiero" },
       { href: "/financiero/plan-compras", icon: Receipt, label: "Plan de Compras" },
-      { href: "/agentes-control/presupuesto", icon: Landmark, label: "Presupuesto Nación" },
     ],
   },
   {
@@ -187,6 +187,7 @@ const NAV_CONFIG: NavSection[] = [
       { href: "/video-wall", icon: Eye, label: "Video Wall" },
       { href: "/video-wall/camaras", icon: Video, label: "Cámaras" },
       { href: "/video-wall/eventos", icon: Radar, label: "Eventos" },
+      { href: "/video-wall/modelos", icon: Cpu, label: "Modelos IA" },
     ],
   },
   {

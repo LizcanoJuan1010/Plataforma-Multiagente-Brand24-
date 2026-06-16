@@ -14,14 +14,14 @@ from logger import get_logger
 
 logger = get_logger("scheduler")
 
-# ---- Election Date ----
-# Fuente unica: config.ELECTION_DATE (env var ELECTION_DATE, formato YYYY-MM-DD
-# o ISO-8601 completo). Default "2026-05-31" si no esta definido.
-def _parse_election_date() -> datetime:
-    from config import ELECTION_DATE as _RAW
-    raw = (_RAW or "2026-05-31").strip()
+# ---- Fecha objetivo / evento configurable ----
+# Fuente primaria: monitoring_objective (editable desde la UI; target_date +
+# is_active). Fallback: config.ELECTION_DATE (env var, YYYY-MM-DD o ISO-8601).
+def _parse_date_str(raw: str) -> datetime | None:
+    raw = (raw or "").strip()
+    if not raw:
+        return None
     try:
-        # Acepta "YYYY-MM-DD" o ISO-8601 completo
         if "T" in raw:
             dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
         else:
@@ -30,24 +30,58 @@ def _parse_election_date() -> datetime:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt
     except ValueError:
+        return None
+
+
+def _config_election_date() -> datetime:
+    from config import ELECTION_DATE as _RAW
+    dt = _parse_date_str(_RAW or "2026-05-31")
+    if dt is None:
         logger.error(
-            f"ELECTION_DATE invalido '{raw}' — usando fallback 2026-05-31. "
-            "Formato esperado: YYYY-MM-DD o ISO-8601 con timezone."
+            f"ELECTION_DATE invalido '{_RAW}' — usando fallback 2026-05-31."
         )
         return datetime(2026, 5, 31, tzinfo=timezone.utc)
+    return dt
 
 
-ELECTION_DATE = _parse_election_date()
+def _get_objective_sync() -> dict | None:
+    """Lee el objetivo configurable (monitoring_objective) del JSON-caché, sync."""
+    try:
+        from core.monitoring_subjects import OBJECTIVE_PATH
+        if OBJECTIVE_PATH.exists():
+            with open(OBJECTIVE_PATH, "r", encoding="utf-8") as f:
+                obj = json.load(f)
+            if isinstance(obj, dict):
+                return obj
+    except Exception:
+        pass
+    return None
+
+
+def _active_target_date() -> datetime:
+    obj = _get_objective_sync()
+    if obj:
+        dt = _parse_date_str(obj.get("target_date", ""))
+        if dt is not None:
+            return dt
+    return _config_election_date()
+
+
+# Fallback module-global (compat con imports existentes de ELECTION_DATE).
+ELECTION_DATE = _config_election_date()
 
 
 def days_to_election() -> int:
-    return max(0, (ELECTION_DATE - datetime.now(timezone.utc)).days)
+    return max(0, (_active_target_date() - datetime.now(timezone.utc)).days)
 
 
 def get_calendar_info() -> dict:
-    """Retorna info del calendario electoral para briefs y reportes."""
-    days_left = days_to_election()
+    """Retorna info del calendario/evento para briefs, reportes y dashboard.
+    `objective_active=False` => el contador debe ocultarse en la UI."""
+    obj = _get_objective_sync()
+    target = _active_target_date()
     now = datetime.now(timezone.utc)
+    days_left = max(0, (target - now).days)
     if days_left > 180:
         phase = "Pre-campana"
     elif days_left > 90:
@@ -59,10 +93,13 @@ def get_calendar_info() -> dict:
     else:
         phase = "Post-eleccion"
     return {
-        "election_date": ELECTION_DATE.isoformat(),
+        "election_date": target.isoformat(),
+        "target_date": target.isoformat(),
         "days_to_election": days_left,
         "current_phase": phase,
         "today": now.strftime("%Y-%m-%d"),
+        "objective_active": True if obj is None else bool(obj.get("is_active", True)),
+        "objective_name": (obj.get("name") if obj else None) or "Elección",
     }
 
 

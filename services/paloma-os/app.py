@@ -51,7 +51,6 @@ from handlers.social_media_handler import (
     social_media_subscribers, pending_response_subscribers,
     recent_social_items, handle_approve, handle_reject,
     extract_word_frequencies, extract_hashtag_frequencies,
-    CANDIDATE_IDS as SM_CANDIDATE_IDS,
 )
 from storage.social_media_storage import (
     get_comments as sm_get_comments, get_pending_responses,
@@ -282,6 +281,15 @@ async def lifespan(app: FastAPI):
         await ensure_camera_indexes(_get_db())
     except Exception as _e:
         print(f"[Startup] ensure_camera_indexes fallo (no critico): {_e}")
+
+    # Registro dinámico de sujetos monitoreados: siembra/reconcilia Mongo ⇄ JSON.
+    # Idempotente y no crítico (si falla, el loader usa los defaults de seed_data).
+    try:
+        from storage.monitoring_subjects_storage import seed_if_empty as _seed_subjects
+        _res = await _seed_subjects()
+        print(f"[Startup] monitoring_subjects: {_res}")
+    except Exception as _e:
+        print(f"[Startup] seed monitoring_subjects fallo (no critico): {_e}")
 
     # Rotar activity logs viejos y limpiar .tmp huerfanos
     try:
@@ -547,6 +555,10 @@ app.include_router(financiero_router, prefix="/api/financiero", tags=["Financier
 # ---- Camera Vision / Video Wall (vigilancia) ----
 from features.camera_vision.router import router as camera_router
 app.include_router(camera_router, prefix="/api/camera", tags=["VideoWall"])
+
+# ---- Registro dinámico de sujetos monitoreados (CRUD subjects/objective/rules) ----
+from features.monitoring.router import router as monitoring_router
+app.include_router(monitoring_router)
 
 # ---- Inteligencia avanzada (Fases 1-3): facets, drill-down, watchlists,
 # saved searches, fiscal-footprint, presupuesto nacional ----
@@ -2912,6 +2924,7 @@ async def social_comments(
     source_type: str = Query("all"),
     news_source: str = Query("all"),
     candidate: str = Query("all"),
+    subject: str | None = Query(None, description="alias de 'candidate'"),
     limit: int = Query(500, ge=1, le=5000),
     offset: int = Query(0, ge=0, le=100000),
     sort_by: str = Query("relevance"),
@@ -2924,6 +2937,7 @@ async def social_comments(
     `date` (YYYY-MM-DD) restringe a un día específico (drilldown desde charts);
     se aplica como filtro post-fetch sobre el campo `timestamp` o `created_at`.
     """
+    candidate = subject or candidate
     comments = await sm_get_comments_async(
         days=days, platform=platform, sentiment=sentiment,
         source_type=source_type, news_source=news_source,
@@ -2965,11 +2979,13 @@ async def social_stats(
     source_type: str = Query("all"),
     news_source: str = Query("all"),
     candidate: str = Query("all"),
+    subject: str | None = Query(None, description="alias de 'candidate'"),
 ):
     """Estadisticas agregadas del universo de comments en la ventana dada.
     Usa count_documents + aggregate — sin cargar documentos. Este endpoint
     alimenta las stat cards del dashboard con los totales REALES (no el
     conteo del array truncado)."""
+    candidate = subject or candidate
     stats = await sm_get_comments_stats_async(
         days=days, platform=platform, source_type=source_type,
         news_source=news_source, candidate=candidate,
@@ -2983,14 +2999,10 @@ async def social_stats_by_candidate(days: int = Query(7, ge=1, le=365)):
     Una query con $unwind + $group sobre entities → devuelve un row por candidato
     con total, sentimientos, reach acumulado, engagement acumulado y top platform."""
     rows = await sm_get_stats_by_candidate_async(days=days)
-    labels = {
-        "clara_lopez": "Clara López", "oscar_lizcano": "Óscar Lizcano",
-        "raul_botero": "Raúl Botero", "miguel_uribe": "Miguel Uribe",
-        "sondra_macollins": "Sondra Macollins", "ivan_cepeda": "Iván Cepeda",
-        "abelardo_espriella": "Abelardo de la Espriella", "claudia_lopez": "Claudia López",
-        "paloma_valencia": "Paloma Valencia", "sergio_fajardo": "Sergio Fajardo",
-        "roy_barreras": "Roy Barreras", "pipe_cordoba": "Pipe Córdoba",
-    }
+    # Labels dinámicos desde el registro de sujetos (incluye inactivos para que
+    # los datos históricos sigan mostrando un nombre legible).
+    from core.monitoring_subjects import get_subjects
+    labels = {s["slug"]: s.get("label", s["slug"]) for s in get_subjects(active_only=False)}
     for r in rows:
         r["label"] = labels.get(r["candidate_id"], r["candidate_id"].replace("_", " ").title())
     return JSONResponse({
@@ -6225,13 +6237,15 @@ async def _collect_alerts(
 async def api_get_alerts(
     limit: int = Query(200, ge=1, le=50000),
     offset: int = Query(0, ge=0, le=100000),
-    candidate: str = Query("all", description="slug de candidato o 'all'"),
+    candidate: str = Query("all", description="slug de sujeto o 'all' (alias: subject)"),
+    subject: str | None = Query(None, description="alias de 'candidate' (nomenclatura nueva)"),
     category: str = Query("all", description="system|legal|fiscal|monitor|all"),
     severity_min: int = Query(1, ge=1, le=5),
     days: int = Query(30, ge=1, le=365, description="ventana de tiempo"),
     unread_only: bool = Query(False),
 ):
     """Alertas unificadas (system+legal+fiscal+monitor). Ver _collect_alerts."""
+    candidate = subject or candidate  # `subject` tiene prioridad si se envía
     payload = await _collect_alerts(
         limit=limit, offset=offset, candidate=candidate, category=category,
         severity_min=severity_min, days=days, unread_only=unread_only,

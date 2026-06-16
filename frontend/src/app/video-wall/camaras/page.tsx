@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2, Loader2, AlertTriangle, Wifi, WifiOff, Camera as CameraIcon } from "lucide-react";
+import { Plus, Trash2, Loader2, AlertTriangle, Wifi, WifiOff, Camera as CameraIcon, RefreshCw } from "lucide-react";
 import { fetchCameras, deleteCamera } from "@/lib/cameraApi";
 import { ConnectCameraModal } from "@/components/video-wall/ConnectCameraModal";
 import type { Camera } from "@/types/camera";
@@ -57,13 +57,28 @@ export default function CamarasPage() {
           <Loader2 className="animate-spin mr-2" /> Cargando…
         </div>
       ) : error ? (
-        <div className="flex items-center gap-2 p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-400">
-          <AlertTriangle size={18} /> {error}
+        <div className="flex flex-col items-center justify-center gap-3 py-14 px-4 text-center rounded-2xl border border-rose-500/30 bg-rose-500/[0.06]">
+          <AlertTriangle size={36} className="text-rose-400" strokeWidth={1.4} />
+          <p className="text-rose-300 font-semibold">No se pudo cargar el listado</p>
+          <p className="text-sm text-slate-400 max-w-md">{error}</p>
+          <button
+            onClick={load}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700 text-slate-200 text-sm font-semibold hover:bg-white/5"
+          >
+            <RefreshCw size={16} /> Reintentar
+          </button>
         </div>
       ) : cameras.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+        <div className="flex flex-col items-center justify-center gap-3 py-16 px-4 text-center rounded-2xl border border-slate-800 bg-slate-900/40">
           <CameraIcon size={42} className="text-slate-600" strokeWidth={1.3} />
-          <p className="text-slate-400">No hay cámaras registradas.</p>
+          <p className="text-base font-semibold text-slate-200">No hay cámaras registradas</p>
+          <p className="text-sm text-slate-400 max-w-md">Conecta una cámara para verla en el Video Wall.</p>
+          <button
+            onClick={() => setShowModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold mt-1"
+          >
+            <Plus size={16} /> Conectar cámara
+          </button>
         </div>
       ) : (
         <div className="rounded-xl border border-slate-800 bg-slate-900/50 divide-y divide-slate-800 overflow-hidden">

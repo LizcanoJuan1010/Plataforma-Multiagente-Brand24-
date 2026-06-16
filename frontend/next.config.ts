@@ -22,6 +22,21 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  // --- Optimizaciones de build/bundle (VPS pipe-ia.com con poca RAM) ---
+  // 1) Tree-shaking agresivo de barrels pesados: reduce memoria de build Y
+  //    tamaño de bundle. Crítico aquí: lucide-react tiene 404 imports y recharts 25.
+  experimental: {
+    optimizePackageImports: ["recharts", "lucide-react", "framer-motion", "react-markdown"],
+  },
+  // 2) Sin source maps de navegador en prod (no se sirven al usuario igualmente).
+  productionBrowserSourceMaps: false,
+  // 3) Sin source maps de SERVIDOR en el build de prod: es el paso que más
+  //    memoria/tiempo consume y la causa principal de los OOM al construir en
+  //    este VPS. (Verificado: `next build` usa webpack, no Turbopack.)
+  webpack: (config, { dev }) => {
+    if (!dev) config.devtool = false;
+    return config;
+  },
   images: {
     unoptimized: isCapacitorBuild,
     formats: ["image/webp", "image/avif"],
