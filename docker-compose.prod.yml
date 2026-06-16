@@ -25,9 +25,9 @@ services:
     image: mongo:7
     restart: unless-stopped
     # cache 0.75GB (antes 0.5GB) — host dedicado, mas cache = queries rapidas.
-    # === RESIZE DROPLET >=8GB: comenta la `command` activa y descomenta la `# <-- 8GB` ===
-    command: mongod --wiredTigerCacheSizeGB 0.75 --bind_ip_all
-    # command: mongod --wiredTigerCacheSizeGB 1.5 --bind_ip_all   # <-- 8GB
+    # === RESIZE DROPLET >=8GB aplicado (2026-06) ===
+    # command: mongod --wiredTigerCacheSizeGB 0.75 --bind_ip_all
+    command: mongod --wiredTigerCacheSizeGB 1.5 --bind_ip_all   # <-- 8GB
     logging:
       driver: "json-file"
       options:
@@ -46,8 +46,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1024M
-          # memory: 2048M   # <-- RESIZE >=8GB: comenta 1024M y usa esta
+          # memory: 1024M
+          memory: 2048M   # <-- RESIZE >=8GB aplicado
         reservations:
           memory: 512M
 
@@ -150,8 +150,8 @@ services:
           # cuando paloma-os + mongo + otros saturaban la RAM. Con 2.5GB el
           # container OOM-saldra antes que el host, y el supervisor lo recupera.
           # Uso típico actual: ~1.6GB → 900MB de margen es suficiente.
-          memory: 2560M
-          # memory: 4096M   # <-- RESIZE >=8GB: comenta 2560M y usa esta
+          # memory: 2560M
+          memory: 4096M   # <-- RESIZE >=8GB aplicado
         reservations:
           memory: 1536M
 
