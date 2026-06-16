@@ -7,6 +7,17 @@
 #
 # Con 2GB RAM + 2GB swap, los limites de memoria estan ajustados para caber.
 # Con 4GB RAM, puedes duplicar los limites de paloma-os y frontend.
+#
+# ============================================================================
+# TRAS RESIZE DEL DROPLET A >=8GB RAM (para que el dashboard cargue rapido):
+#   1) Edita las 3 lineas marcadas "<-- RESIZE >=8GB" / "<-- 8GB" abajo
+#      (comenta la activa, descomenta la nueva):
+#        - mongodb.command  -> wiredTigerCacheSizeGB 1.5
+#        - mongodb.memory   -> 2048M
+#        - paloma-os.memory -> 4096M
+#   2) Aplica:  docker compose -f docker-compose.prod.yml up -d
+#   NO lo apliques antes del resize: los limites actuales protegen el host de 4GB.
+# ============================================================================
 
 services:
   # ---- MongoDB ----
@@ -14,7 +25,9 @@ services:
     image: mongo:7
     restart: unless-stopped
     # cache 0.75GB (antes 0.5GB) — host dedicado, mas cache = queries rapidas.
+    # === RESIZE DROPLET >=8GB: comenta la `command` activa y descomenta la `# <-- 8GB` ===
     command: mongod --wiredTigerCacheSizeGB 0.75 --bind_ip_all
+    # command: mongod --wiredTigerCacheSizeGB 1.5 --bind_ip_all   # <-- 8GB
     logging:
       driver: "json-file"
       options:
@@ -34,6 +47,7 @@ services:
       resources:
         limits:
           memory: 1024M
+          # memory: 2048M   # <-- RESIZE >=8GB: comenta 1024M y usa esta
         reservations:
           memory: 512M
 
@@ -137,6 +151,7 @@ services:
           # container OOM-saldra antes que el host, y el supervisor lo recupera.
           # Uso típico actual: ~1.6GB → 900MB de margen es suficiente.
           memory: 2560M
+          # memory: 4096M   # <-- RESIZE >=8GB: comenta 2560M y usa esta
         reservations:
           memory: 1536M
 
