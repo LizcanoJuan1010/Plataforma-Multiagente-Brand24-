@@ -75,9 +75,19 @@ async def connect_db() -> None:
         try:
             client = AsyncIOMotorClient(
                 MONGODB_URI,
-                maxPoolSize=10,
+                maxPoolSize=25,
                 minPoolSize=2,
                 serverSelectionTimeoutMS=5000,
+                # Resiliencia anti-saturación del pool (causa de los cuelgues del
+                # dashboard): si un request HTTP hace timeout y aborta, su query
+                # seguía corriendo en el server acaparando una conexión hasta
+                # agotar el pool. socketTimeoutMS mata la operación colgada y
+                # libera la conexión; waitQueueTimeoutMS hace que un request falle
+                # rápido (y muestre error) en vez de colgarse si el pool está lleno.
+                socketTimeoutMS=20000,
+                connectTimeoutMS=8000,
+                waitQueueTimeoutMS=8000,
+                retryReads=True,
                 io_loop=loop,
             )
             _clients[key] = (weakref.ref(loop), client)

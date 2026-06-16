@@ -32,7 +32,7 @@ interface Props {
 }
 
 export function ExecutiveSummary({ data, primary, onOpenAlerts, onOpenMentions }: Props) {
-  const { sentiment, overview, universeStats, mentionsReach, allAlerts, presenceHistory } = data;
+  const { sentiment, overview, universeStats, mentionsReach, allAlerts, presenceHistory, loading } = data;
 
   const subjectAlerts = useMemo(() => alertsForSubject(allAlerts || [], primary), [allAlerts, primary]);
   const unread = subjectAlerts.filter((a: any) => !a.read).length;
@@ -57,16 +57,19 @@ export function ExecutiveSummary({ data, primary, onOpenAlerts, onOpenMentions }
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
       <KpiCard
+        loading={loading}
         label="Sentimiento" accent="#10b981" icon={<TrendingUp size={14} />}
         value={`${posPct}%`} delta={overview?.positive_change_pct}
         hint={<span><span className="text-emerald-500 font-bold">{posPct}% pos</span> · <span className="text-red-400 font-bold">{negPct}% neg</span></span>}
       />
       <KpiCard
+        loading={loading}
         label="Tendencia" accent="#4A7AE5" icon={<Activity size={14} />}
         value={trendPct > 0 ? "↗" : trendPct < 0 ? "↘" : "→"} delta={trendPct}
         spark={mentionsSpark} hint="vs periodo anterior"
       />
       <KpiCard
+        loading={loading}
         label="Menciones" accent="#7C3AED" icon={<MessageCircle size={14} />}
         value={fmt(total)} delta={overview?.mentions_change_pct}
         spark={reachSpark} onClick={onOpenMentions} hint="ver desglose →"
@@ -82,6 +85,7 @@ export function ExecutiveSummary({ data, primary, onOpenAlerts, onOpenMentions }
         hint={`${critAlerts} críticas · ${crisis} crisis`}
       />
       <KpiCard
+        loading={loading}
         label="Interés / Presencia" accent="#F2C94C" icon={<Sparkles size={14} />}
         value={Math.round(presence)} delta={overview?.reach_change_pct}
         hint="presence score 0-100"

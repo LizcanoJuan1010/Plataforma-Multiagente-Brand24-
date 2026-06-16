@@ -13,6 +13,7 @@ from pathlib import Path
 from config import SOCIAL_MEDIA_DATA_DIR, SOCIAL_MEDIA_HUMAN_APPROVAL
 from db import get_db
 from storage._mongo_helpers import mongo_fire_and_forget
+from core.ttl_cache import async_ttl_cache
 
 
 # ---- Helpers ----
@@ -341,6 +342,7 @@ async def get_comments_async(
     return results[:fallback_limit] if limit > 0 else results
 
 
+@async_ttl_cache(ttl=90.0)
 async def get_stats_by_candidate_async(days: int = 7) -> list[dict]:
     """Stats agregados por candidato para la tabla comparativa del dashboard.
     Una sola query con $facet / $group por entity. Devuelve array con
@@ -403,6 +405,7 @@ async def get_stats_by_candidate_async(days: int = 7) -> list[dict]:
     return result
 
 
+@async_ttl_cache(ttl=90.0)
 async def get_comments_stats_async(
     days: int = 1,
     hours: int = 0,

@@ -12,9 +12,10 @@ interface Props {
   hint?: ReactNode;
   spark?: number[];
   onClick?: () => void;
+  loading?: boolean;
 }
 
-export function KpiCard({ label, value, delta, icon, accent = "#4A7AE5", hint, spark, onClick }: Props) {
+export function KpiCard({ label, value, delta, icon, accent = "#4A7AE5", hint, spark, onClick, loading }: Props) {
   const Tag: any = onClick ? "button" : "div";
   return (
     <Tag
@@ -31,6 +32,9 @@ export function KpiCard({ label, value, delta, icon, accent = "#4A7AE5", hint, s
           </span>
         )}
       </div>
+      {loading ? (
+        <div className="h-7 w-20 rounded bg-slate-100 dark:bg-white/5 animate-pulse" />
+      ) : (
       <div className="flex items-end gap-2">
         <h3 className="text-2xl font-black tracking-tighter text-slate-900 dark:text-white leading-none">{value}</h3>
         {typeof delta === "number" && delta !== 0 && (
@@ -40,8 +44,9 @@ export function KpiCard({ label, value, delta, icon, accent = "#4A7AE5", hint, s
           </span>
         )}
       </div>
-      {spark && spark.length > 1 && <Sparkline data={spark} color={accent} />}
-      {hint && <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">{hint}</div>}
+      )}
+      {!loading && spark && spark.length > 1 && <Sparkline data={spark} color={accent} />}
+      {!loading && hint && <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">{hint}</div>}
     </Tag>
   );
 }

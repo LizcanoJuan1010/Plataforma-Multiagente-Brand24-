@@ -16,15 +16,27 @@ interface Params {
   comparableSlugs: string[]; // para filtrar la tabla comparativa a personas
 }
 
-async function getJson(path: string): Promise<any> {
-  const r = await apiFetch(path);
-  return r.json();
+/** fetch con timeout duro: en un backend lento, nunca colgar > `ms`. */
+async function getJson(path: string, ms = 22000): Promise<any> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await apiFetch(path, { signal: ctrl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
- * Hook central del Command Center. Reemplaza los ~6 useEffect dispersos del
- * dashboard viejo, usa `apiFetch` (auth + Capacitor), conserva Promise.allSettled
- * + retry/backoff, y se reencauza al SUJETO PRINCIPAL (param `subject`/`candidate`).
+ * Hook central del Command Center. Reencauzado al SUJETO PRINCIPAL.
+ *
+ * Principios (para que NO se sienta "pegado" en un backend lento):
+ *  - Al cambiar de sujeto/rango se LIMPIA la data vieja => skeletons, nunca stale.
+ *  - Timeout duro por request (no cuelga indefinidamente).
+ *  - Fan-out reducido y alertas con query liviana (no 50k docs).
+ *  - `loading` por sección refleja el estado real.
  */
 export function useCommandCenterData({ subjectSlug, days, platform, tick, comparableSlugs }: Params) {
   const candidate = subjectSlug || "all";
@@ -44,84 +56,106 @@ export function useCommandCenterData({ subjectSlug, days, platform, tick, compar
   const [influencerTotal, setInfluencerTotal] = useState(0);
   const [allAlerts, setAllAlerts] = useState<any[]>([]);
   const [globalAlertStats, setGlobalAlertStats] = useState<{ total: number; unread: number } | null>(null);
-  const [loading, setLoading] = useState(true);
+
+  const [loading, setLoading] = useState(true);     // bloque principal (stats/overview)
+  const [error, setError] = useState(false);        // falló el core (timeout/backend)
   const [lastRefresh, setLastRefresh] = useState<Date>(() => new Date());
+  const [manualTick, setManualTick] = useState(0);
 
-  const retryRef = useRef(0);
-  const [retryTick, setRetryTick] = useState(0);
-
-  // Reset de paginación de influencers al cambiar sujeto/rango.
+  // Reset de paginación al cambiar sujeto/rango.
   useEffect(() => { setInfluencerPage(1); }, [candidate, days]);
 
-  // ---- Alertas ----
+  // ---- Alertas: query LIVIANA (no 50k). Counts globales aparte. ----
   useEffect(() => {
-    getJson("/api/alerts?limit=50000&days=365")
-      .then((data) => setAllAlerts(Array.isArray(data) ? data : (data?.items || [])))
-      .catch(() => {});
-    getJson("/api/alerts/stats?days=365")
-      .then((s) => setGlobalAlertStats({ total: Number(s?.total || 0), unread: Number(s?.unread || 0) }))
-      .catch(() => {});
-  }, [tick]);
+    getJson("/api/alerts?limit=300&days=30").then((data) => {
+      setAllAlerts(Array.isArray(data) ? data : (data?.items || []));
+    }).catch(() => {});
+    getJson("/api/alerts/stats?days=30").then((s) => {
+      setGlobalAlertStats({ total: Number(s?.total || 0), unread: Number(s?.unread || 0) });
+    }).catch(() => {});
+  }, [tick, manualTick]);
 
-  // ---- Stats del universo + comparativa + comments ----
+  // ---- CORE en 2 OLAS (clave en backend lento/CPU-bound): primero los KPIs
+  //      críticos (stats+overview) para que aparezcan rápido; luego el resto.
+  //      Reduce la concurrencia pico (menos agregaciones simultáneas compitiendo
+  //      por CPU => cada una responde más rápido). Se LIMPIA al cambiar sujeto. ----
   useEffect(() => {
-    const sp = new URLSearchParams({ days: String(days) });
-    if (candidate !== "all") sp.set("subject", candidate);
-    getJson(`/api/social/stats?${sp}`).then(setUniverseStats).catch(() => {});
+    let cancelled = false;
+    setLoading(true);
+    setError(false);
+    // limpiar data vieja => la UI muestra skeletons, nunca números "pegados"
+    setUniverseStats(null);
+    setOverview(null);
+    setMentionsReach([]);
+    setWordCloud([]);
+    setHashtags([]);
+    setPresenceHistory([]);
+    setTopMentions([]);
+    setComments([]);
 
+    const subjQ = candidate !== "all" ? `&subject=${candidate}` : "";
+    const candQ = `&candidate=${candidate}`;
+
+    (async () => {
+      // OLA 1a — STATS (fuente principal de KPIs: sentimiento, menciones).
+      // Cacheado en backend => rápido en refresh/re-visita. NO esperamos a
+      // overview: en cuanto llega stats, los KPIs se pintan.
+      let ok = false;
+      try {
+        const v = await getJson(`/api/social/stats?days=${days}${subjQ}`);
+        if (!cancelled) { setUniverseStats(v); ok = true; }
+      } catch { /* timeout/backend lento */ }
+      if (cancelled) return;
+      setError(!ok);
+      setLoading(false);
+      setLastRefresh(new Date());
+
+      // OLA 1b — OVERVIEW (deltas/tendencia): no bloquea los KPIs.
+      getJson(`/api/social/overview?days=${days}${candQ}`)
+        .then((v) => { if (!cancelled) setOverview(v); })
+        .catch(() => {});
+
+      // OLA 2 — series/narrativa (no bloquean los KPIs).
+      const [mr, wc, ht, ps, tm, cm] = await Promise.allSettled([
+        getJson(`/api/social/mentions-reach?days=${days}${candQ}`),
+        getJson(`/api/social/hashtags?days=${days}${candQ}&limit=10`),
+        getJson(`/api/social/presence-score?candidate=${candidate}&days=30`),
+        getJson(`/api/social/top-mentions?days=${days}${candQ}&limit=10`),
+        getJson(`/api/social/wordcloud?days=${days}${candQ}&limit=40`),
+        getJson(`/api/social/comments?days=${days}&platform=${platform}${subjQ}&limit=120&sort_by=relevance`),
+      ]);
+      if (cancelled) return;
+      if (mr.status === "fulfilled") setMentionsReach(Array.isArray(mr.value) ? mr.value : []);
+      if (ht.status === "fulfilled") setHashtags(Array.isArray(ht.value) ? ht.value : []);
+      if (ps.status === "fulfilled") setPresenceHistory(Array.isArray(ps.value) ? ps.value : []);
+      if (tm.status === "fulfilled") setTopMentions(Array.isArray(tm.value) ? tm.value : []);
+      if (wc.status === "fulfilled") setWordCloud(Array.isArray(wc.value) ? wc.value : []);
+      if (cm.status === "fulfilled") setComments(Array.isArray(cm.value) ? cm.value : []);
+    })();
+
+    return () => { cancelled = true; };
+  }, [candidate, days, platform, manualTick, tick]);
+
+  // ---- Comparativa por sujeto (independiente del sujeto principal) ----
+  useEffect(() => {
+    let cancelled = false;
     getJson(`/api/social/stats/by-candidate?days=${days}`)
       .then((d) => {
+        if (cancelled) return;
         const rows: CandidateRow[] = Array.isArray(d.candidates) ? d.candidates : [];
         const allow = comparableSlugs.length ? new Set(comparableSlugs) : null;
         setCandidateRows(allow ? rows.filter((r) => allow.has(r.candidate_id)) : rows);
       })
       .catch(() => {});
+    return () => { cancelled = true; };
+  }, [days, comparableSlugs, manualTick, tick]);
 
-    const cp = new URLSearchParams({
-      days: String(days), platform, limit: "200", sort_by: "relevance",
-    });
-    if (candidate !== "all") cp.set("subject", candidate);
-    getJson(`/api/social/comments?${cp}`)
-      .then((data) => {
-        const arr = Array.isArray(data) ? data : [];
-        setComments(arr);
-        if (arr.length === 0 && retryRef.current < 5) {
-          const delay = 3000 * Math.pow(2, retryRef.current);
-          retryRef.current += 1;
-          setTimeout(() => setRetryTick((t) => t + 1), delay);
-        } else if (arr.length > 0) {
-          retryRef.current = 0;
-        }
-        setLastRefresh(new Date());
-      })
-      .catch(() => {});
-  }, [candidate, days, platform, comparableSlugs, retryTick, tick]);
-
-  // ---- Brand24-style data ----
+  // ---- Influencers (paginado, ligero) ----
   useEffect(() => {
-    setLoading(true);
-    Promise.allSettled([
-      getJson(`/api/social/mentions-reach?days=${days}&candidate=${candidate}`),
-      getJson(`/api/social/wordcloud?days=${days}&candidate=${candidate}&limit=40`),
-      getJson(`/api/social/hashtags?days=${days}&candidate=${candidate}&limit=10`),
-      getJson(`/api/social/overview?days=${days}&candidate=${candidate}`),
-      getJson(`/api/social/presence-score?candidate=${candidate}&days=30`),
-      getJson(`/api/social/top-mentions?days=${days}&candidate=${candidate}&limit=10`),
-    ]).then(([mr, wc, ht, ov, ps, tm]) => {
-      if (mr.status === "fulfilled") setMentionsReach(Array.isArray(mr.value) ? mr.value : []);
-      if (wc.status === "fulfilled") setWordCloud(Array.isArray(wc.value) ? wc.value : []);
-      if (ht.status === "fulfilled") setHashtags(Array.isArray(ht.value) ? ht.value : []);
-      if (ov.status === "fulfilled") setOverview(ov.value);
-      if (ps.status === "fulfilled") setPresenceHistory(Array.isArray(ps.value) ? ps.value : []);
-      if (tm.status === "fulfilled") setTopMentions(Array.isArray(tm.value) ? tm.value : []);
-      setLoading(false);
-    });
-  }, [candidate, days, retryTick, tick]);
-
-  // ---- Influencers (paginado) ----
-  useEffect(() => {
+    let cancelled = false;
     getJson(`/api/social/influencer-scores?candidate=${candidate}&days=${days}&limit=10&page=${influencerPage}&sort_by=reach`)
       .then((data: any) => {
+        if (cancelled) return;
         setInfluencers(Array.isArray(data.influencers) ? data.influencers.map((i: any) => ({
           author: i.author,
           platform: i.primary_platform || "unknown",
@@ -132,10 +166,11 @@ export function useCommandCenterData({ subjectSlug, days, platform, tick, compar
         setInfluencerPages(data.pages || 1);
         setInfluencerTotal(data.total || 0);
       })
-      .catch(() => {});
-  }, [candidate, days, influencerPage, tick]);
+      .catch(() => { if (!cancelled) setInfluencers([]); });
+    return () => { cancelled = true; };
+  }, [candidate, days, influencerPage, manualTick, tick]);
 
-  const refetch = useCallback(() => setRetryTick((t) => t + 1), []);
+  const refetch = useCallback(() => setManualTick((t) => t + 1), []);
 
   // ---- Derivados ----
   const sentiment = useMemo(() => {
@@ -174,6 +209,6 @@ export function useCommandCenterData({ subjectSlug, days, platform, tick, compar
     influencers, influencerPage, setInfluencerPage, influencerPages, influencerTotal,
     allAlerts, globalAlertStats,
     sentiment, platformSentiment, sites,
-    loading, lastRefresh, refetch,
+    loading, error, lastRefresh, refetch,
   };
 }

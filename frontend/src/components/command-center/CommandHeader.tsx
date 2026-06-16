@@ -67,8 +67,8 @@ export function CommandHeader({
               <span className="ml-1 px-1.5 rounded-full bg-[#4A7AE5] text-white text-[9px]">{comparisonSlugs.length}</span>
             )}
           </button>
-          <Link href="/configuracion/sujetos" className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white dark:bg-[#162036] border border-slate-200 dark:border-[#1e3054] text-slate-600 dark:text-slate-300 hover:border-[#4A7AE5]/50 transition-colors">
-            <Settings size={14} className="text-slate-400" /> Configurar
+          <Link href="/configuracion/sujetos" className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black bg-[#4A7AE5]/10 border border-[#4A7AE5]/40 text-[#4A7AE5] hover:bg-[#4A7AE5]/20 transition-colors">
+            <Settings size={14} /> Configurar sujetos
           </Link>
         </div>
       </div>
