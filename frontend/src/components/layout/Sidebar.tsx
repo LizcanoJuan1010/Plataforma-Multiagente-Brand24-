@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/contexts/AuthContext";
 import {
+  Home,
   LayoutDashboard,
   Users,
   Settings,
@@ -90,6 +91,7 @@ const NAV_CONFIG: NavSection[] = [
     title: "VISION GENERAL",
     alwaysOpen: true,
     items: [
+      { href: "/inicio", icon: Home, label: "Inicio" },
       { href: "/dashboard", icon: LayoutDashboard, label: "Dashboard Principal" },
       { href: "/paloma-os", icon: Bot, label: "Chat con Agentes" },
       { href: "/alertas", icon: Siren, label: "Centro de Alertas" },

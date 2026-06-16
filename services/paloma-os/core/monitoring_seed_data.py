@@ -446,7 +446,7 @@ BASE_CRISIS_FRAGMENTS: list[str] = [
 DEFAULT_OBJECTIVE: dict = {
     "_id": "active",
     "name": "Segunda vuelta presidencial",
-    "target_date": "2026-06-21",   # editable desde la UI
+    "target_date": "2026-06-21T08:00:00-05:00",   # 21-jun 8:00 a.m. Colombia; editable desde la UI
     "is_active": True,
 }
 

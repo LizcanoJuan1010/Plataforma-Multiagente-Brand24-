@@ -19,9 +19,9 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  // If already authenticated, redirect to dashboard
+  // If already authenticated, redirect to the welcome/home view
   useEffect(() => {
-    if (status === "authenticated") router.replace("/dashboard");
+    if (status === "authenticated") router.replace("/inicio");
   }, [status, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -44,7 +44,7 @@ export default function LoginPage() {
       setError(res.error || "Credenciales invalidas. Por favor, intenta de nuevo.");
       setLoading(false);
     } else {
-      router.push("/dashboard");
+      router.push("/inicio");
     }
   };
 
