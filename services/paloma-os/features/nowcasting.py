@@ -1,5 +1,5 @@
 """
-PalomaOS - Electoral Nowcasting.
+PipeOs - Electoral Nowcasting.
 Daily estimation of voting intention per candidate using social media signals
 combined with polling data. Three-phase model: heuristic → Ridge → GBM.
 """

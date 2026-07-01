@@ -58,8 +58,8 @@ Thumbs.db
 next-env.d.ts
 
 # Datos persistentes (se generan en runtime)
-PalomaOS/memory/
-PalomaOS/whatsapp_data/
+PipeOs/memory/
+PipeOs/whatsapp_data/
 **/memory/*.json
 **/whatsapp_data/
 

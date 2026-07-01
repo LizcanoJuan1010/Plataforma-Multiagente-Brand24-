@@ -202,7 +202,7 @@ export function ActivityLog({ events, connected, selectedEventId, onSelectEvent 
       <div
         ref={containerRef}
         className="overflow-y-auto font-mono text-[11px] leading-tight"
-        style={{ height: 260 }}
+        style={{ height: 420 }}
         onScroll={onScroll}
       >
         {filteredEvents.length === 0 ? (

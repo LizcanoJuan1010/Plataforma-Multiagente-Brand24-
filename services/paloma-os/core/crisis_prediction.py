@@ -1,5 +1,5 @@
 """
-PalomaOS — Quantitative Crisis Prediction Engine.
+PipeOs — Quantitative Crisis Prediction Engine.
 
 SOTA methods for early crisis detection:
 - CUSUM (Page 1954) for sustained volume shift detection
@@ -27,10 +27,12 @@ import pandas as pd
 try:
     from storage.social_media_storage import (
         get_sentiment_history as _get_sentiment_history,
+        get_sentiment_history_async as _get_sentiment_history_async,
         get_comments as _get_comments,
     )
 except ImportError:
     _get_sentiment_history = None
+    _get_sentiment_history_async = None
     _get_comments = None
 
 try:
@@ -463,6 +465,19 @@ class CompositeRiskScore:
 # 7. Crisis Prediction Engine — Main orchestrator
 # ---------------------------------------------------------------------------
 
+def _to_native(obj):
+    """Convierte tipos numpy (np.bool_, np.float64, …) a nativos de Python para
+    que el resultado sea JSON-serializable. Los detectores (IsolationForest,
+    operaciones numpy) devuelven escalares numpy que FastAPI no puede serializar."""
+    if isinstance(obj, dict):
+        return {k: _to_native(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_native(v) for v in obj]
+    if isinstance(obj, np.generic):
+        return obj.item()
+    return obj
+
+
 class CrisisPredictionEngine:
     """
     Orchestrates all detectors and generates a complete quantitative
@@ -488,7 +503,7 @@ class CrisisPredictionEngine:
             indicators = self._run_detectors(data)
             composite = self._compute_composite(indicators, data)
 
-            return {
+            return _to_native({
                 "risk_score": composite["risk_score"],
                 "nivel_alerta": composite["nivel_alerta"],
                 "indicators": indicators,
@@ -501,7 +516,7 @@ class CrisisPredictionEngine:
                     "active_crises": data.get("active_crises", 0),
                 },
                 "generated_at": datetime.now(timezone.utc).isoformat(),
-            }
+            })
         except Exception as e:
             print(f"[CrisisPrediction] Error: {e}")
             traceback.print_exc()
@@ -532,9 +547,12 @@ class CrisisPredictionEngine:
         }
 
         # 1. Sentiment history (last 30 days)
-        if _get_sentiment_history:
+        # Usar la versión ASYNC: la sync, dentro del event-loop de FastAPI
+        # (loop.is_running()==True), NO consulta Mongo y cae a JSON viejo
+        # => input vacío => detectores en 0 => score clavado en ~10/verde.
+        if _get_sentiment_history_async:
             try:
-                history = _get_sentiment_history(days=30)
+                history = await _get_sentiment_history_async(days=30)
                 data["sentiment_history"] = history or []
 
                 for day in (history or []):

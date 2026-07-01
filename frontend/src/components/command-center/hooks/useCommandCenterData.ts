@@ -67,7 +67,7 @@ export function useCommandCenterData({ subjectSlug, days, platform, tick, compar
 
   // ---- Alertas: query LIVIANA (no 50k). Counts globales aparte. ----
   useEffect(() => {
-    getJson("/api/alerts?limit=300&days=30").then((data) => {
+    getJson("/api/alerts?limit=2000&days=90").then((data) => {
       setAllAlerts(Array.isArray(data) ? data : (data?.items || []));
     }).catch(() => {});
     getJson("/api/alerts/stats?days=30").then((s) => {
@@ -116,7 +116,7 @@ export function useCommandCenterData({ subjectSlug, days, platform, tick, compar
         .catch(() => {});
 
       // OLA 2 — series/narrativa (no bloquean los KPIs).
-      const [mr, wc, ht, ps, tm, cm] = await Promise.allSettled([
+      const [mr, ht, ps, tm, wc, cm] = await Promise.allSettled([
         getJson(`/api/social/mentions-reach?days=${days}${candQ}`),
         getJson(`/api/social/hashtags?days=${days}${candQ}&limit=10`),
         getJson(`/api/social/presence-score?candidate=${candidate}&days=30`),

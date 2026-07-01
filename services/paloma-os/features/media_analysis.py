@@ -1,5 +1,5 @@
 """
-PalomaOS - Media Analysis & Agenda Setting Analyzer.
+PipeOs - Media Analysis & Agenda Setting Analyzer.
 Monitors traditional media coverage per candidate and correlates
 with social media conversation to determine who sets the agenda.
 """

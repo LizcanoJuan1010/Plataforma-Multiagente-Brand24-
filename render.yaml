@@ -10,7 +10,7 @@
 # Las variables marcadas sync: false se configuran manualmente en el Dashboard
 
 services:
-  # ---- Backend (PalomaOS - FastAPI) ----
+  # ---- Backend (PipeOs - FastAPI) ----
   - type: web
     name: paloma-os
     runtime: python

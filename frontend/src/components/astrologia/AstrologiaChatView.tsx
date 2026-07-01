@@ -1193,7 +1193,7 @@ export function AstrologiaChatView({
           subtitleOverride={
             pinAgent === "urania"
               ? "Análisis profundo de la carta natal con interpretación de Urania."
-              : "Conversación con el oráculo de PalomaOS."
+              : "Conversación con el oráculo de PipeOs."
           }
           onClose={() => {
             setShowReport(false);

@@ -1,5 +1,5 @@
 """
-PalomaOS - Herramientas directas (sin MCP).
+PipeOs - Herramientas directas (sin MCP).
 Implementa web_search, file_reader y google_trends como funciones Python nativas.
 Mismo resultado, cero subprocesos, funciona en cualquier entorno.
 """
@@ -785,7 +785,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Consulta de busqueda (ej: 'Paloma Valencia')",
+                        "description": "Consulta de busqueda (ej: 'nombre del sujeto o tema')",
                     },
                     "platform": {
                         "type": "string",
@@ -979,7 +979,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 "(legal/fiscal/monitor/system), cuántas por candidato, "
                 "unread count, por severidad. Úsalo cuando preguntan "
                 "'¿hay alertas importantes hoy?', '¿cuántas alertas jurídicas?', "
-                "'¿qué tiene Paloma este mes?'."
+                "'¿qué alertas hubo este mes?'."
             ),
             "parameters": {
                 "type": "object",
@@ -1102,14 +1102,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "description": (
                 "Busca publicaciones y comentarios de Facebook. "
                 "Si hay Page ID configurado, obtiene comentarios de la pagina propia. "
-                "Si no, busca publicaciones publicas sobre un tema (ej. 'Paloma Valencia', 'Petro')."
+                "Si no, busca publicaciones publicas sobre un tema (ej. un nombre o tema)."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Termino de busqueda (ej. 'Paloma Valencia'). Obligatorio si no hay Page ID configurado.",
+                        "description": "Termino de busqueda. Obligatorio si no hay Page ID configurado.",
                     },
                     "limit": {
                         "type": "integer",
@@ -1148,14 +1148,14 @@ TOOL_SCHEMAS: dict[str, dict] = {
             "description": (
                 "Busca publicaciones y comentarios de Instagram. "
                 "Si hay cuenta Business configurada, obtiene comentarios de la cuenta propia. "
-                "Si no, busca publicaciones publicas sobre un tema (ej. 'Paloma Valencia', 'Petro')."
+                "Si no, busca publicaciones publicas sobre un tema (ej. un nombre o tema)."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Termino de busqueda (ej. 'Paloma Valencia'). Obligatorio si no hay cuenta configurada.",
+                        "description": "Termino de busqueda. Obligatorio si no hay cuenta configurada.",
                     },
                     "limit": {
                         "type": "integer",
@@ -1202,7 +1202,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "Termino de busqueda (ej. 'Paloma Valencia', 'elecciones Colombia 2026')",
+                        "description": "Termino de busqueda (ej. 'elecciones Colombia 2026')",
                     },
                     "max_results": {
                         "type": "integer",
@@ -1252,7 +1252,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
                 "properties": {
                     "profile_name": {
                         "type": "string",
-                        "description": "Nombre de la persona (ej. 'Paloma Valencia', 'Gustavo Petro')",
+                        "description": "Nombre completo de la persona a analizar",
                     },
                 },
                 "required": ["profile_name"],
@@ -1681,7 +1681,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
         "function": {
             "name": "kb_search",
             "description": (
-                "Busca en la Base de Conocimiento Universal de PalomaOS (libros, "
+                "Busca en la Base de Conocimiento Universal de PipeOs (libros, "
                 "doctrina, normas y materiales que el equipo ha cargado). "
                 "Filtra automaticamente por TU especialidad (agente que llama). "
                 "USALO COMO PRIMER PASO antes de responder cualquier consulta "
@@ -4614,7 +4614,7 @@ async def _facebook_page_comments(arguments: dict) -> str:
 
     # --- Modo busqueda publica (DuckDuckGo) ---
     if not query:
-        query = "Paloma Valencia"
+        return "Falta el parametro query: indica el nombre o termino a buscar."
     try:
         from clients.web_search_client import safe_search
         search_query = f'site:facebook.com "{query}"'
@@ -4690,7 +4690,7 @@ async def _instagram_media_comments(arguments: dict) -> str:
 
     # --- Modo busqueda publica (DuckDuckGo) ---
     if not query:
-        query = "Paloma Valencia"
+        return "Falta el parametro query: indica el nombre o termino a buscar."
     try:
         from clients.web_search_client import safe_search
         search_query = f'site:instagram.com "{query}"'
@@ -6242,7 +6242,7 @@ def _agent_label(agent_id: str) -> str:
             pass
     if agent_id:
         return agent_id.replace("_", " ").title()
-    return "PalomaOS"
+    return "PipeOs"
 
 
 def _generar_documento(arguments: dict, agent_id: str = "", user_id: str = "") -> dict:

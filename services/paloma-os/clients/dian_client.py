@@ -1,5 +1,5 @@
 """
-PalomaOS — Cliente DIAN (Dirección de Impuestos y Aduanas Nacionales).
+PipeOs — Cliente DIAN (Dirección de Impuestos y Aduanas Nacionales).
 
 Provee acceso a los servicios públicos de la DIAN para el módulo de
 control fiscal. Todas las consultas son sobre endpoints públicos
@@ -270,7 +270,7 @@ async def consult_cufe(cufe: str, force_refresh: bool = False) -> dict[str, Any]
                 params={"documentKey": cufe},
                 headers={
                     "Accept": "text/html,application/xhtml+xml,application/xml",
-                    "User-Agent": "PalomaOS/1.0 (Control Fiscal)",
+                    "User-Agent": "PipeOs/1.0 (Control Fiscal)",
                 },
                 follow_redirects=True,
             )

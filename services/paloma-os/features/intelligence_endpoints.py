@@ -1,5 +1,5 @@
 """
-PalomaOS — Endpoints de inteligencia avanzada (Fases 1-3).
+PipeOs — Endpoints de inteligencia avanzada (Fases 1-3).
 
 Centraliza:
   F1.1  GET  /api/alerts/facets
@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
 from typing import Any
@@ -264,7 +265,7 @@ async def _contractor_timeline_impl(nit: str, days: int = 365) -> dict:
         entities_set: set[str] = set()
 
         for c in contracts:
-            fecha = c.get("fecha_de_firma", "")[:7] or "unknown"
+            fecha = (c.get("fecha_de_firma") or "")[:7] or "unknown"
             valor = float(c.get("valor_del_contrato") or 0)
             monthly[fecha]["count"] += 1
             monthly[fecha]["value"] += valor
@@ -299,6 +300,49 @@ async def _contractor_timeline_impl(nit: str, days: int = 365) -> dict:
 # F1.4 — Entity profile
 # ====================================================================
 
+# Palabras genéricas que no discriminan una entidad (se ignoran al buscar contratos).
+_ENTITY_STOP = {
+    "DE", "DEL", "LA", "EL", "LOS", "LAS", "Y", "E", "EN", "CON", "PARA",
+    "NACIONAL", "MINISTERIO", "GENERAL", "GESTION", "DIRECCION", "UNIDAD",
+    "ADMINISTRATIVA", "ESPECIAL", "AGENCIA", "INSTITUTO", "FONDO", "DEPARTAMENTO",
+    "SECRETARIA", "COLOMBIA", "COLOMBIANA", "ESTADO", "REPUBLICA", "SERVICIO",
+    "SERVICIOS", "CENTRO", "SALUD", "SUBUNIDAD", "SECCIONAL", "REGIONAL",
+}
+
+
+def _norm_text(s: str) -> str:
+    """Mayúsculas + sin tildes (para comparar nombres de entidades de forma robusta)."""
+    s = unicodedata.normalize("NFKD", str(s or "").upper())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def _entity_keywords(nombre: str) -> list[str]:
+    """Tokens discriminantes de una entidad presupuestal para buscar sus contratos.
+
+    El PGN usa la estructura "MINISTERIO X - UNIDAD"; la unidad (lo que va tras el
+    último ' - ') es lo que discrimina (ARMADA, EJERCITO, FUERZA AEREA, DIMAR...).
+    Devuelve los tokens significativos (>=4 chars, sin palabras genéricas).
+    """
+    n = _norm_text(nombre)
+    # Acrónimo entre paréntesis (CORPOBOYACA, DIMAR, CRC, CARDIQUE...) — es el
+    # nombre con el que la entidad aparece en SECOP. Si existe, es la mejor clave.
+    acro = re.findall(r"\(\s*([A-Z0-9]{3,})\s*\)", n)
+    if acro:
+        return [acro[-1]]
+    # Cortar honorífico/sufijo tras coma (p.ej. "DEFENSA CIVIL COLOMBIANA, GUILLERMO LEÓN VALENCIA").
+    n = n.split(",")[0]
+    # Si no, la unidad tras el último " - " (o el nombre completo).
+    seg = n.split(" - ")[-1] if " - " in n else n
+    seg = re.sub(r"\([^)]*\)", " ", seg)  # quitar paréntesis residuales
+    seen: set[str] = set()
+    out: list[str] = []
+    for t in re.split(r"[^A-Z0-9]+", seg):
+        if len(t) >= 4 and t not in _ENTITY_STOP and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+
 async def _entity_profile_impl(nombre: str, days: int = 180) -> dict:
     db = get_db()
     if db is None:
@@ -306,23 +350,62 @@ async def _entity_profile_impl(nombre: str, days: int = 180) -> dict:
 
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
     try:
-        # Match exacto (rápido, usa índice entidad_fecha) — luego prefix si no hay hits.
-        # Evitamos regex sin anchor por performance (collection scan en 1M+ docs).
+        proj = {
+            "_id": 0, "fecha_de_firma": 1, "valor_del_contrato": 1,
+            "modalidad_de_contratacion": 1, "documento_proveedor": 1,
+            "proveedor_adjudicado": 1, "objeto_del_contrato": 1,
+            "nombre_entidad": 1,
+            "anomaly_score": 1, "anomaly_severity": 1, "anomaly_flags": 1,
+            "id": 1,
+        }
         base_query = {"fecha_de_firma": {"$gte": since}}
-        cursor = db["fiscal_contracts"].find(
-            {**base_query, "nombre_entidad": nombre},
-            {
-                "_id": 0, "fecha_de_firma": 1, "valor_del_contrato": 1,
-                "modalidad_de_contratacion": 1, "documento_proveedor": 1,
-                "proveedor_adjudicado": 1, "objeto_del_contrato": 1,
-                "anomaly_score": 1, "anomaly_severity": 1, "anomaly_flags": 1,
-                "id": 1,
-            },
-        ).sort("fecha_de_firma", -1).limit(3000)
 
+        # 1) Match exacto (rápido, usa índice {nombre_entidad, fecha}).
+        cursor = db["fiscal_contracts"].find(
+            {**base_query, "nombre_entidad": nombre}, proj
+        ).sort("fecha_de_firma", -1).limit(3000)
         contracts = [c async for c in cursor]
+        matched_by = "exact"
+        matched_keyword = None
+
+        # 2) Fallback por palabras clave. Las entidades del PGN ("MIN X - UNIDAD")
+        #    no coinciden literalmente con los nombres en SECOP (p.ej. la unidad
+        #    presupuestal "ARMADA" aparece como "COMANDO ARMADA NACIONAL",
+        #    "ARMADA NACIONAL BASE NAVAL ...", etc.). Usamos el índice de texto
+        #    para acotar rápido y exigimos (AND) que el nombre contenga TODAS las
+        #    palabras clave discriminantes para precisión.
         if not contracts:
-            return {"available": True, "name": nombre, "contracts": [], "top_contractors": [], "monthly": [], "anomaly_flags": {}}
+            kws = _entity_keywords(nombre)
+            if kws:
+                text_q = {"$text": {"$search": " ".join(kws)}}
+                # 1ª pasada con filtro de fecha; si da 0 (entidades con
+                # fecha_de_firma vacía), 2ª pasada sin filtro de fecha.
+                for q in ({**base_query, **text_q}, text_q):
+                    try:
+                        cursor = db["fiscal_contracts"].find(
+                            q, {**proj, "score": {"$meta": "textScore"}},
+                        ).sort([("score", {"$meta": "textScore"})]).limit(5000)
+                        cand = [c async for c in cursor]
+                    except Exception:
+                        cand = []
+                    for c in cand:
+                        c.pop("score", None)
+                        name_norm = _norm_text(c.get("nombre_entidad", ""))
+                        if all(k in name_norm for k in kws):
+                            contracts.append(c)
+                        if len(contracts) >= 3000:
+                            break
+                    if contracts:
+                        matched_by = "keyword"
+                        matched_keyword = " ".join(kws)
+                        break
+
+        if not contracts:
+            return {
+                "available": True, "name": nombre, "contracts": [],
+                "top_contractors": [], "monthly": [], "anomaly_flags": {},
+                "matched_by": "none", "matched_keyword": None,
+            }
 
         # Top contratistas
         contr_counter: Counter = Counter()
@@ -336,13 +419,13 @@ async def _entity_profile_impl(nombre: str, days: int = 180) -> dict:
         monthly: dict[str, dict] = defaultdict(lambda: {"count": 0, "value": 0.0, "flagged": 0})
 
         for c in contracts:
-            nit = c.get("documento_proveedor", "")
+            nit = c.get("documento_proveedor") or ""
             valor = float(c.get("valor_del_contrato") or 0)
             if nit and nit not in ("No Aplica", "No Definido", ""):
                 contr_counter[nit] += 1
                 contr_value[nit] += valor
                 if not contr_label.get(nit):
-                    contr_label[nit] = c.get("proveedor_adjudicado", "")[:80]
+                    contr_label[nit] = (c.get("proveedor_adjudicado") or "")[:80]
             for flag in (c.get("anomaly_flags") or []):
                 # flag puede ser dict {name, severity, score} o string
                 if isinstance(flag, dict):
@@ -350,7 +433,7 @@ async def _entity_profile_impl(nombre: str, days: int = 180) -> dict:
                 else:
                     flag_counter[str(flag).split(":")[0]] += 1
 
-            fecha = c.get("fecha_de_firma", "")[:7] or "unknown"
+            fecha = (c.get("fecha_de_firma") or "")[:7] or "unknown"
             monthly[fecha]["count"] += 1
             monthly[fecha]["value"] += valor
             if (c.get("anomaly_score") or 0) >= 7:
@@ -364,6 +447,8 @@ async def _entity_profile_impl(nombre: str, days: int = 180) -> dict:
         return {
             "available": True,
             "name": nombre,
+            "matched_by": matched_by,
+            "matched_keyword": matched_keyword,
             "total_contracts": len(contracts),
             "total_value": sum(float(c.get("valor_del_contrato") or 0) for c in contracts),
             "flagged_count": sum(1 for c in contracts if (c.get("anomaly_score") or 0) >= 7),

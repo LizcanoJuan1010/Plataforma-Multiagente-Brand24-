@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente HTTP async para Evolution API.
+PipeOs - Cliente HTTP async para Evolution API.
 Encapsula todas las operaciones de WhatsApp (instancias, mensajes, grupos, encuestas).
 Usa un httpx.AsyncClient persistente para connection pooling.
 """

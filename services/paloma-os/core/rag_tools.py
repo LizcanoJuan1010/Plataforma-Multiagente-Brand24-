@@ -1,5 +1,5 @@
 """
-PalomaOS - RAG Tools.
+PipeOs - RAG Tools.
 Herramientas de busqueda que permiten a los agentes consultar
 toda la informacion del sistema: noticias, redes sociales, alertas,
 perfiles politicos, briefs, datos legales/fiscales, crisis.

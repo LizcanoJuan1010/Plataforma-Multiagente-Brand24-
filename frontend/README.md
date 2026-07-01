@@ -9,7 +9,7 @@ Frontend (Next.js / Vercel)
     |
     |-- API Rewrites (/api/*)
     |
-Backend PalomaOS (FastAPI / Render)
+Backend PipeOs (FastAPI / Render)
     |-- DeepSeek LLM (12 agentes IA)
     |-- MongoDB Atlas (persistencia)
     |-- Google Sheets (usuarios, actores politicos)
@@ -253,7 +253,7 @@ npm run dev
 # Abre http://localhost:3000
 ```
 
-### Backend (PalomaOS)
+### Backend (PipeOs)
 
 ```bash
 cd PalomaValenciaAdministrativePlatform/services/paloma-os

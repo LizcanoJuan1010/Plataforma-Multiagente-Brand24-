@@ -1,5 +1,5 @@
 """
-PalomaOS - MCP Client Manager.
+PipeOs - MCP Client Manager.
 Gestiona conexiones a MCP servers (stdio transport), descubre herramientas
 y provee una interfaz unificada para los agentes.
 """

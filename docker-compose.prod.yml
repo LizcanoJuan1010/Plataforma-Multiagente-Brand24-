@@ -84,7 +84,7 @@ services:
         reservations:
           memory: 64M
 
-  # ---- PalomaOS Backend (FastAPI) ----
+  # ---- PipeOs Backend (FastAPI) ----
   paloma-os:
     build:
       context: ./services/paloma-os
@@ -161,6 +161,12 @@ services:
       context: ./services/baileys-bridge
       dockerfile: Dockerfile
     restart: unless-stopped
+    # Rotación de logs (faltaba): evita crecimiento ilimitado en disco.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
     environment:
       - PORT=8080
       - API_KEY=${EVOLUTION_API_KEY}
@@ -196,6 +202,12 @@ services:
         - NEXT_PUBLIC_PALOMA_OS_URL=${NEXT_PUBLIC_PALOMA_OS_URL:-}
         - PALOMA_OS_URL=http://paloma-os:8000
     restart: unless-stopped
+    # Rotación de logs (faltaba): evita crecimiento ilimitado en disco.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     env_file:
       - .env.production
     environment:
@@ -223,6 +235,12 @@ services:
   nginx:
     image: nginx:alpine
     restart: unless-stopped
+    # Rotación de logs: nginx registra cada request y crecía sin tope (~134M en 13d).
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     ports:
       - "80:80"
       - "443:443"
@@ -251,6 +269,12 @@ services:
   certbot:
     image: certbot/certbot
     restart: unless-stopped
+    # Rotación de logs (faltaba): evita crecimiento ilimitado en disco.
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
     volumes:
       - certbot_conf:/etc/letsencrypt
       - certbot_www:/var/www/certbot

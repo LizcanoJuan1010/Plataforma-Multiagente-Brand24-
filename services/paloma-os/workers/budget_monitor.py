@@ -1,5 +1,5 @@
 """
-PalomaOS — Worker de monitoreo de Presupuesto General de la Nación.
+PipeOs — Worker de monitoreo de Presupuesto General de la Nación.
 
 Corre 1 vez al día (6:35 AM Colombia, vía scheduler.py JOBS).
 - Tom snapshot completo del PGN (xjxk-qhsc, ~554 filas)

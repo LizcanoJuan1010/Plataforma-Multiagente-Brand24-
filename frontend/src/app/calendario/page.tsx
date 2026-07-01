@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { PageTransition } from "@/components/motion/PageTransition";
 import { AnimatedCard } from "@/components/motion/AnimatedCard";
 import {
@@ -8,9 +9,19 @@ import {
   ChevronRight, Flag, Gavel, BarChart3, Volume2,
   VolumeX, Vote, FileText, Target, CheckCircle,
   Plus, X, Link2, Pencil, Trash2, ExternalLink,
-  Video, ClipboardList, Users, Loader2, Share2, Copy
+  Video, ClipboardList, Users, Loader2, Share2, Copy,
+  Sparkles, MapPin, Repeat, Bell, Download, LayoutGrid,
+  List as ListIcon, Columns3, Brain, Wand2
 } from "lucide-react";
 import Link from "next/link";
+
+// Vista calendario (Mes/Semana) — lazy para no inflar el bundle (VPS con poca RAM)
+const CalendarGrid = dynamic(() => import("@/components/calendar/CalendarGrid"), {
+  ssr: false,
+  loading: () => (
+    <div className="h-[480px] bg-gray-50 dark:bg-[#0f1729] rounded-2xl animate-pulse" />
+  ),
+});
 
 // ─── Types ───
 interface Milestone {
@@ -43,12 +54,33 @@ interface CalendarEvent {
   description: string;
   date: string;
   time: string;
+  end_time?: string;
   link: string;
+  location?: string;
+  attendees?: string;
   category: string;
+  priority?: string;
   status: string;
+  reminders?: number[];
+  recurrence?: string | null;
+  recurrence_until?: string;
+  brief?: string;
   created_at: string;
   updated_at: string;
 }
+
+const PRIORITY_OPTIONS = [
+  { value: "normal", label: "Normal", color: "text-gray-500", dot: "bg-gray-400" },
+  { value: "alta", label: "Alta", color: "text-orange-500", dot: "bg-orange-500" },
+  { value: "critica", label: "Suma importancia", color: "text-red-500", dot: "bg-red-500" },
+];
+
+const REMINDER_PRESETS = [
+  { min: 1440, label: "24h antes" },
+  { min: 120, label: "2h antes" },
+  { min: 30, label: "30min antes" },
+  { min: 10, label: "10min antes" },
+];
 
 const BACKEND = process.env.NEXT_PUBLIC_PALOMA_OS_URL || "";
 const ELECTION_DATE = new Date("2026-05-31");
@@ -151,11 +183,25 @@ export default function CalendarioPage() {
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const [saving, setSaving] = useState(false);
   const [formData, setFormData] = useState({
-    title: "", description: "", date: "", time: "", link: "", category: "reunion",
+    title: "", description: "", date: "", time: "", end_time: "", link: "",
+    location: "", attendees: "", category: "reunion", priority: "normal",
+    recurrence: "", recurrence_until: "",
+    reminders: [1440, 120, 30] as number[],
   });
+  const [conflictWarning, setConflictWarning] = useState<CalendarEvent[]>([]);
+
+  // Quick-add (lenguaje natural)
+  const [nlText, setNlText] = useState("");
+  const [parsing, setParsing] = useState(false);
+
+  // Briefing IA
+  const [briefEvent, setBriefEvent] = useState<CalendarEvent | null>(null);
+  const [briefText, setBriefText] = useState("");
+  const [briefLoading, setBriefLoading] = useState(false);
 
   // Active tab for timeline
-  const [activeTab, setActiveTab] = useState<"hitos" | "eventos">("hitos");
+  const [activeTab, setActiveTab] = useState<"hitos" | "eventos" | "calendario">("hitos");
+  const [calView, setCalView] = useState<"mes" | "semana">("mes");
 
   useEffect(() => {
     fetch(`${BACKEND}/api/calendar`)
@@ -183,39 +229,111 @@ export default function CalendarioPage() {
   }
 
   function resetForm() {
-    setFormData({ title: "", description: "", date: "", time: "", link: "", category: "reunion" });
+    setFormData({
+      title: "", description: "", date: "", time: "", end_time: "", link: "",
+      location: "", attendees: "", category: "reunion", priority: "normal",
+      recurrence: "", recurrence_until: "", reminders: [1440, 120, 30],
+    });
     setShowCreateForm(false);
     setEditingEvent(null);
+    setConflictWarning([]);
+    setNlText("");
+  }
+
+  function toggleReminder(min: number) {
+    setFormData(p => ({
+      ...p,
+      reminders: p.reminders.includes(min)
+        ? p.reminders.filter(r => r !== min)
+        : [...p.reminders, min].sort((a, b) => b - a),
+    }));
   }
 
   async function handleSaveEvent() {
     if (!formData.title.trim() || !formData.date) return;
     setSaving(true);
+    setConflictWarning([]);
     try {
-      if (editingEvent) {
-        const res = await fetch(`${BACKEND}/api/calendar/events/${editingEvent.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(formData),
-        });
-        if (res.ok) {
-          const updated = await res.json();
-          setEvents(prev => prev.map(e => e.id === updated.id ? updated : e));
-        }
-      } else {
-        const res = await fetch(`${BACKEND}/api/calendar/events`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(formData),
-        });
-        if (res.ok) {
-          const created = await res.json();
-          setEvents(prev => [...prev, created].sort((a, b) => a.date.localeCompare(b.date)));
+      const payload = { ...formData, recurrence: formData.recurrence || null };
+      const url = editingEvent
+        ? `${BACKEND}/api/calendar/events/${editingEvent.id}`
+        : `${BACKEND}/api/calendar/events`;
+      const res = await fetch(url, {
+        method: editingEvent ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        const saved = await res.json();
+        const { conflicts, ...event } = saved as CalendarEvent & { conflicts?: CalendarEvent[] };
+        setEvents(prev => editingEvent
+          ? prev.map(e => e.id === event.id ? event : e)
+          : [...prev, event].sort((a, b) => a.date.localeCompare(b.date)));
+        if (conflicts && conflicts.length > 0) {
+          setConflictWarning(conflicts);
+          // Mantener el form abierto para que el usuario vea el aviso de conflicto.
+        } else {
+          resetForm();
         }
       }
-      resetForm();
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleQuickAdd() {
+    if (!nlText.trim()) return;
+    setParsing(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/calendar/parse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: nlText }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setFormData(p => ({
+          ...p,
+          title: d.title || "",
+          description: d.description || "",
+          date: d.date || "",
+          time: d.time || "",
+          end_time: d.end_time || "",
+          location: d.location || "",
+          attendees: d.attendees || "",
+          category: d.category || "reunion",
+          priority: d.priority || "normal",
+        }));
+        setEditingEvent(null);
+        setShowCreateForm(true);
+        setNlText("");
+      }
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  async function handleGenerateBrief(event: CalendarEvent, force = false) {
+    setBriefEvent(event);
+    setBriefLoading(true);
+    setBriefText(event.brief && !force ? event.brief : "");
+    try {
+      const res = await fetch(`${BACKEND}/api/calendar/events/${event.id}/brief`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ force }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setBriefText(d.brief || "");
+        setEvents(prev => prev.map(e => e.id === event.id ? { ...e, brief: d.brief } : e));
+      } else {
+        setBriefText("No se pudo generar el brief. Intenta de nuevo.");
+      }
+    } catch {
+      setBriefText("No se pudo generar el brief. Intenta de nuevo.");
+    } finally {
+      setBriefLoading(false);
     }
   }
 
@@ -247,11 +365,19 @@ export default function CalendarioPage() {
       description: event.description,
       date: event.date,
       time: event.time,
+      end_time: event.end_time || "",
       link: event.link,
+      location: event.location || "",
+      attendees: event.attendees || "",
       category: event.category,
+      priority: event.priority || "normal",
+      recurrence: event.recurrence || "",
+      recurrence_until: event.recurrence_until || "",
+      reminders: event.reminders?.length ? event.reminders : [1440, 120, 30],
     });
     setEditingEvent(event);
     setShowCreateForm(true);
+    setConflictWarning([]);
     setActiveTab("eventos");
   }
 
@@ -300,6 +426,16 @@ export default function CalendarioPage() {
   // Split events
   const pendingEvents = events.filter(e => e.status !== "finalizado");
   const completedEvents = events.filter(e => e.status === "finalizado");
+
+  // Eventos de "suma importancia" próximos (sección fijada)
+  const todayISO = new Date().toISOString().slice(0, 10);
+  const criticalEvents = events
+    .filter(e => e.priority === "critica" && e.status !== "finalizado" && e.date >= todayISO)
+    .sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+
+  function exportIcs() {
+    window.open(`${BACKEND}/api/calendar/events.ics`, "_blank");
+  }
 
   return (
     <PageTransition>
@@ -356,7 +492,7 @@ export default function CalendarioPage() {
           {/* Progress Bar */}
           <div className="mt-6 relative z-10">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[9px] font-black uppercase tracking-widest text-white/20">Progreso de campana</span>
+              <span className="text-[9px] font-black uppercase tracking-widest text-white/20">Progreso electoral</span>
               <span className="text-[10px] font-bold text-white/30">{Math.round(progress)}%</span>
             </div>
             <div className="h-3 bg-white/5 rounded-full overflow-hidden">
@@ -431,24 +567,45 @@ export default function CalendarioPage() {
                       : "text-campaign-text-sec/40 hover:text-campaign-text-sec/60"
                   }`}
                 >
-                  <Calendar size={12} className="inline mr-1.5" />
+                  <ListIcon size={12} className="inline mr-1.5" />
                   Eventos ({events.length})
                 </button>
-              </div>
-              {activeTab === "eventos" && (
                 <button
-                  onClick={() => { resetForm(); setShowCreateForm(true); }}
-                  className="flex items-center gap-1.5 px-3 py-2 bg-campaign-primary dark:bg-cyan-600 text-white text-[10px] font-black uppercase tracking-wider rounded-xl hover:opacity-90 transition-opacity shadow-md"
+                  onClick={() => setActiveTab("calendario")}
+                  className={`px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all ${
+                    activeTab === "calendario"
+                      ? "bg-white dark:bg-[#162036] text-campaign-text dark:text-foreground shadow-sm"
+                      : "text-campaign-text-sec/40 hover:text-campaign-text-sec/60"
+                  }`}
                 >
-                  <Plus size={14} />
-                  Nuevo Evento
+                  <LayoutGrid size={12} className="inline mr-1.5" />
+                  Calendario
                 </button>
-              )}
-              {activeTab === "hitos" && (
-                <Link href="/briefs" className="text-[10px] font-bold text-campaign-primary dark:text-cyan-400 hover:underline flex items-center gap-1">
-                  Ver Briefings <ChevronRight size={12} />
-                </Link>
-              )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={exportIcs}
+                  title="Exportar / suscribir (.ics) para Google Calendar"
+                  className="flex items-center gap-1.5 px-3 py-2 border border-gray-200 dark:border-[#1e3054] text-campaign-text-sec text-[10px] font-black uppercase tracking-wider rounded-xl hover:bg-gray-50 dark:hover:bg-[#0f1729] transition-colors"
+                >
+                  <Download size={13} />
+                  .ics
+                </button>
+                {(activeTab === "eventos" || activeTab === "calendario") && (
+                  <button
+                    onClick={() => { resetForm(); setShowCreateForm(true); setActiveTab("eventos"); }}
+                    className="flex items-center gap-1.5 px-3 py-2 bg-campaign-primary dark:bg-cyan-600 text-white text-[10px] font-black uppercase tracking-wider rounded-xl hover:opacity-90 transition-opacity shadow-md"
+                  >
+                    <Plus size={14} />
+                    Nuevo Evento
+                  </button>
+                )}
+                {activeTab === "hitos" && (
+                  <Link href="/briefs" className="text-[10px] font-bold text-campaign-primary dark:text-cyan-400 hover:underline flex items-center gap-1">
+                    Ver Briefings <ChevronRight size={12} />
+                  </Link>
+                )}
+              </div>
             </div>
 
             <div className="p-5 max-h-[700px] overflow-y-auto">
@@ -549,6 +706,57 @@ export default function CalendarioPage() {
               {/* ─── EVENTOS TAB ─── */}
               {activeTab === "eventos" && (
                 <div className="space-y-3">
+                  {/* Quick-add en lenguaje natural */}
+                  {!showCreateForm && (
+                    <div className="flex items-center gap-2 p-2 rounded-2xl border border-campaign-primary/20 dark:border-cyan-500/20 bg-gradient-to-r from-campaign-primary/5 to-transparent dark:from-cyan-500/5">
+                      <Sparkles size={16} className="text-campaign-primary dark:text-cyan-400 flex-shrink-0 ml-2" />
+                      <input
+                        type="text"
+                        value={nlText}
+                        onChange={e => setNlText(e.target.value)}
+                        onKeyDown={e => { if (e.key === "Enter") handleQuickAdd(); }}
+                        placeholder="Escribe tu evento: 'reunión con donantes el martes 3pm en la sede, importante'"
+                        className="flex-1 bg-transparent text-sm text-campaign-text dark:text-foreground placeholder:text-campaign-text-sec/40 focus:outline-none py-2"
+                      />
+                      <button
+                        onClick={handleQuickAdd}
+                        disabled={parsing || !nlText.trim()}
+                        className="flex items-center gap-1.5 px-4 py-2 bg-campaign-primary dark:bg-cyan-600 text-white text-[10px] font-black uppercase tracking-wider rounded-xl hover:opacity-90 transition-opacity disabled:opacity-40 shadow-sm flex-shrink-0"
+                      >
+                        {parsing ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+                        {parsing ? "Leyendo…" : "Crear con IA"}
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Suma importancia (fijado) */}
+                  {!showCreateForm && criticalEvents.length > 0 && (
+                    <div className="p-3 rounded-2xl border border-red-200 dark:border-red-900/30 bg-red-50/50 dark:bg-red-900/10">
+                      <div className="flex items-center gap-1.5 mb-2">
+                        <AlertTriangle size={13} className="text-red-500" />
+                        <span className="text-[10px] font-black uppercase tracking-widest text-red-500">Suma importancia</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {criticalEvents.map(e => {
+                          const eventDate = new Date(e.date + "T00:00:00");
+                          const daysUntil = Math.ceil((eventDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
+                          return (
+                            <button
+                              key={e.id}
+                              onClick={() => startEdit(e)}
+                              className="w-full flex items-center gap-2 text-left px-2 py-1.5 rounded-lg hover:bg-white/60 dark:hover:bg-[#162036]/60 transition-colors"
+                            >
+                              <span className="w-1.5 h-1.5 rounded-full bg-red-500 flex-shrink-0 animate-pulse" />
+                              <span className="text-xs font-bold text-campaign-text dark:text-foreground truncate flex-1">{e.title}</span>
+                              <span className="text-[10px] font-mono text-campaign-text-sec/50">{e.date}{e.time ? ` ${e.time}` : ""}</span>
+                              <span className="text-[10px] font-black text-red-500">{daysUntil <= 0 ? "hoy" : `${daysUntil}d`}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Create/Edit Form */}
                   {showCreateForm && (
                     <div className="p-5 rounded-2xl border-2 border-dashed border-campaign-primary/30 dark:border-cyan-500/30 bg-campaign-primary/5 dark:bg-cyan-500/5 mb-4">
@@ -593,12 +801,37 @@ export default function CalendarioPage() {
                         className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground placeholder:text-campaign-text-sec/30 focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30 mb-3 resize-none"
                       />
 
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                      {/* Lugar + Asistentes */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+                        <div className="flex items-center gap-2">
+                          <MapPin size={14} className="text-campaign-text-sec/40 flex-shrink-0" />
+                          <input
+                            type="text"
+                            placeholder="Lugar (sede, ciudad)"
+                            value={formData.location}
+                            onChange={e => setFormData(p => ({ ...p, location: e.target.value }))}
+                            className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground placeholder:text-campaign-text-sec/30 focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Users size={14} className="text-campaign-text-sec/40 flex-shrink-0" />
+                          <input
+                            type="text"
+                            placeholder="Asistentes (separados por coma)"
+                            value={formData.attendees}
+                            onChange={e => setFormData(p => ({ ...p, attendees: e.target.value }))}
+                            className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground placeholder:text-campaign-text-sec/30 focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Link + Categoría + Prioridad */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
                         <div className="flex items-center gap-2">
                           <Link2 size={14} className="text-campaign-text-sec/40 flex-shrink-0" />
                           <input
                             type="url"
-                            placeholder="Link de reunion (Zoom, Meet, etc.)"
+                            placeholder="Link (Zoom, Meet)"
                             value={formData.link}
                             onChange={e => setFormData(p => ({ ...p, link: e.target.value }))}
                             className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground placeholder:text-campaign-text-sec/30 focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
@@ -614,7 +847,103 @@ export default function CalendarioPage() {
                           <option value="hito">Hito</option>
                           <option value="otro">Otro</option>
                         </select>
+                        <select
+                          value={formData.priority}
+                          onChange={e => setFormData(p => ({ ...p, priority: e.target.value }))}
+                          className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
+                        >
+                          {PRIORITY_OPTIONS.map(p => (
+                            <option key={p.value} value={p.value}>{p.label}</option>
+                          ))}
+                        </select>
                       </div>
+
+                      {/* Hora fin + Recurrencia */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+                        <div className="flex items-center gap-2">
+                          <Clock size={14} className="text-campaign-text-sec/40 flex-shrink-0" />
+                          <input
+                            type="time"
+                            title="Hora de fin (opcional)"
+                            value={formData.end_time}
+                            onChange={e => setFormData(p => ({ ...p, end_time: e.target.value }))}
+                            className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
+                          />
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Repeat size={14} className="text-campaign-text-sec/40 flex-shrink-0" />
+                          <select
+                            value={formData.recurrence}
+                            onChange={e => setFormData(p => ({ ...p, recurrence: e.target.value }))}
+                            className="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
+                          >
+                            <option value="">No se repite</option>
+                            <option value="diaria">Diaria</option>
+                            <option value="semanal">Semanal</option>
+                            <option value="mensual">Mensual</option>
+                          </select>
+                        </div>
+                        {formData.recurrence && (
+                          <input
+                            type="date"
+                            title="Repetir hasta"
+                            value={formData.recurrence_until}
+                            onChange={e => setFormData(p => ({ ...p, recurrence_until: e.target.value }))}
+                            className="px-4 py-2.5 rounded-xl border border-gray-200 dark:border-[#1e3054] bg-white dark:bg-[#0f1729] text-sm text-campaign-text dark:text-foreground focus:outline-none focus:ring-2 focus:ring-campaign-primary/30 dark:focus:ring-cyan-500/30"
+                          />
+                        )}
+                      </div>
+
+                      {/* Recordatorios */}
+                      <div className="mb-4">
+                        <div className="flex items-center gap-1.5 mb-2">
+                          <Bell size={13} className="text-campaign-text-sec/40" />
+                          <span className="text-[10px] font-black uppercase tracking-wider text-campaign-text-sec/50">Recordatorios (Telegram)</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {REMINDER_PRESETS.map(r => {
+                            const active = formData.reminders.includes(r.min);
+                            return (
+                              <button
+                                key={r.min}
+                                type="button"
+                                onClick={() => toggleReminder(r.min)}
+                                className={`px-3 py-1.5 rounded-lg text-[10px] font-bold border transition-all ${
+                                  active
+                                    ? "bg-campaign-primary/10 dark:bg-cyan-500/10 border-campaign-primary/40 dark:border-cyan-500/40 text-campaign-primary dark:text-cyan-400"
+                                    : "border-gray-200 dark:border-[#1e3054] text-campaign-text-sec/50 hover:border-gray-300"
+                                }`}
+                              >
+                                {active ? "✓ " : ""}{r.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {!formData.time && (
+                          <p className="text-[10px] text-amber-500 mt-1.5">Agrega una hora de inicio para activar los recordatorios.</p>
+                        )}
+                      </div>
+
+                      {/* Aviso de conflicto */}
+                      {conflictWarning.length > 0 && (
+                        <div className="mb-4 p-3 rounded-xl border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10">
+                          <div className="flex items-center gap-1.5 mb-1">
+                            <AlertTriangle size={13} className="text-amber-500" />
+                            <span className="text-[10px] font-black uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                              Conflicto de horario
+                            </span>
+                          </div>
+                          <p className="text-xs text-campaign-text-sec mb-1">El evento se guardó, pero solapa con:</p>
+                          <ul className="text-xs text-amber-600 dark:text-amber-400 font-semibold list-disc list-inside">
+                            {conflictWarning.map(c => (
+                              <li key={c.id}>{c.title} ({c.time}{c.end_time ? `–${c.end_time}` : ""})</li>
+                            ))}
+                          </ul>
+                          <button onClick={resetForm} className="mt-2 text-[10px] font-bold text-campaign-primary dark:text-cyan-400 hover:underline">
+                            Entendido, cerrar
+                          </button>
+                        </div>
+                      )}
 
                       <div className="flex justify-end gap-2">
                         <button
@@ -681,6 +1010,9 @@ export default function CalendarioPage() {
                               </div>
                               <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-2 mb-1">
+                                  {event.priority && event.priority !== "normal" && (
+                                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${event.priority === "critica" ? "bg-red-500 animate-pulse" : "bg-orange-500"}`} title={event.priority === "critica" ? "Suma importancia" : "Prioridad alta"} />
+                                  )}
                                   <h4 className="text-sm font-bold text-campaign-text dark:text-foreground truncate">{event.title}</h4>
                                   <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${stat.bg} ${stat.text}`}>
                                     {stat.label}
@@ -705,6 +1037,21 @@ export default function CalendarioPage() {
                                     {isPast ? `Hace ${Math.abs(daysUntil)}d` : `${daysUntil}d`}
                                   </span>
                                   <span className={`text-[10px] font-bold ${cat.color}`}>{cat.label}</span>
+                                  {event.location && (
+                                    <span className="text-[10px] text-campaign-text-sec/50 flex items-center gap-1">
+                                      <MapPin size={10} />{event.location}
+                                    </span>
+                                  )}
+                                  {event.recurrence && (
+                                    <span className="text-[10px] text-campaign-text-sec/50 flex items-center gap-1">
+                                      <Repeat size={10} />{event.recurrence}
+                                    </span>
+                                  )}
+                                  {event.time && event.reminders && event.reminders.length > 0 && (
+                                    <span className="text-[10px] text-campaign-text-sec/50 flex items-center gap-1" title={`${event.reminders.length} recordatorio(s)`}>
+                                      <Bell size={10} />{event.reminders.length}
+                                    </span>
+                                  )}
                                   {event.link && (
                                     <a
                                       href={event.link}
@@ -721,6 +1068,13 @@ export default function CalendarioPage() {
 
                               {/* Actions */}
                               <div className="flex items-center gap-1 flex-shrink-0">
+                                <button
+                                  onClick={() => handleGenerateBrief(event)}
+                                  className="p-1.5 hover:bg-purple-50 dark:hover:bg-purple-900/10 rounded-lg transition-colors"
+                                  title="Brief de preparación con IA"
+                                >
+                                  <Brain size={12} className={event.brief ? "text-purple-500" : "text-campaign-text-sec/40"} />
+                                </button>
                                 {/* Status dropdown */}
                                 <select
                                   value={event.status}
@@ -820,6 +1174,48 @@ export default function CalendarioPage() {
                       </div>
                     </>
                   )}
+                </div>
+              )}
+
+              {/* ─── CALENDARIO TAB (Mes / Semana) ─── */}
+              {activeTab === "calendario" && (
+                <div>
+                  <div className="flex items-center justify-end mb-3">
+                    <div className="flex items-center gap-1 bg-gray-100 dark:bg-[#0f1729] rounded-lg p-0.5">
+                      <button
+                        onClick={() => setCalView("mes")}
+                        className={`px-3 py-1.5 rounded-md text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1 ${
+                          calView === "mes"
+                            ? "bg-white dark:bg-[#162036] text-campaign-text dark:text-foreground shadow-sm"
+                            : "text-campaign-text-sec/40"
+                        }`}
+                      >
+                        <LayoutGrid size={11} /> Mes
+                      </button>
+                      <button
+                        onClick={() => setCalView("semana")}
+                        className={`px-3 py-1.5 rounded-md text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1 ${
+                          calView === "semana"
+                            ? "bg-white dark:bg-[#162036] text-campaign-text dark:text-foreground shadow-sm"
+                            : "text-campaign-text-sec/40"
+                        }`}
+                      >
+                        <Columns3 size={11} /> Semana
+                      </button>
+                    </div>
+                  </div>
+                  <CalendarGrid
+                    events={events}
+                    milestones={milestones}
+                    view={calView}
+                    onSelectEvent={(e) => startEdit(e as CalendarEvent)}
+                    onSelectDate={(ds) => {
+                      resetForm();
+                      setFormData(p => ({ ...p, date: ds }));
+                      setShowCreateForm(true);
+                      setActiveTab("eventos");
+                    }}
+                  />
                 </div>
               )}
             </div>
@@ -943,6 +1339,60 @@ export default function CalendarioPage() {
             </AnimatedCard>
           </div>
         </div>
+
+        {/* ─── Brief IA Modal ─── */}
+        {briefEvent && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            onClick={() => setBriefEvent(null)}
+          >
+            <div
+              className="bg-white dark:bg-[#162036] rounded-3xl border border-gray-100 dark:border-[#1e3054] shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-[#1e3054]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center flex-shrink-0">
+                    <Brain size={18} className="text-purple-500" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-campaign-text dark:text-foreground truncate">Brief de preparación</h3>
+                    <p className="text-[11px] text-campaign-text-sec/60 truncate">{briefEvent.title}</p>
+                  </div>
+                </div>
+                <button onClick={() => setBriefEvent(null)} className="p-1.5 hover:bg-gray-100 dark:hover:bg-[#0f1729] rounded-lg transition-colors flex-shrink-0">
+                  <X size={18} className="text-campaign-text-sec" />
+                </button>
+              </div>
+              <div className="p-5 overflow-y-auto flex-1">
+                {briefLoading ? (
+                  <div className="flex flex-col items-center justify-center py-16 gap-3">
+                    <Loader2 size={28} className="animate-spin text-purple-500" />
+                    <p className="text-xs text-campaign-text-sec/60">Generando brief con IA…</p>
+                  </div>
+                ) : (
+                  <pre className="whitespace-pre-wrap font-sans text-sm text-campaign-text dark:text-slate-300 leading-relaxed">{briefText}</pre>
+                )}
+              </div>
+              {!briefLoading && (
+                <div className="flex justify-end gap-2 p-4 border-t border-gray-100 dark:border-[#1e3054]">
+                  <button
+                    onClick={() => handleGenerateBrief(briefEvent, true)}
+                    className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-purple-500 hover:bg-purple-50 dark:hover:bg-purple-900/10 rounded-xl transition-colors"
+                  >
+                    <Sparkles size={14} /> Regenerar
+                  </button>
+                  <button
+                    onClick={() => setBriefEvent(null)}
+                    className="px-5 py-2 bg-campaign-primary dark:bg-cyan-600 text-white text-xs font-black rounded-xl hover:opacity-90 transition-opacity"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </PageTransition>
   );

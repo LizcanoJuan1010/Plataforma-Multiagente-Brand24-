@@ -1,4 +1,4 @@
-# PLAN — Módulo de Visión Computacional + Video Wall (PalomaOS)
+# PLAN — Módulo de Visión Computacional + Video Wall (PipeOs)
 
 > Estado: **PROPUESTA / PLAN** (no se ha tocado código de la app).
 > Fecha: 2026-06-15. Autor: análisis técnico sobre el repo actual.
@@ -61,7 +61,7 @@ El 20% genuinamente nuevo (y donde vive el costo/riesgo):
 │   - YOLO/RT-DETR (detección) + ByteTrack (tracking)                    │
 │   - motor de reglas (zonas/líneas/aforo/merodeo)                       │
 │   - [Fase 2] LPR (placas) + InsightFace (rostros) vs watchlist         │
-│   - POST eventos/detecciones → PalomaOS (HTTPS firmado)               │
+│   - POST eventos/detecciones → PipeOs (HTTPS firmado)               │
 │   - expone /probe (ONVIF discover + snapshot) y /health               │
 │  Caddy/nginx (TLS para HLS + /probe)                                   │
 └───────────────────────────────┬──────────────────────────────────────┘
@@ -83,7 +83,7 @@ El 20% genuinamente nuevo (y donde vive el costo/riesgo):
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Principio clave:** el video pesado va **directo del media server al navegador** (subdominio propio con su TLS). Solo los **metadatos** (detecciones/eventos) pasan por PalomaOS → el backend del VPS (que va justo de RAM, 2–4 GB) no toca pixeles.
+**Principio clave:** el video pesado va **directo del media server al navegador** (subdominio propio con su TLS). Solo los **metadatos** (detecciones/eventos) pasan por PipeOs → el backend del VPS (que va justo de RAM, 2–4 GB) no toca pixeles.
 
 **Por qué un solo pull desde el sitio:** MediaMTX hace el único pull RTSP por cámara sobre el túnel; cv-inference consume el **restream local** de MediaMTX. Así el ancho de banda de subida del sitio se gasta una sola vez por cámara.
 
@@ -123,11 +123,11 @@ La GPU en la nube **no puede "entrar"** al RTSP de cámaras detrás de NAT. **No
 - Muestreo a **2–5 fps** (frame-skipping) → ahorra GPU drásticamente.
 - Salida: `POST` eventos/detecciones a `PALOMA_OS_URL/api/camera/ingest` (HTTPS, `Authorization: Bearer <API_SECRET_KEY>`).
 - Expone: `POST /probe` (ONVIF GetStreamUri + snapshot JPEG), `GET /health` (fps por cámara, GPU mem).
-- Carga la lista de cámaras desde PalomaOS al arrancar + webhook de cambios (reconciliación).
+- Carga la lista de cámaras desde PipeOs al arrancar + webhook de cambios (reconciliación).
 
 **`deploy/gpu/docker-compose.gpu.yml` (host GPU):**
 - `mediamtx` — pull RTSP (substream) por cámara; sirve HLS; restream local para inferencia.
-- `cv-inference` — `runtime: nvidia`, `deploy.resources.reservations.devices` (GPU), lee de MediaMTX, postea a PalomaOS.
+- `cv-inference` — `runtime: nvidia`, `deploy.resources.reservations.devices` (GPU), lee de MediaMTX, postea a PipeOs.
 - `caddy` (o nginx) — TLS para `media.pipe-ia.com` (HLS) y `/probe`.
 - `tailscale` — sidecar para el túnel (o instalado en el host).
 
@@ -143,7 +143,7 @@ La GPU en la nube **no puede "entrar"** al RTSP de cámaras detrás de NAT. **No
 
 ---
 
-## 6. Backend PalomaOS — módulo `features/camera_vision/`
+## 6. Backend PipeOs — módulo `features/camera_vision/`
 
 Mismo patrón que `features/salud/`. Archivos nuevos:
 

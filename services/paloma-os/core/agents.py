@@ -1,5 +1,5 @@
 """
-PalomaOS - Orquestador de Agentes.
+PipeOs - Orquestador de Agentes.
 Carga definiciones de agentes desde YAML, construye prompts con KB + memoria,
 enruta tool calls y gestiona el flujo de conversacion.
 Multi-round tool calling con timeouts y manejo robusto de errores.
@@ -191,16 +191,17 @@ class AgentDefinition:
     thinking_mode: str = ""         # "" | "auto" | "enabled" | "disabled"
     reasoning_effort: str = ""      # "" | "low" | "medium" | "high"
     rag_categories: list[str] = field(default_factory=list)  # categorias default para kb_search
-    # Si True, el agente NO hereda la KB global de campaña ("CONTEXTO DE LA
-    # CANDIDATA"). Necesario para agentes no-políticos (salud, astrología) que
-    # antes recibían el FAQ ciudadano y respondían como la candidata.
+    # Legacy / compat: antes existía una KB global que se inyectaba a TODO agente
+    # por fallback. Eso se eliminó (sesgaba agentes no-políticos). Hoy la KB es
+    # 100% opt-in: cada agente declara `knowledge_files`. Este flag se conserva
+    # por compatibilidad con YAMLs que aún lo declaren; ya no hay default que
+    # deshabilitar.
     disable_default_kb: bool = False
-    # Etiqueta del bloque KB inyectado. Default = framing de candidata (legacy).
-    # Agentes meta (platform_guide) usan una etiqueta neutra para no inducir
-    # al LLM a interpretar TODA pregunta como si fuera sobre la candidata
-    # (ej: "¿cuántos agentes legales hay?" → no es personal jurídico de
-    # campaña, son agentes de IA cargados en la plataforma).
-    kb_label: str = "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia)"
+    # Etiqueta neutra del bloque KB que el agente inyecta cuando declara
+    # knowledge_files. NO asume un sujeto concreto: el agente interpreta el
+    # contenido como material de referencia de su dominio, no como el perfil de
+    # un sujeto concreto.
+    kb_label: str = "CONTEXTO DE REFERENCIA (usa esta informacion como apoyo)"
 
 
 DIVISIONS: dict[str, dict] = {
@@ -240,26 +241,11 @@ DIVISIONS: dict[str, dict] = {
 # Pre-computed division order (avoids sorting on every call)
 _DIVISION_ORDER = sorted(DIVISIONS.keys(), key=lambda d: DIVISIONS[d]["order"])
 
-# Knowledge base: se carga una sola vez al inicio
-_knowledge_base: str = ""
-
-
-def _load_knowledge_base() -> str:
-    """Carga la base de conocimiento sobre Paloma Valencia desde docs/knowledge_base/."""
-    global _knowledge_base
-    if _knowledge_base:
-        return _knowledge_base
-    kb_dir = DOCS_DIR / "knowledge_base"
-    if not kb_dir.exists():
-        return ""
-    parts = []
-    for f in sorted(kb_dir.glob("*.txt")):
-        parts.append(f.read_text(encoding="utf-8", errors="replace"))
-    _knowledge_base = "\n\n".join(parts)
-    if _knowledge_base:
-        logger.info(f"[KB] Base de conocimiento cargada ({len(_knowledge_base)} chars)")
-    return _knowledge_base
-
+# KB OPT-IN: NO existe una base de conocimiento global precargada.
+# Antes se concatenaban todos los .txt de docs/knowledge_base/ (perfil del
+# sujeto, voz, FAQ...) y se inyectaban por fallback a CUALQUIER agente sin
+# knowledge_files → sesgo y fuga de contexto entre dominios. Hoy cada agente
+# carga SOLO los archivos que declara explícitamente en `knowledge_files`.
 
 CLASSIFICATION_TEMPERATURE = 0.1  # Muy baja para clasificacion precisa
 CLASSIFICATION_MAX_TOKENS = 800   # JSON array con plan de agentes (300 truncaba JSON con plans multi-agente)
@@ -278,7 +264,6 @@ class AgentOrchestrator:
         # el cliente por id(event_loop) en cada call (ver config.py). Esto
         # evita 'TCPTransport closed' cuando workers heavy invocan run_agent
         # desde sus propios loops.
-        self._kb: str = ""
         self._classification_prompt: str = ""
         self._fallback_agent: str = fallback_agent or DEFAULT_FALLBACK_AGENT
         # NOTA: los filtros por request (kb_filter, roles_context, rag_categories) se
@@ -287,8 +272,7 @@ class AgentOrchestrator:
         # porque rompen con jobs concurrentes (el singleton se comparte entre requests).
 
     def load_agents(self, agents_dir: "Path | None" = None) -> None:
-        """Carga todos los archivos YAML de agentes y la KB."""
-        self._kb = _load_knowledge_base()
+        """Carga todos los archivos YAML de agentes (KB es opt-in por agente)."""
         target_dir = agents_dir or AGENTS_DIR
         # Plan v1.1 — Fase 0: rglob para incluir subdirectorios como agents/legal/.
         # Mantiene compat con YAMLs flat en la raíz de agents/.
@@ -325,7 +309,7 @@ class AgentOrchestrator:
                 disable_default_kb=bool(data.get("disable_default_kb", False)),
                 kb_label=str(
                     data.get("kb_label", "")
-                    or "CONTEXTO DE LA CANDIDATA (usa esta informacion como referencia)"
+                    or "CONTEXTO DE REFERENCIA (usa esta informacion como apoyo)"
                 ),
             )
             self._agents[agent.id] = agent
@@ -709,14 +693,11 @@ class AgentOrchestrator:
         """
         parts = []
 
-        # 1. Knowledge base SELECTIVA (solo archivos relevantes para este agente)
-        # Aplicar filtro de KB del usuario si existe (pasado por request, no state global)
-        # disable_default_kb: agentes no-políticos (salud, astrología) saltan
-        # tanto los knowledge_files declarados como el fallback global, para no
-        # heredar "CONTEXTO DE LA CANDIDATA" y responder fuera de su dominio.
-        if agent.disable_default_kb:
-            pass
-        elif agent.knowledge_files:
+        # 1. Knowledge base OPT-IN: SOLO los archivos que el agente declara en
+        # `knowledge_files`. NO hay fallback global: un agente sin knowledge_files
+        # no recibe ninguna KB, evitando que herede el perfil/voz de un sujeto
+        # ajeno a su dominio. `disable_default_kb` se respeta por compatibilidad.
+        if not agent.disable_default_kb and agent.knowledge_files:
             kb_parts = []
             kb_dir = DOCS_DIR / "knowledge_base"
             for fname in agent.knowledge_files:
@@ -730,26 +711,6 @@ class AgentOrchestrator:
                 parts.append(
                     f"{agent.kb_label}:\n"
                     + "\n\n".join(kb_parts)
-                )
-        elif self._kb:
-            # Fallback: cargar toda la KB si no hay archivos especificos definidos
-            if kb_filter:
-                # Cargar solo los archivos permitidos por el filtro
-                kb_parts = []
-                kb_dir = DOCS_DIR / "knowledge_base"
-                for fname in kb_filter:
-                    fpath = kb_dir / fname
-                    if fpath.exists():
-                        kb_parts.append(fpath.read_text(encoding="utf-8", errors="replace"))
-                if kb_parts:
-                    parts.append(
-                        f"{agent.kb_label}:\n"
-                        + "\n\n".join(kb_parts)
-                    )
-            else:
-                parts.append(
-                    f"{agent.kb_label}:\n"
-                    + self._kb
                 )
 
         # 2. Fecha y hora actual
@@ -766,6 +727,20 @@ class AgentOrchestrator:
             f"Cuando pregunte por 'la próxima semana' se refiere a la semana SIGUIENTE a la actual.\n"
             f"NUNCA hables de fechas pasadas como si fueran futuras. Verifica siempre que las fechas que mencionas sean POSTERIORES a hoy.\n"
             f"NUNCA uses años como 2024 o 2025 como si fueran el presente. Si mencionas esos años, aclara que son datos HISTORICOS."
+        )
+
+        # 2b. PRINCIPIOS DE LA PLATAFORMA (universales, aplican a todo agente).
+        # Garantizan que el sistema sea neutral, transparente y guiado por datos,
+        # sin importar el dominio del agente ni el sujeto de la consulta.
+        parts.append(
+            "PRINCIPIOS DE PIPEOS (aplican SIEMPRE, por encima de cualquier preferencia):\n"
+            "- DATOS PRIMERO: fundamenta tus afirmaciones en datos verificables y en las herramientas disponibles. "
+            "Distingue claramente los hechos de tus inferencias u opiniones.\n"
+            "- NEUTRALIDAD: no asumas una persona, organizacion, campana o postura politica por defecto. "
+            "Trabaja sobre el sujeto, entidad o tema que te entreguen en el contexto, sin favorecer ni perjudicar a nadie.\n"
+            "- TRANSPARENCIA: si no tienes un dato, si la fuente es debil o si hay incertidumbre, dilo de forma explicita. "
+            "Nunca inventes cifras, citas, hechos ni fuentes.\n"
+            "- ENFOQUE EN LA TAREA: tu objetivo es responder la pregunta y completar la tarea de tu dominio con rigor y utilidad."
         )
 
         # 3. System prompt especifico del agente
@@ -1998,7 +1973,7 @@ class AgentOrchestrator:
             return True, response
 
         gate_prompt = (
-            f"Eres un verificador de calidad para una plataforma de campana politica.\n"
+            f"Eres un verificador de calidad para una plataforma de analisis e informacion politica, neutral y equidistante.\n"
             f"Evalua la respuesta del agente '{agent.name}' contra estos criterios:\n\n"
             f"CRITERIOS GENERALES:\n"
             f"1. PRECISION FACTUAL: Todos los datos tienen fuente citada? Hay afirmaciones sin respaldo?\n"

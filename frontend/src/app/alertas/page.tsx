@@ -15,6 +15,7 @@ import { getSSEBaseUrl } from "@/lib/sseUrl";
 import { apiUrl } from "@/lib/apiBase";
 import { CandidateSelector, CANDIDATE_COLORS } from "@/components/redes-sociales/CandidateSelector";
 import { Users } from "lucide-react";
+import { MarkdownRenderer } from "@/components/paloma-os/MarkdownRenderer";
 
 /* ─── Config ─── */
 
@@ -1101,70 +1102,7 @@ function CentroDeAlertasPageInner() {
                     <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-campaign-text-sec/50 dark:text-slate-500 mb-3 flex items-center gap-1.5">
                       <FileText size={10} /> Analisis de inteligencia
                     </h4>
-                    <div className="text-sm text-campaign-text dark:text-slate-200 leading-relaxed space-y-1.5">
-                      {modalAlert.aiAnalysis.split("\n").map((line, idx) => {
-                        const trimmed = line.trim();
-                        if (!trimmed) return <div key={idx} className="h-1.5" />;
-
-                        // Parse inline markdown: **bold** and *italic* and `code`
-                        function renderInline(text: string) {
-                          const parts: React.ReactNode[] = [];
-                          let remaining = text;
-                          let key = 0;
-                          while (remaining.length > 0) {
-                            // Bold **text**
-                            const boldMatch = remaining.match(/^([\s\S]*?)\*\*(.+?)\*\*([\s\S]*)/);
-                            if (boldMatch) {
-                              if (boldMatch[1]) parts.push(<span key={key++}>{boldMatch[1]}</span>);
-                              parts.push(<strong key={key++} className="font-bold text-campaign-text dark:text-white">{boldMatch[2]}</strong>);
-                              remaining = boldMatch[3];
-                              continue;
-                            }
-                            // Backtick `code`
-                            const codeMatch = remaining.match(/^([\s\S]*?)`(.+?)`([\s\S]*)/);
-                            if (codeMatch) {
-                              if (codeMatch[1]) parts.push(<span key={key++}>{codeMatch[1]}</span>);
-                              parts.push(<code key={key++} className="px-1 py-0.5 bg-gray-200 dark:bg-gray-700 rounded text-xs font-mono">{codeMatch[2]}</code>);
-                              remaining = codeMatch[3];
-                              continue;
-                            }
-                            parts.push(<span key={key++}>{remaining}</span>);
-                            break;
-                          }
-                          return parts;
-                        }
-
-                        // Headers (#### → h5, ### → h4, ## → h3, # → h2)
-                        const headerMatch = trimmed.match(/^(#{1,5})\s+(.*)/);
-                        if (headerMatch) {
-                          const level = headerMatch[1].length;
-                          const content = headerMatch[2].replace(/\*\*/g, "");
-                          if (level >= 4)
-                            return <h5 key={idx} className="text-xs font-black uppercase tracking-wider text-campaign-primary dark:text-blue-400 mt-4 mb-1 border-b border-campaign-primary/10 dark:border-blue-900/30 pb-1">{content}</h5>;
-                          if (level === 3)
-                            return <h4 key={idx} className="text-sm font-black text-campaign-primary dark:text-blue-400 mt-4 mb-1">{content}</h4>;
-                          if (level === 2)
-                            return <h3 key={idx} className="text-sm font-black text-campaign-text dark:text-white mt-5 mb-1">{content}</h3>;
-                          return <h2 key={idx} className="text-base font-black text-campaign-text dark:text-white mt-5 mb-2">{content}</h2>;
-                        }
-
-                        // Horizontal rule
-                        if (trimmed === "---" || trimmed === "***")
-                          return <hr key={idx} className="border-gray-200 dark:border-gray-700 my-3" />;
-
-                        // Bullet points
-                        if (trimmed.startsWith("- ") || trimmed.startsWith("* "))
-                          return <div key={idx} className="flex gap-2 pl-3 py-0.5"><span className="text-campaign-primary dark:text-blue-400 shrink-0 mt-0.5">•</span><span>{renderInline(trimmed.slice(2))}</span></div>;
-
-                        // Numbered items
-                        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
-                        if (numMatch)
-                          return <div key={idx} className="flex gap-2 pl-3 py-0.5"><span className="text-campaign-primary dark:text-blue-400 font-bold shrink-0 text-xs min-w-[18px] mt-0.5">{numMatch[1]}.</span><span>{renderInline(numMatch[2])}</span></div>;
-
-                        // Regular paragraph with inline formatting
-                        return <p key={idx}>{renderInline(trimmed)}</p>;
-                      })}
-                    </div>
+                    <MarkdownRenderer>{modalAlert.aiAnalysis}</MarkdownRenderer>
                   </div>
                 )}
 

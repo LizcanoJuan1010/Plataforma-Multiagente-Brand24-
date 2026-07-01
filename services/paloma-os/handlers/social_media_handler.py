@@ -1,5 +1,5 @@
 """
-PalomaOS - Handler de redes sociales.
+PipeOs - Handler de redes sociales.
 Recolecta menciones via DuckDuckGo, analiza sentimiento con DeepSeek LLM,
 gestiona cola de aprobacion de respuestas y broadcasting SSE.
 """
@@ -257,7 +257,11 @@ async def _analyze_sentiment_async(text: str) -> dict:
             model=MODEL_NAME,
             messages=[{"role": "user", "content": _SENTIMENT_PROMPT + truncated}],
             temperature=0.1,
-            max_tokens=200,
+            max_tokens=300,
+            # deepseek-v4-flash trae "thinking" ON por default; los reasoning
+            # tokens consumian el budget -> finish=length -> "" -> fallback neutral.
+            # Para una clasificacion de formato fijo el thinking es innecesario.
+            extra_body={"thinking": {"type": "disabled"}},
         )
         try:
             response = await client.chat.completions.create(
@@ -594,8 +598,8 @@ async def _process_and_store(comment: dict) -> dict | None:
         (comment["engagement_score"] + 1) * recency_decay * source_authority, 2
     )
 
-    # Extract hashtags from text
-    comment["hashtags"] = re.findall(r'#(\w+)', text.lower())
+    # Extract hashtags from text (filtra ruido: nums puros y colores hex CSS)
+    comment["hashtags"] = [t for t in re.findall(r'#(\w+)', text.lower()) if _valid_hashtag(t)]
 
     await save_comment_async(comment)
     await _broadcast_social_item(comment)
@@ -1559,17 +1563,30 @@ def extract_word_frequencies(comments: list[dict], limit: int = 100) -> list[dic
     return [{"word": word, "count": count} for word, count in counter.most_common(limit)]
 
 
+# Hashtag válido: ≥2 chars, ≥1 letra, ni número puro ni color hex CSS (#6f6f6f).
+_HEX_COLOR_RE = re.compile(r'^(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$')
+
+
+def _valid_hashtag(tag: str) -> bool:
+    return (
+        len(tag) >= 2
+        and any(c.isalpha() for c in tag)
+        and not tag.isdigit()
+        and not _HEX_COLOR_RE.fullmatch(tag)
+    )
+
+
 def extract_hashtag_frequencies(comments: list[dict], limit: int = 50) -> list[dict]:
     """Extract top hashtag frequencies from comments."""
     counter: Counter = Counter()
     for c in comments:
         for tag in c.get("hashtags", []):
-            if len(tag) >= 2:
+            if _valid_hashtag(tag):
                 counter[f"#{tag}"] += 1
         # Also extract from text if hashtags field is missing
         if not c.get("hashtags"):
             for tag in re.findall(r'#(\w+)', c.get("text", "").lower()):
-                if len(tag) >= 2:
+                if _valid_hashtag(tag):
                     counter[f"#{tag}"] += 1
     return [{"hashtag": tag, "count": count} for tag, count in counter.most_common(limit)]
 

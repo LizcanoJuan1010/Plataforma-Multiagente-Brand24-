@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente para monitoreo de Reddit.
+PipeOs - Cliente para monitoreo de Reddit.
 API gratuita con limite de 100 req/min (sin autenticacion) o 1000 req/min (con OAuth).
 Monitorea subreddits relevantes a politica colombiana.
 """
@@ -23,7 +23,7 @@ POLITICAL_SUBREDDITS = [
 ]
 
 # User-Agent requerido por Reddit API
-_USER_AGENT = "PalomaOS/1.0 (political-monitoring-platform)"
+_USER_AGENT = "PipeOs/1.0 (political-monitoring-platform)"
 
 
 class RedditClient:
@@ -163,7 +163,7 @@ class RedditClient:
 
 
 def _normalize_post(post: dict) -> dict:
-    """Normaliza un post de Reddit al formato de PalomaOS."""
+    """Normaliza un post de Reddit al formato de PipeOs."""
     created_utc = post.get("created_utc", 0)
     created_at = datetime.fromtimestamp(created_utc, tz=timezone.utc).isoformat() if created_utc else ""
 

@@ -1,5 +1,5 @@
 """
-PalomaOS - File locks para escrituras concurrentes.
+PipeOs - File locks para escrituras concurrentes.
 Previene race conditions en operaciones read-modify-write sobre JSON files.
 """
 import asyncio

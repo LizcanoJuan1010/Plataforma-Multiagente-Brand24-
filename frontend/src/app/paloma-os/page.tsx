@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { OrchestratorChatView } from "@/components/paloma-os/OrchestratorChatView";
 
-function PalomaOSApp() {
+function PipeOsApp() {
   const searchParams = useSearchParams();
   const messageParam = searchParams.get("message");
 
@@ -15,10 +15,10 @@ function PalomaOSApp() {
   );
 }
 
-export default function PalomaOSPage() {
+export default function PipeOsPage() {
   return (
     <Suspense fallback={<div className="w-full h-full bg-[#080E1A]" />}>
-      <PalomaOSApp />
+      <PipeOsApp />
     </Suspense>
   );
 }

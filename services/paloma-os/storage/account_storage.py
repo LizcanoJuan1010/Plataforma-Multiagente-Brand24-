@@ -1,5 +1,5 @@
 """
-PalomaOS - Platform Account Storage.
+PipeOs - Platform Account Storage.
 CRUD para cuentas de plataformas conectadas (Twitter, Meta, Email, etc).
 MongoDB primary, JSON fallback.
 """

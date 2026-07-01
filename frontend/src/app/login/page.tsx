@@ -65,7 +65,7 @@ export default function LoginPage() {
 
           <h1 className="text-3xl lg:text-4xl font-black text-campaign-text tracking-tight mb-2">Panel Estrategico</h1>
           <p className="text-campaign-text-sec text-sm font-medium mb-8">
-            Ingresa tus credenciales para acceder al directorio electoral de la campana.
+            Ingresa tus credenciales para acceder a la plataforma.
           </p>
 
           <form onSubmit={handleSubmit} className="space-y-6">
@@ -89,7 +89,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="block w-full pl-11 pr-4 py-3.5 border border-gray-200 rounded-xl focus:ring-4 focus:ring-campaign-primary/10 focus:border-campaign-primary transition-all text-sm outline-none bg-gray-50/50 hover:bg-white text-campaign-text font-semibold shadow-sm"
-                  placeholder="usuario@palomavalencia.com"
+                  placeholder="usuario@ejemplo.com"
                 />
               </div>
             </div>
@@ -151,7 +151,7 @@ export default function LoginPage() {
         {/* Campaign background image */}
         <Image
             src="/fondo-campana.jpg"
-            alt="Campana Presidencial"
+            alt="Plataforma de inteligencia electoral"
             fill
             className="object-cover opacity-30 mix-blend-overlay"
             priority
@@ -169,10 +169,10 @@ export default function LoginPage() {
                 <span className="font-black text-3xl text-white tracking-widest opacity-80">2026</span>
              </div>
              <h2 className="text-4xl lg:text-5xl font-black text-white tracking-tighter leading-tight drop-shadow-xl">
-               Construyendo <br className="hidden lg:block"/> un pais de firmeza.
+               Inteligencia electoral <br className="hidden lg:block"/> en tiempo real.
              </h2>
              <p className="mt-6 text-lg text-campaign-bg/80 font-medium max-w-lg drop-shadow-md">
-               Plataforma analitica y operativa para el seguimiento del territorio, lideres y estructura base de la campana.
+               Plataforma analitica y operativa para el seguimiento del territorio, lideres y estructura base.
              </p>
 
              <div className="mt-12 glass-panel px-6 py-4 rounded-2xl flex items-center space-x-4 border border-white/10 bg-white/5 backdrop-blur-xl">

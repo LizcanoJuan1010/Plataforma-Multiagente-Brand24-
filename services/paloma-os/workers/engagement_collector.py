@@ -1,5 +1,5 @@
 """
-PalomaOS - Candidate Official Engagement Collector.
+PipeOs - Candidate Official Engagement Collector.
 Fetches posts from candidate official accounts and tracks engagement metrics.
 Runs as background task, separate from the mention collection loop.
 """

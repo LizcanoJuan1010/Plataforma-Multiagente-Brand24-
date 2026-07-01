@@ -47,9 +47,9 @@ function stringify(v: unknown): string | undefined {
   return String(v);
 }
 
-function getSecopUrl(c: FiscalContract): string | undefined {
-  // SECOP II devuelve `urlproceso` como objeto `{url: "..."}` (no string).
-  // Aceptamos ambas formas + fallback al derivado por backend.
+function getSecopUrl(c: FiscalContract): { url: string; label: string } | undefined {
+  // 1. URL oficial directa. SECOP II la trae como `{url:"..."}`; SECOP I (tras el
+  //    fix del normalizador) la trae como string plano de contratos.gov.co.
   const raw = c.urlproceso;
   let direct: string | undefined;
   if (typeof raw === "string") {
@@ -61,13 +61,54 @@ function getSecopUrl(c: FiscalContract): string | undefined {
   if (!direct && typeof c.urlproceso_derived === "string") {
     direct = c.urlproceso_derived;
   }
-  if (direct && /^https?:\/\//.test(direct)) return direct;
+  if (direct && /^https?:\/\//.test(direct)) {
+    const isSecop1 = /contratos\.gov\.co/i.test(direct);
+    return { url: direct, label: isSecop1 ? "Ver en SECOP I" : "Ver en SECOP" };
+  }
 
-  const portafolio = c.id_del_portafolio || c.proceso_de_compra;
-  if (portafolio) {
-    return `https://community.secop.gov.co/Public/Tendering/OpportunityDetail/Index?noticeUID=${encodeURIComponent(
-      String(portafolio),
-    )}`;
+  // 2. SECOP I sin urlproceso pero con nº de constancia → portal oficial legacy.
+  const constancia = c.numero_de_constancia;
+  if (constancia && /^\d+-\d+-\d+/.test(String(constancia).trim())) {
+    return {
+      url: `https://www.contratos.gov.co/consultas/detalleProceso.do?numConstancia=${encodeURIComponent(
+        String(constancia).trim(),
+      )}`,
+      label: "Ver en SECOP I",
+    };
+  }
+
+  // NO se fabrica el deep-link de community.secop desde proceso_de_compra:
+  // en SECOP II el noticeUID real (CO1.NTC.*) ≠ proceso_de_compra (CO1.BDOS.*),
+  // y los 108k SECOP II ya traen su urlproceso real arriba. Fabricarlo daba 502
+  // (p.ej. registros SIIF/SPI/PACO con id numérico → noticeUID inválido).
+  return undefined;
+}
+
+// Etiqueta de fuente para registros que no son contratos SECOP (no llevan link
+// de proceso): presupuesto, inversión, órdenes de compra, entidades.
+const SOURCE_LABELS: Record<string, string> = {
+  secop: "SECOP", secop1: "SECOP I", secop2: "SECOP II",
+  paco: "Órdenes de Compra · CCE", siif: "SIIF Nación · Ejecución presupuestal",
+  spi: "SPI · Inversión pública (SGR)", chip: "CHIP · Contaduría General",
+};
+function getSourceLabel(c: FiscalContract): string {
+  const key = (c._raw_source || c.source || "").toLowerCase();
+  return SOURCE_LABELS[key] || "datos.gov.co";
+}
+
+// Respaldo SIEMPRE disponible: el registro oficial en Datos Abiertos (Socrata),
+// que no depende del portal community.secop (que da 502 cuando su gateway Azure
+// está caído). Devuelve el JSON oficial del contrato filtrado por su id.
+function getOpenDataUrl(c: FiscalContract): string | undefined {
+  const proceso = c.proceso_de_compra ? String(c.proceso_de_compra) : "";
+  // SECOP II (proceso CO1.*) → dataset jbjy-vk9h
+  if (/^CO1\./i.test(proceso)) {
+    return `https://www.datos.gov.co/resource/jbjy-vk9h.json?proceso_de_compra=${encodeURIComponent(proceso)}`;
+  }
+  // SECOP I (nº de constancia) → dataset f789-7hwg
+  const constancia = c.numero_de_constancia ? String(c.numero_de_constancia).trim() : "";
+  if (constancia && /^\d+-\d+-\d+/.test(constancia)) {
+    return `https://www.datos.gov.co/resource/f789-7hwg.json?numero_de_constancia=${encodeURIComponent(constancia)}`;
   }
   return undefined;
 }
@@ -162,6 +203,7 @@ export function ContractDetailModal({ contract: initial, onClose, entityName }: 
   const hasAnomalies = score > 0 || (c.anomaly_flags && c.anomaly_flags.length > 0);
   const entity = entityName || c.nombre_entidad;
   const secopUrl = useMemo(() => getSecopUrl(c), [c]);
+  const openDataUrl = useMemo(() => getOpenDataUrl(c), [c]);
   const nit = c.documento_proveedor;
   const processId = c.proceso_de_compra || c.id || c.id_del_portafolio;
 
@@ -608,25 +650,49 @@ export function ContractDetailModal({ contract: initial, onClose, entityName }: 
           )}
         </div>
 
-        {/* Footer: link al SECOP original */}
-        <div className="sticky bottom-0 bg-white dark:bg-[#0f1729] border-t border-gray-100 dark:border-[#1e3054] px-6 py-3 flex items-center justify-between rounded-b-[24px]">
-          <p className="text-[10px] text-slate-500">
-            Datos públicos · datos.gov.co
-          </p>
-          {secopUrl ? (
-            <a
-              href={secopUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 text-[11px] font-bold px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-colors"
-            >
-              <ExternalLink size={12} />
-              Ver en SECOP
-            </a>
-          ) : (
-            <span className="text-[10px] text-slate-500">
-              Sin URL pública disponible
-            </span>
+        {/* Footer: links a la fuente oficial */}
+        <div className="sticky bottom-0 bg-white dark:bg-[#0f1729] border-t border-gray-100 dark:border-[#1e3054] px-6 py-3 rounded-b-[24px]">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-[10px] text-slate-500">
+              Datos públicos · datos.gov.co
+            </p>
+            <div className="flex items-center gap-2">
+              {/* Respaldo fiable: Datos Abiertos (no depende del portal SECOP) */}
+              {openDataUrl && (
+                <a
+                  href={openDataUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Registro oficial en Datos Abiertos (siempre disponible)"
+                  className="flex items-center gap-1.5 text-[11px] font-bold px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 border border-cyan-500/20 transition-colors"
+                >
+                  <ExternalLink size={12} />
+                  Datos Abiertos
+                </a>
+              )}
+              {secopUrl ? (
+                <a
+                  href={secopUrl.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 text-[11px] font-bold px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-colors"
+                >
+                  <ExternalLink size={12} />
+                  {secopUrl.label}
+                </a>
+              ) : !openDataUrl ? (
+                <span className="text-[10px] text-slate-500">
+                  Fuente: {getSourceLabel(c)} · sin enlace directo
+                </span>
+              ) : null}
+            </div>
+          </div>
+          {/* Nota: el portal de SECOP (Azure) es intermitente y puede dar 502 */}
+          {secopUrl?.label?.includes("SECOP") && (
+            <p className="text-[9.5px] text-slate-400 dark:text-slate-500 mt-2 text-right leading-snug">
+              ¿SECOP responde <span className="font-bold">502</span>? Su portal es intermitente (falla de su servidor).
+              Usa <span className="text-cyan-500 font-bold">Datos Abiertos</span> como respaldo oficial.
+            </p>
           )}
         </div>
       </div>

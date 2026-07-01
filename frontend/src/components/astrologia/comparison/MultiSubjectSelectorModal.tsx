@@ -175,12 +175,17 @@ export function MultiSubjectSelectorModal({
     []
   );
 
-  const canConfirm = selected.length >= MIN_SUBJECTS;
+  // Confirmable con 1 (→ perfil único) o ≥2 (→ comparación).
+  const canConfirm = selected.length >= 1;
+  const isSingle = selected.length === 1;
+  const singleName = isSingle
+    ? subjects.find((s) => s.subject_id === selected[0])?.name || ""
+    : "";
   const remainingSlots = MAX_SUBJECTS - selected.length;
 
   const handleConfirm = () => {
     if (!canConfirm) {
-      toast.error(`Selecciona al menos ${MIN_SUBJECTS} personas`);
+      toast.error("Selecciona al menos una persona");
       return;
     }
     if (userId) {
@@ -248,8 +253,7 @@ export function MultiSubjectSelectorModal({
                   Analizar varias personas
                 </h2>
                 <p className="text-[11px] sm:text-xs text-slate-400">
-                  Selecciona entre {MIN_SUBJECTS} y {MAX_SUBJECTS} personas para
-                  comparar.
+                  Selecciona 1 persona para ver su perfil, o {MIN_SUBJECTS}–{MAX_SUBJECTS} para comparar.
                 </p>
               </div>
               <button
@@ -394,7 +398,7 @@ export function MultiSubjectSelectorModal({
               <div className="flex items-center justify-between gap-3">
                 <SelectionCounter
                   selected={selected.length}
-                  min={MIN_SUBJECTS}
+                  min={1}
                   max={MAX_SUBJECTS}
                   remaining={remainingSlots}
                 />
@@ -411,11 +415,11 @@ export function MultiSubjectSelectorModal({
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold bg-gradient-to-br from-purple-500 to-amber-500 text-white hover:from-purple-400 hover:to-amber-400 disabled:from-slate-700 disabled:to-slate-700 disabled:text-slate-500 disabled:cursor-not-allowed transition-all"
                   >
                     <Sparkles size={13} />
-                    {canConfirm
-                      ? `Comparar ${selected.length} ${
-                          selected.length === 1 ? "persona" : "personas"
-                        }`
-                      : `Selecciona ${MIN_SUBJECTS - selected.length} más`}
+                    {selected.length === 0
+                      ? "Selecciona una persona"
+                      : isSingle
+                      ? `Ver perfil${singleName ? ` de ${singleName}` : ""}`
+                      : `Comparar ${selected.length} personas`}
                   </button>
                 </div>
               </div>

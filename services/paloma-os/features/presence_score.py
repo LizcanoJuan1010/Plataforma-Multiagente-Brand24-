@@ -1,5 +1,5 @@
 """
-PalomaOS - Presence Score Calculator.
+PipeOs - Presence Score Calculator.
 Computes a 0-100 score per candidate based on mention volume, reach,
 sentiment, engagement, and source diversity. Inspired by Brand24.
 """

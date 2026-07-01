@@ -1,13 +1,13 @@
 # PlataformaPolitica
 
-Plataforma administrativa de campana politica con backend AI (PalomaOS) y dashboard web (Next.js).
+Plataforma administrativa de campana politica con backend AI (PipeOs) y dashboard web (Next.js).
 
 ## Estructura
 
 ```
 PlataformaPolitica/
-├── PalomaOS/                  # Backend - FastAPI + AI agents
-│   ├── docker-compose.yml     # Levanta PalomaOS + Evolution API (WhatsApp)
+├── PipeOs/                  # Backend - FastAPI + AI agents
+│   ├── docker-compose.yml     # Levanta PipeOs + Evolution API (WhatsApp)
 │   └── ...
 └── PalomaValenciaAdministrativePlatform/  # Frontend - Next.js
     └── ...
@@ -34,7 +34,7 @@ Copiar los archivos de ejemplo y completar con las credenciales reales:
 
 ```bash
 # Backend
-cp PalomaOS/.env.example PalomaOS/.env
+cp PipeOs/.env.example PipeOs/.env
 
 # Frontend
 cp PalomaValenciaAdministrativePlatform/.env.example PalomaValenciaAdministrativePlatform/.env
@@ -42,15 +42,15 @@ cp PalomaValenciaAdministrativePlatform/.env.example PalomaValenciaAdministrativ
 
 Editar ambos archivos `.env` con los valores reales (API keys, Google Sheets IDs, etc).
 
-### 3. Levantar el backend (PalomaOS)
+### 3. Levantar el backend (PipeOs)
 
 ```bash
-cd PalomaOS
+cd PipeOs
 docker compose up -d
 ```
 
 Esto levanta:
-- **PalomaOS** en `http://localhost:8000` - Backend con agentes AI
+- **PipeOs** en `http://localhost:8000` - Backend con agentes AI
 - **Evolution API** en `http://localhost:8080` - Bridge de WhatsApp
 
 ### 4. Levantar el frontend

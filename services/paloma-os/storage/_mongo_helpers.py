@@ -1,5 +1,5 @@
 """
-PalomaOS - MongoDB helpers para escritura segura desde contextos sync.
+PipeOs - MongoDB helpers para escritura segura desde contextos sync.
 Patron: JSON siempre (garantizado), MongoDB best-effort (async).
 Para funciones async, se usa await directamente (no necesitan este helper).
 """

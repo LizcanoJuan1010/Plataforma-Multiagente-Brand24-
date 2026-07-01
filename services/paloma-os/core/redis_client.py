@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente Redis async per-loop.
+PipeOs - Cliente Redis async per-loop.
 
 Mismo patrón que db.py / core/llm_router.py: redis-py ata el cliente al event
 loop donde se crea. Si otro loop (worker en thread) reusa el cliente, rompe

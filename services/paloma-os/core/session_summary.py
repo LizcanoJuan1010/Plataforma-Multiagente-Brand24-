@@ -1,5 +1,5 @@
 """
-PalomaOS - Compactación rolling de historial de conversación.
+PipeOs - Compactación rolling de historial de conversación.
 
 Sin compactación, una sesión larga (10+ turnos) genera dos problemas:
   1. El classifier (last 3 msgs) pierde el hilo del turno 7 que referencia el turno 2.
@@ -32,7 +32,7 @@ SUMMARY_TEMPERATURE = 0.2
 
 
 _SUMMARY_SYSTEM_PROMPT = (
-    "Eres un compactador de conversaciones para un asistente de campaña política. "
+    "Eres un compactador de conversaciones para un asistente de análisis e información política. "
     "Recibirás los mensajes más viejos de un chat y debes producir un resumen "
     "ULTRA conciso en bullet points (máx 8 bullets) que capture:\n"
     "- Qué pidió el usuario y qué se le respondió en cada bloque relevante.\n"

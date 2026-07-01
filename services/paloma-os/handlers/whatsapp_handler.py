@@ -1,5 +1,5 @@
 """
-PalomaOS - Handler de eventos WhatsApp (webhooks de Evolution API).
+PipeOs - Handler de eventos WhatsApp (webhooks de Evolution API).
 Procesa mensajes entrantes, rutea a agentes, detecta crisis, gestiona chatbot.
 Incluye: sanitizacion de input, rate limiting, locks de concurrencia.
 """
@@ -108,7 +108,7 @@ def sanitize_user_input(text: str) -> str:
     # Detectar patrones de injection
     if _INJECTION_PATTERNS.search(text):
         logger.warning(f"[Security] Posible prompt injection detectado: {text[:100]}")
-        return "[El usuario envio un mensaje que no pudo ser procesado. Responde amablemente que solo puedes ayudar con informacion de la campana de Paloma Valencia.]"
+        return "[El usuario envio un mensaje que no pudo ser procesado. Responde amablemente que solo puedes ayudar con la informacion de la organizacion configurada.]"
     return text
 
 
@@ -277,7 +277,7 @@ async def _handle_direct_message(instance: str, remote_jid: str, msg: dict, text
 
 
 async def _chatbot_respond(instance: str, phone: str, user_message: str):
-    """Route message to PalomaOS chatbot agent and respond."""
+    """Route message to PipeOs chatbot agent and respond."""
     # Import here to avoid circular imports
     from core.agents import AgentOrchestrator
 

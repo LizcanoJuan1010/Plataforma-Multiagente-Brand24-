@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente Google Sheets.
+PipeOs - Cliente Google Sheets.
 Acceso directo a los datos de la campana (actores politicos, territorios, votos).
 Reutiliza la misma service account que la plataforma Next.js.
 """

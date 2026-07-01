@@ -172,7 +172,7 @@ export function CampaignCountdown() {
       {/* Progress Bar */}
       <div className="mb-5 relative z-10">
         <div className="flex items-center justify-between mb-1.5">
-          <span className="text-[9px] font-black uppercase tracking-widest text-campaign-text-sec/30">Progreso de campana</span>
+          <span className="text-[9px] font-black uppercase tracking-widest text-campaign-text-sec/30">Progreso electoral</span>
           <span className="text-[10px] font-bold text-campaign-text-sec/40">{Math.round(progress)}%</span>
         </div>
         <div className="h-2.5 bg-gray-100 dark:bg-[#0f1729] rounded-full overflow-hidden">

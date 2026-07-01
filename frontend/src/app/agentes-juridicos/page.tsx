@@ -29,6 +29,10 @@ interface LegalNorm {
   estado: string;
   relevancia: string;
   resumen_ia: string;
+  enlace?: string;
+  fuente_oficial?: string;
+  verificado?: boolean;
+  materia?: string;
 }
 
 interface LegalStats {
@@ -68,7 +72,7 @@ export default function MonitoreoLegislativoPage() {
   const [selectedAlert, setSelectedAlert] = useState<LegalAlert | null>(null);
 
   // Tab
-  const [tab, setTab] = useState<"alertas" | "normas">("alertas");
+  const [tab, setTab] = useState<"alertas" | "normas">("normas");
 
   useEffect(() => {
     Promise.all([
@@ -168,16 +172,13 @@ export default function MonitoreoLegislativoPage() {
       </div>
 
       {/* Tabs */}
+      {/* Solo "Normas oficiales": las alertas de prensa legal se retiraron de
+          esta vista (eran recortes de noticias, no normas). */}
       <div className="flex gap-2">
-        <button onClick={() => { setTab("alertas"); setPage(0); }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition ${tab === "alertas" ? "bg-purple-500 text-white" : "bg-white dark:bg-[#162036] text-slate-400 border border-gray-100 dark:border-[#1e3054]"}`}
-        >
-          <AlertTriangle size={12} className="inline mr-1" /> Alertas ({alerts.length})
-        </button>
         <button onClick={() => { setTab("normas"); setPage(0); }}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition ${tab === "normas" ? "bg-purple-500 text-white" : "bg-white dark:bg-[#162036] text-slate-400 border border-gray-100 dark:border-[#1e3054]"}`}
+          className="px-4 py-2 rounded-xl text-xs font-bold transition bg-purple-500 text-white"
         >
-          <BookOpen size={12} className="inline mr-1" /> Normas ({norms.length})
+          <BookOpen size={12} className="inline mr-1" /> Normas oficiales ({norms.length})
         </button>
       </div>
 
@@ -280,17 +281,27 @@ export default function MonitoreoLegislativoPage() {
       {tab === "normas" && (
         <div className="space-y-3">
           {norms.length === 0 ? (
-            <div className="bg-white dark:bg-[#162036] border border-gray-100 dark:border-[#1e3054] rounded-2xl p-8 text-center text-sm text-slate-500">Sin normas en seguimiento</div>
+            <div className="bg-white dark:bg-[#162036] border border-gray-100 dark:border-[#1e3054] rounded-2xl p-8 text-center text-sm text-slate-500">Sin normas oficiales aún. Se descubren automáticamente desde SUIN-Juriscol.</div>
           ) : norms.map((n, i) => (
             <div key={`${n.id}-${i}`} className="bg-white dark:bg-[#162036] border border-gray-100 dark:border-[#1e3054] rounded-xl p-4">
               <div className="flex items-center gap-2 flex-wrap mb-2">
                 <span className="text-[9px] font-black uppercase tracking-widest text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded-full">{n.tipo}</span>
                 <span className={`w-2 h-2 rounded-full ${n.relevancia === "critica" ? "bg-red-500" : n.relevancia === "media" ? "bg-amber-500" : "bg-blue-500"}`} />
                 <span className="text-[9px] font-bold text-slate-500 uppercase">{n.estado}</span>
+                {n.verificado && <span className="text-[9px] font-black uppercase tracking-wider text-green-500 bg-green-500/10 px-2 py-0.5 rounded-full">✓ Verificada</span>}
               </div>
               <h3 className="font-bold text-sm text-campaign-text dark:text-white">{n.titulo}</h3>
               {n.entidad && <p className="text-[10px] font-bold text-purple-400 uppercase tracking-wider mt-0.5">{n.entidad}</p>}
               {n.resumen_ia && <p className="text-xs text-slate-400 mt-2">{n.resumen_ia}</p>}
+              {(n.fuente_oficial || n.enlace) && (
+                <a href={n.fuente_oficial || n.enlace} target="_blank" rel="noopener noreferrer"
+                  className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 bg-blue-50 dark:bg-blue-900/10 border border-blue-200 dark:border-blue-900/30 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/20 transition group"
+                >
+                  <ExternalLink size={12} className="text-campaign-primary" />
+                  <span className="text-[11px] font-bold text-campaign-text dark:text-white">Ver fuente oficial (SUIN-Juriscol)</span>
+                  <span className="text-[11px] text-campaign-primary font-bold group-hover:translate-x-0.5 transition-transform">&rarr;</span>
+                </a>
+              )}
             </div>
           ))}
         </div>

@@ -1,5 +1,5 @@
 """
-PalomaOS - Background Worker Manager.
+PipeOs - Background Worker Manager.
 Ejecuta workers pesados (social, fiscal, monitor, legal, engagement, interviews)
 en threads separados con sus propios event loops, para que NUNCA bloqueen
 el event loop principal donde corre el chat y la API HTTP.

@@ -1,5 +1,5 @@
 """
-PalomaOS - Storage para datos de WhatsApp.
+PipeOs - Storage para datos de WhatsApp.
 MongoDB primary, JSON fallback si no hay conexion.
 Almacena mensajes de grupo, chatbot, encuestas, audit log y alertas.
 """

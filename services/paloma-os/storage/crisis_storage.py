@@ -1,5 +1,5 @@
 """
-PalomaOS - Crisis Storage.
+PipeOs - Crisis Storage.
 Almacenamiento basado en JSON para historial de crisis y post-mortems.
 Patron identico a legal_storage.py.
 """

@@ -85,7 +85,7 @@ export async function GET() {
   const paloma = await checkConnection(`${palomaUrl}/docs`);
   results.push({
     id: "paloma-os",
-    name: "PalomaOS Backend",
+    name: "PipeOs Backend",
     description: "Motor de IA, agentes y orquestador principal (FastAPI)",
     category: "backend",
     status: paloma.ok ? "connected" : "error",
@@ -153,7 +153,7 @@ export async function GET() {
   results.push(envCheck(
     "google-sheets-notes",
     "Google Sheets — Notas Privadas",
-    "Hoja de notas privadas (solo Jefe de Campana)",
+    "Hoja de notas privadas (solo Administrador)",
     "sheets",
     { GOOGLE_SHEET_ID_NOTES: process.env.GOOGLE_SHEET_ID_NOTES },
   ));

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiUrl } from "@/lib/apiBase";
+import { apiUrl, getApiBase } from "@/lib/apiBase";
 import { CharactersGallery } from "@/components/video-strategy/CharactersGallery";
 import {
   AlertTriangle,
@@ -535,7 +535,7 @@ export default function VideoStrategyPage() {
 
       {/* Personajes para Video — galería + crear nuevo */}
       <CharactersGallery
-        apiUrl={apiUrl("")}
+        apiUrl={getApiBase()}
         onCharactersChange={(chars) => setCharacters(chars as any)}
       />
 

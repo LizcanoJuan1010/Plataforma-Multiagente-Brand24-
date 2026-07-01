@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# PalomaOS - Configurar SSL con Let's Encrypt
+# PipeOs - Configurar SSL con Let's Encrypt
 # Uso: bash scripts/setup-ssl.sh tudominio.com
 # =============================================================================
 set -Eeuo pipefail
@@ -15,7 +15,7 @@ if [ -z "$DOMAIN" ]; then
 fi
 
 echo "============================================="
-echo "  PalomaOS - Setup SSL para $DOMAIN"
+echo "  PipeOs - Setup SSL para $DOMAIN"
 echo "============================================="
 
 # ---- 1. Verificar que nginx esta corriendo ----

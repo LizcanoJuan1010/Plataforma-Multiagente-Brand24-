@@ -1,5 +1,5 @@
 """
-PalomaOS - Detector de manipulacion y comportamiento coordinado inautentico.
+PipeOs - Detector de manipulacion y comportamiento coordinado inautentico.
 Detecta campanas de bots, posting coordinado, astroturfing y desinformacion.
 """
 import re

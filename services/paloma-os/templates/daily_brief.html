@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Informe de Inteligencia Estrategica - PalomaOS</title>
+<title>Informe de Inteligencia Estrategica - PipeOs</title>
 <style>
   /* Reset & Base */
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -282,7 +282,7 @@
   .badge-amenaza-bajo { background: #f0fdf4; color: #16a34a; }
   .badge-amenaza-nulo { background: #f1f5f9; color: #94a3b8; }
 
-  /* Paloma Analysis */
+  /* Subject Analysis */
   .paloma-section {
     background: linear-gradient(180deg, #eff6ff 0%, #ffffff 100%);
   }
@@ -766,12 +766,12 @@
   <!-- Header -->
   <div class="header">
     <div class="header-top">
-      <div class="logo">Paloma<span>OS</span></div>
+      <div class="logo">Pipe<span>Os</span></div>
       <div class="countdown-badge">{{ dias_para_eleccion }} dias para la eleccion</div>
     </div>
     <div class="header-date">{{ fecha_generacion }}</div>
     <div class="header-title">Informe de Inteligencia Estrategica</div>
-    <div class="header-subtitle">Campana Paloma Valencia Laserna — Centro Democratico</div>
+    <div class="header-subtitle">{{ sujeto_principal if sujeto_principal else 'Inteligencia electoral' }}</div>
     <div class="confidential-badge">Confidencial — Uso interno del equipo</div>
   </div>
 
@@ -819,7 +819,7 @@
     <div class="score-grid">
       {% for nombre, scores in score_del_dia.items() %}
       {% if scores is mapping and scores.total is defined %}
-      <div class="score-card {{ 'score-card-paloma' if 'paloma' in nombre|lower or 'valencia' in nombre|lower else 'score-card-rival' }}">
+      <div class="score-card {{ 'score-card-paloma' if 'sujeto' in nombre|lower or (sujeto_principal and sujeto_principal|lower in nombre|lower) else 'score-card-rival' }}">
         <div class="score-name">{{ nombre }}</div>
         <div class="score-total">{{ scores.total }}/10</div>
         <div class="score-breakdown">
@@ -833,41 +833,41 @@
   </div>
   {% endif %}
 
-  <!-- Analisis Paloma Valencia -->
-  {% if analisis_paloma %}
+  <!-- Analisis del sujeto principal -->
+  {% if analisis_sujeto %}
   <div class="section paloma-section">
     <div class="section-title">
-      <span class="section-icon">🕊️</span> Analisis Paloma Valencia
+      <span class="section-icon">🕊️</span> Analisis del Sujeto Principal
     </div>
 
-    {% if analisis_paloma.estado_actual %}
-    <div class="paloma-estado">{{ analisis_paloma.estado_actual }}</div>
+    {% if analisis_sujeto.estado_actual %}
+    <div class="paloma-estado">{{ analisis_sujeto.estado_actual }}</div>
     {% endif %}
 
     <div class="paloma-grid">
-      {% if analisis_paloma.fortalezas_detectadas %}
+      {% if analisis_sujeto.fortalezas_detectadas %}
       <div class="paloma-col">
         <div class="paloma-list-title paloma-list-title-fortalezas">Fortalezas</div>
-        {% for f in analisis_paloma.fortalezas_detectadas %}
+        {% for f in analisis_sujeto.fortalezas_detectadas %}
         <div class="paloma-item">✅ {{ f }}</div>
         {% endfor %}
       </div>
       {% endif %}
 
-      {% if analisis_paloma.debilidades_detectadas %}
+      {% if analisis_sujeto.debilidades_detectadas %}
       <div class="paloma-col">
         <div class="paloma-list-title paloma-list-title-debilidades">Debilidades</div>
-        {% for d in analisis_paloma.debilidades_detectadas %}
+        {% for d in analisis_sujeto.debilidades_detectadas %}
         <div class="paloma-item">⚠️ {{ d }}</div>
         {% endfor %}
       </div>
       {% endif %}
     </div>
 
-    {% if analisis_paloma.oportunidades_inmediatas %}
+    {% if analisis_sujeto.oportunidades_inmediatas %}
     <div style="margin-top: 16px;">
       <div class="paloma-list-title paloma-list-title-oportunidades">Oportunidades Inmediatas</div>
-      {% for o in analisis_paloma.oportunidades_inmediatas %}
+      {% for o in analisis_sujeto.oportunidades_inmediatas %}
       <div class="paloma-item">💡 {{ o }}</div>
       {% endfor %}
     </div>
@@ -882,8 +882,8 @@
       <span class="section-icon">🏆</span> Ranking de Candidatos — Movimiento del Dia
     </div>
     {% for i, cand in enumerate(ranking_candidatos, 1) %}
-    {% set is_paloma = 'paloma' in (cand.candidato|default(''))|lower or 'valencia' in (cand.candidato|default(''))|lower %}
-    <div class="candidate-row {{ 'candidate-row-paloma' if is_paloma else '' }}">
+    {% set is_subject = sujeto_principal and sujeto_principal|lower in (cand.candidato|default(''))|lower %}
+    <div class="candidate-row {{ 'candidate-row-paloma' if is_subject else '' }}">
       <div class="candidate-rank">{{ i }}</div>
       <div class="candidate-info">
         <div class="candidate-name">{{ cand.candidato|default('') }}</div>
@@ -893,7 +893,7 @@
       <div class="candidate-badges">
         {% set trend = cand.tendencia_vs_ayer|default('estable') %}
         <span class="badge-trend badge-{{ trend }}">{{ trend|upper }}</span>
-        {% set amenaza = cand.nivel_amenaza_para_paloma|default('nulo') %}
+        {% set amenaza = cand.nivel_amenaza_para_sujeto|default(cand.nivel_amenaza_para_paloma|default('nulo')) %}
         {% if amenaza != 'nulo' %}
         <span class="badge-amenaza badge-amenaza-{{ amenaza }}">{{ amenaza }}</span>
         {% endif %}
@@ -936,7 +936,7 @@
     <div class="narrative-box">
       <div class="narrative-dominant">{{ batalla_de_narrativas.narrativa_dominante_hoy|default('N/A') }}</div>
       <div class="narrative-detail"><b>Controlada por:</b> {{ batalla_de_narrativas.quien_la_controla|default('N/A') }}</div>
-      <div class="narrative-detail"><b>Posicion de Paloma:</b> {{ batalla_de_narrativas.posicion_de_paloma|default('N/A') }}</div>
+      <div class="narrative-detail"><b>Posicion del sujeto:</b> {{ batalla_de_narrativas.posicion_del_sujeto|default(batalla_de_narrativas.posicion_de_paloma|default('N/A')) }}</div>
       {% if batalla_de_narrativas.recomendacion_narrativa %}
       <div class="narrative-reco">💬 {{ batalla_de_narrativas.recomendacion_narrativa }}</div>
       {% endif %}
@@ -960,7 +960,7 @@
     </div>
     {% if mapa_de_redes.oportunidades_de_contenido %}
     <div style="margin-top: 12px;">
-      <div class="social-label" style="margin-bottom: 8px;">Ideas de contenido para Paloma</div>
+      <div class="social-label" style="margin-bottom: 8px;">Ideas de contenido para el sujeto</div>
       {% for idea in mapa_de_redes.oportunidades_de_contenido %}
       <span class="content-idea">💡 {{ idea }}</span>
       {% endfor %}
@@ -990,9 +990,9 @@
         <div class="news-content">
           <div class="news-title">
             {{ noticia.titulo }}
-            {% if noticia.impacto_para_paloma is defined and noticia.impacto_para_paloma != 'neutro' %}
-            <span class="impacto-badge impacto-{{ noticia.impacto_para_paloma|default('neutro') }}">
-              {{ noticia.impacto_para_paloma|default('')|upper }}
+            {% if noticia.impacto_para_sujeto is defined and noticia.impacto_para_sujeto != 'neutro' %}
+            <span class="impacto-badge impacto-{{ noticia.impacto_para_sujeto|default('neutro') }}">
+              {{ noticia.impacto_para_sujeto|default('')|upper }}
             </span>
             {% endif %}
           </div>
@@ -1135,7 +1135,7 @@
   <!-- Footer -->
   <div class="footer">
     <div class="footer-confidential">Documento Confidencial — Solo para uso del equipo de campana</div>
-    Generado por PalomaOS el {{ fecha_generacion }}<br>
+    Generado por PipeOs el {{ fecha_generacion }}<br>
     Informe automatico de inteligencia estrategica · Eleccion presidencial Colombia 2026
   </div>
 </div>

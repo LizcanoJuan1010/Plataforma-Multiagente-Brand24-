@@ -1,5 +1,5 @@
 """
-PalomaOS - YouTube Interview Analyzer.
+PipeOs - YouTube Interview Analyzer.
 Discovers, transcribes, and analyzes candidate interviews/podcasts/debates
 on YouTube using LLMs to extract positions, promises, and contradictions.
 
@@ -197,13 +197,36 @@ class InterviewAnalyzer:
 
     def get_transcript(self, video_id: str) -> str | None:
         """Get transcript for a YouTube video using auto-generated subtitles."""
+        import os
         try:
             from youtube_transcript_api import YouTubeTranscriptApi
         except ImportError:
             logger.error("[Interviews] youtube-transcript-api not installed")
             return None
 
-        api = YouTubeTranscriptApi()
+        # YouTube banea IPs de datacenter (RequestBlocked/IpBlocked) -> el VPS
+        # no puede bajar transcripts directo. Si hay credenciales de proxy
+        # residencial en env, enruta por ahí; si no, conexión directa (igual
+        # que antes). Webshare es el proveedor recomendado por el autor de la lib.
+        proxy_config = None
+        try:
+            ws_user = os.getenv("WEBSHARE_PROXY_USERNAME")
+            ws_pass = os.getenv("WEBSHARE_PROXY_PASSWORD")
+            if ws_user and ws_pass:
+                from youtube_transcript_api.proxies import WebshareProxyConfig
+                proxy_config = WebshareProxyConfig(
+                    proxy_username=ws_user, proxy_password=ws_pass
+                )
+            elif os.getenv("YT_PROXY_HTTP_URL"):
+                from youtube_transcript_api.proxies import GenericProxyConfig
+                _h = os.getenv("YT_PROXY_HTTP_URL")
+                proxy_config = GenericProxyConfig(
+                    http_url=_h, https_url=os.getenv("YT_PROXY_HTTPS_URL") or _h
+                )
+        except Exception as e:
+            logger.warning(f"[Interviews] proxy_config invalido, conexion directa: {e}")
+
+        api = YouTubeTranscriptApi(proxy_config=proxy_config)
 
         # Try manual transcripts first, then auto-generated
         try:

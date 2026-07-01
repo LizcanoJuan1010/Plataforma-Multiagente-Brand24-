@@ -1,5 +1,5 @@
 """
-PalomaOS - Legal Handler (Monitor Juridico Proactivo).
+PipeOs - Legal Handler (Monitor Juridico Proactivo).
 Pipeline: RSS/Web scan -> Filtrado por keywords -> Clasificacion LLM -> Alertas.
 Patron similar a monitor.py.
 """
@@ -403,20 +403,12 @@ async def classify_and_store_items(items: list[dict]):
             "entities": extract_candidates(full_text),
         })
 
-        # Also save as a tracked norm if it looks like legislation/regulation
-        norm_type = _detect_norm_type(full_text)
-        if norm_type:
-            save_norm({
-                "tipo": norm_type,
-                "titulo": item["titulo"],
-                "entidad": item.get("fuente", ""),
-                "estado": "en_tramite" if norm_type == "proyecto_ley" else "vigente",
-                "relevancia": severity,
-                "resumen_ia": item.get("descripcion", "")[:400],
-                "impacto_campana": "",
-                "enlace": item.get("enlace", ""),
-            })
-            _legal_state["total_norms"] += 1
+        # NOTA: el path "noticia -> norma" quedó RETIRADO. Antes esto guardaba
+        # recortes de prensa (Bing/Google News) como si fueran normas en
+        # `legal_norms`, sin verificar (entidad = medio, enlace = redirect). Ahora
+        # las normas las provee el radar OFICIAL (handlers/legal_norm_radar.py,
+        # SUIN-Juriscol) verificadas y con fuente oficial. La noticia se conserva
+        # únicamente como alerta (save_alert, arriba).
 
         # Broadcast to SSE subscribers
         for q in legal_alert_subscribers:

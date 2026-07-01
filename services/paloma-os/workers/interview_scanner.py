@@ -1,5 +1,5 @@
 """
-PalomaOS - Interview Scanner Worker.
+PipeOs - Interview Scanner Worker.
 Background task that periodically scans YouTube for new candidate interviews.
 Runs every 6 hours, cycling through all candidates with priority weighting.
 """

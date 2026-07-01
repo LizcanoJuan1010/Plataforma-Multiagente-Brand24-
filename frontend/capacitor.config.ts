@@ -22,7 +22,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
  */
 const config: CapacitorConfig = {
   appId: "com.tudominio.palomaos",
-  appName: "PalomaOS",
+  appName: "PipeOs",
   webDir: "out",
   ios: {
     contentInset: "always",

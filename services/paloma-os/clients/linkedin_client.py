@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente para extraer informacion publica de LinkedIn.
+PipeOs - Cliente para extraer informacion publica de LinkedIn.
 Usa DuckDuckGo (DDGS) y Google News RSS como fuentes libres.
 No requiere API keys ni servicios de pago.
 """

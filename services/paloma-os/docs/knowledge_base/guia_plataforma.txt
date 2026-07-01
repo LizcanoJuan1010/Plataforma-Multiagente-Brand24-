@@ -1,10 +1,10 @@
 ================================================================================
-GUIA COMPLETA DE LA PLATAFORMA - PalomaOS y Panel Administrativo
+GUIA COMPLETA DE LA PLATAFORMA - PipeOs y Panel Administrativo
 ================================================================================
 
-Esta guia describe TODAS las funcionalidades de la plataforma de campana
-presidencial de Paloma Valencia 2026. Usa esta informacion para ayudar a
-cualquier miembro del equipo a entender y usar la plataforma.
+Esta guia describe TODAS las funcionalidades de la plataforma PipeOs.
+Usa esta informacion para ayudar a cualquier miembro del equipo de la
+organizacion configurada a entender y usar la plataforma.
 
 ================================================================================
 1. QUE ES LA PLATAFORMA?
@@ -12,27 +12,27 @@ cualquier miembro del equipo a entender y usar la plataforma.
 
 La plataforma tiene DOS partes principales que trabajan juntas:
 
-A) PalomaOS (Centro de Comando con IA)
+A) PipeOs (Centro de Comando con IA)
    - Es el "cerebro" de la campana. Tiene 12 agentes de inteligencia artificial
      especializados que ayudan con diferentes tareas.
    - Cada agente es como un asistente virtual experto en un tema especifico.
-   - Se accede desde: la pagina principal de PalomaOS o desde el Panel
-     Administrativo en la seccion "PalomaOS".
+   - Se accede desde: la pagina principal de PipeOs o desde el Panel
+     Administrativo en la seccion "PipeOs".
 
 B) Panel Administrativo (Dashboard)
    - Es la pantalla principal donde se ven los datos electorales, estadisticas
      y se administra la campana.
    - Tiene secciones para ver candidatos por modulo (Senado, Camara, etc.),
-     comentarios, seguridad y acceso a PalomaOS.
+     comentarios, seguridad y acceso a PipeOs.
    - Se accede con usuario y contrasena desde la pagina de login.
 
 ================================================================================
-2. COMO USAR PalomaOS (Centro de Comando)
+2. COMO USAR PipeOs (Centro de Comando)
 ================================================================================
 
-PASO 1 - Abrir PalomaOS:
-  - Desde el Panel Administrativo: haz clic en "PalomaOS" en el menu lateral.
-  - Directamente: accede a la URL de PalomaOS (normalmente puerto 8000).
+PASO 1 - Abrir PipeOs:
+  - Desde el Panel Administrativo: haz clic en "PipeOs" en el menu lateral.
+  - Directamente: accede a la URL de PipeOs (normalmente puerto 8000).
 
 PASO 2 - Entender la interfaz:
   - A la IZQUIERDA hay una barra lateral con iconos. Cada icono representa una
@@ -126,10 +126,10 @@ Enfocada en publicidad digital y analisis de busquedas.
 
   b) Analista de Consultas de Busqueda
      - QUE HACE: Analiza que buscan los ciudadanos en internet.
-     - CUANDO USARLO: Quieres saber que preguntas hace la gente sobre la
-       candidata, sobre temas politicos, o detectar temas emergentes.
+     - CUANDO USARLO: Quieres saber que preguntas hace la gente sobre el
+       sujeto configurado, sobre temas politicos, o detectar temas emergentes.
      - EJEMPLO: "Que buscan los colombianos sobre reforma pensional?" o
-       "Cuales son las busquedas mas frecuentes sobre Paloma Valencia?"
+       "Cuales son las busquedas mas frecuentes sobre el sujeto configurado?"
      - HERRAMIENTAS: Google Trends, busqueda web, graficos.
 
 --- DIVISION 4: SOPORTE Y WAR ROOM (color morado) ---
@@ -252,8 +252,8 @@ D) Comentarios:
 E) Seguridad:
    - Administracion de usuarios y permisos de acceso.
 
-F) PalomaOS (integrado):
-   - Acceso directo a PalomaOS desde el menu lateral.
+F) PipeOs (integrado):
+   - Acceso directo a PipeOs desde el menu lateral.
    - Se abre dentro del panel sin necesidad de ir a otra pagina.
 
 ================================================================================
@@ -384,7 +384,7 @@ R: Los agentes tienen un sistema de memoria que les permite guardar
 P: Que hago si el agente no entiende mi pregunta?
 R: Intenta reformular tu pregunta de forma mas especifica. Por ejemplo,
    en vez de "dime algo sobre seguridad", prueba "cuales son las 3
-   propuestas principales de Paloma Valencia sobre seguridad ciudadana?"
+   propuestas principales de la organizacion sobre seguridad ciudadana?"
 
 P: Como se que agente usar?
 R: Usa esta guia rapida:
@@ -438,7 +438,7 @@ R: En el Panel Administrativo puedes ver candidatos y datos de 5 niveles:
 1. SE ESPECIFICO: En vez de preguntas vagas, da contexto y detalle.
    Malo: "Dime sobre seguridad"
    Bueno: "Cuales son los 3 puntos principales de la propuesta de seguridad
-   de Paloma Valencia y como se comparan con lo que propone Petro?"
+   de la organizacion y como se comparan con las de otros actores?"
 
 2. USA VARIOS AGENTES: Combina las fortalezas de diferentes agentes.
    Un flujo ideal para contenido: Crear → Verificar legalmente → Adaptar

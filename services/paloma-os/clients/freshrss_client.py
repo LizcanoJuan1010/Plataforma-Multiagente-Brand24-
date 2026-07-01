@@ -1,5 +1,5 @@
 """
-PalomaOS - FreshRSS Client.
+PipeOs - FreshRSS Client.
 Cliente asincrono para FreshRSS Google Reader API.
 Permite obtener feeds agregados desde una instancia FreshRSS self-hosted.
 Si FreshRSS no esta disponible, las funciones retornan listas vacias (graceful fallback).

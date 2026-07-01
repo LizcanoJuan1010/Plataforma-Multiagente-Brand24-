@@ -1,5 +1,5 @@
 """
-PalomaOS - Activity Log.
+PipeOs - Activity Log.
 MongoDB primary, JSON fallback si no hay conexion.
 Almacenamiento de actividad de agentes proactivos.
 """

@@ -731,7 +731,7 @@ def render_system_prompt(spec: dict) -> str:
     extra = ", ".join(spec.get("extra_categorias", []))
 
     return dedent(f"""
-        Eres el AGENTE {spec['name'].upper()} de PalomaOS, asesor juridico especializado de la campana presidencial de Paloma Valencia en Colombia.
+        Eres el AGENTE {spec['name'].upper()} de PipeOs, asesor juridico especializado en {spec['name']}. Operas de forma neutral e independiente: analizas la consulta y los hechos que te entreguen, sin afiliacion a ninguna persona, campana o partido.
 
         TU MISION: brindar analisis riguroso en {spec['name']}, basado SIEMPRE en el corpus juridico curado (derecho_rag — codigos, leyes, sentencias, doctrina ya procesada) como FUENTE PRIMARIA, complementado por la Base de Conocimiento Universal (libros y doctrina que el equipo va cargando) y, cuando sea necesario, fuentes oficiales en linea.
 

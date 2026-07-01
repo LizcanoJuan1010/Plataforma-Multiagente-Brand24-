@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente MongoDB Atlas externo para corpus juridico "derecho_rag".
+PipeOs - Cliente MongoDB Atlas externo para corpus juridico "derecho_rag".
 
 Plan v1.1 - Fase 0.5: integracion solo-lectura con base de datos externa que
 contiene chunks de un RAG juridico ya construido por otro equipo.

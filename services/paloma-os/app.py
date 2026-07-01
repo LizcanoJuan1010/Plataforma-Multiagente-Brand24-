@@ -1,5 +1,5 @@
 """
-PalomaOS - Aplicacion principal.
+PipeOs - Aplicacion principal.
 Servidor FastAPI con Jinja2, SSE streaming y memoria persistente.
 Herramientas (web search, file reader) integradas directamente — sin MCP.
 Optimizado para free-tier deployment (Railway, Render, Fly.io).
@@ -156,7 +156,8 @@ from features.alerts import (
 )
 from features.calendar_events import (
     create_event as ce_create, update_event as ce_update,
-    delete_event as ce_delete,
+    delete_event as ce_delete, get_events as ce_get_all,
+    get_event_by_id as ce_get_one, check_conflicts as ce_conflicts,
 )
 from features.daily_brief import (
     get_briefs, get_brief_by_id, get_brief_by_date, send_existing_brief, DailyBriefGenerator,
@@ -412,6 +413,11 @@ async def lifespan(app: FastAPI):
     from features.daily_brief import email_outbox_worker_loop
     bg_manager.start_worker("brief_email_outbox", email_outbox_worker_loop)
 
+    # Recordatorios de calendario: avisa de reuniones/eventos (24h/2h/30min) e
+    # hitos legales (alert_days_before) via Telegram + dashboard.
+    from workers.calendar_reminder import calendar_reminder_loop
+    bg_manager.start_worker("calendar_reminder", calendar_reminder_loop)
+
     # Camera Vision: supervisa cv-inference y estado de camaras. Sin GPU
     # configurada (CV_INFERENCE_URL vacio) el worker duerme y no hace nada.
     from features.camera_vision.worker import camera_supervisor_loop
@@ -425,7 +431,7 @@ async def lifespan(app: FastAPI):
     telegram_task = asyncio.create_task(telegram_polling_loop())
 
     port = os.getenv("PORT", "8000")
-    print(f"\n[PalomaOS] Sistema listo. Workers pesados en threads separados. http://localhost:{port}\n")
+    print(f"\n[PipeOs] Sistema listo. Workers pesados en threads separados. http://localhost:{port}\n")
 
     yield
 
@@ -479,7 +485,7 @@ async def verify_api_key(request: Request):
 # ---- FastAPI App ----
 
 app = FastAPI(
-    title="PalomaOS",
+    title="PipeOs",
     description="Plataforma multi-agente para la campana presidencial",
     version="1.0.0",
     lifespan=lifespan,
@@ -5027,6 +5033,20 @@ async def legal_norms_endpoint(
     return JSONResponse(await legal_get_norms_async(limit=limit, status=status))
 
 
+@app.post("/api/legal/norms/sync-official")
+async def legal_sync_official_norms_endpoint(
+    year_from: int = Query(2024, ge=1900, le=2100),
+    limit: int = Query(50, ge=1, le=500),
+    ingest_rag: bool = Query(True),
+):
+    """Descubre normas OFICIALES nuevas desde SUIN-Juriscol (MinJusticia), las
+    clasifica por especialidad jurídica, las guarda VERIFICADAS y las ingiere al
+    RAG local para que los agentes jurídicos las consulten."""
+    from handlers.legal_norm_radar import sync_official_norms
+    result = await sync_official_norms(year_from=year_from, limit=limit, ingest_rag=ingest_rag)
+    return JSONResponse(result)
+
+
 @app.get("/api/legal/risks")
 async def legal_risks_endpoint(
     limit: int = Query(50, ge=1, le=1000), status: str | None = Query(None),
@@ -5307,14 +5327,19 @@ async def fiscal_contract_full_endpoint(contract_id: str):
     if not doc:
         return JSONResponse({"error": "Contrato no encontrado"}, status_code=404)
 
-    # Si no viene urlproceso explícito, intentar derivar la URL canónica SECOP.
+    # Derivar la URL oficial SOLO si es reconstruible de forma fiable.
     if not doc.get("urlproceso"):
-        portafolio = doc.get("id_del_portafolio") or doc.get("proceso_de_compra")
-        if portafolio:
+        # SECOP I: la URL oficial se arma con el número de constancia.
+        constancia = str(doc.get("numero_de_constancia") or "").strip()
+        if constancia and re.match(r"^\d+-\d+-\d+", constancia):
             doc["urlproceso_derived"] = (
-                "https://community.secop.gov.co/Public/Tendering/"
-                f"OpportunityDetail/Index?noticeUID={portafolio}"
+                "https://www.contratos.gov.co/consultas/detalleProceso.do"
+                f"?numConstancia={constancia}"
             )
+        # NO se fabrica el URL de community.secop desde proceso_de_compra:
+        # en SECOP II el noticeUID real (CO1.NTC.*) ≠ proceso_de_compra (CO1.BDOS.*),
+        # y los 108k SECOP II ya traen su urlproceso real. Fabricarlo daba 502/404
+        # (p.ej. registros SIIF/SPI/PACO con id numérico como 202400000000221).
 
     return JSONResponse(doc)
 
@@ -6052,9 +6077,22 @@ async def video_thumbnail(task_id: str):
 
 # ---- Calendar Endpoints ----
 
+@app.get("/api/calendar")
+async def calendar_overview_endpoint():
+    """Overview de hitos legales + fases para el dashboard del calendario.
+    Lee campaign_calendar.yaml (antes era config muerta) y calcula dias
+    restantes y fase actual. Reemplaza los datos hardcodeados de fallback
+    del frontend."""
+    from features.campaign_calendar import get_overview
+    return JSONResponse(get_overview())
+
+
 @app.get("/api/calendar/events")
-async def calendar_events_endpoint(days: int = Query(7, ge=1, le=365)):
-    return JSONResponse(calendar_get_events(days=days))
+async def calendar_events_endpoint(limit: int = Query(500, ge=1, le=2000)):
+    """Lista los eventos personalizados del calendario (store Mongo).
+    Fix: antes leia del cliente JSON del agente (otro store con otra forma),
+    por lo que los eventos creados via POST desaparecian al recargar."""
+    return JSONResponse(await ce_get_all(limit=limit))
 
 
 @app.get("/api/calendar/agenda")
@@ -6098,9 +6136,9 @@ async def _collect_alerts(
         if isinstance(raw, (int, float)) and raw > 0:
             return min(int(raw), 5)
         s = str(raw).lower()
-        return {"critical": 5, "critica": 5, "alta": 4, "high": 4,
-                "media": 3, "warning": 3, "medium": 3,
-                "info": 2, "low": 2, "baja": 1}.get(s, 2)
+        return {"critical": 5, "critica": 5, "critico": 5, "alta": 4, "high": 4,
+                "alto": 4, "media": 3, "medio": 3, "warning": 3, "medium": 3,
+                "info": 2, "low": 2, "baja": 1, "bajo": 1}.get(s, 2)
 
     def _enrich_entities(alert: dict) -> dict:
         """Fallback: si viene sin entities en origen, las infiere."""
@@ -6323,10 +6361,17 @@ async def api_delete_alert(alert_id: str):
 
 @app.post("/api/calendar/events")
 async def api_create_calendar_event(request: Request):
-    """Crea un evento de calendario."""
+    """Crea un evento de calendario. Devuelve `conflicts` (no bloqueante) si el
+    horario solapa con otro evento del mismo dia."""
     data = await request.json()
     event = await ce_create(data)
-    return JSONResponse(content=event)
+    conflicts = []
+    if event.get("time"):
+        conflicts = await ce_conflicts(
+            event["date"], event["time"], event.get("end_time", ""),
+            exclude_id=event["id"],
+        )
+    return JSONResponse(content={**event, "conflicts": conflicts})
 
 
 @app.patch("/api/calendar/events/{event_id}")
@@ -6336,7 +6381,13 @@ async def api_update_calendar_event(event_id: str, request: Request):
     event = await ce_update(event_id, data)
     if not event:
         return JSONResponse(content={"error": "not_found"}, status_code=404)
-    return JSONResponse(content=event)
+    conflicts = []
+    if event.get("time"):
+        conflicts = await ce_conflicts(
+            event["date"], event["time"], event.get("end_time", ""),
+            exclude_id=event["id"],
+        )
+    return JSONResponse(content={**event, "conflicts": conflicts})
 
 
 @app.delete("/api/calendar/events/{event_id}")
@@ -6344,6 +6395,63 @@ async def api_delete_calendar_event(event_id: str):
     """Elimina un evento de calendario."""
     ok = await ce_delete(event_id)
     return JSONResponse(content={"status": "ok" if ok else "not_found"})
+
+
+@app.post("/api/calendar/parse")
+async def api_calendar_parse(request: Request):
+    """Quick-add en lenguaje natural. Convierte texto libre
+    ('reunion con donantes el martes 3pm en la sede, importante') en un
+    borrador de evento estructurado para que el usuario confirme.
+    NO crea nada: solo devuelve el borrador (regla: confirmacion humana)."""
+    data = await request.json()
+    text = (data.get("text") or "").strip()
+    if not text:
+        return JSONResponse(content={"error": "empty_text"}, status_code=400)
+    try:
+        from features.calendar_nlp import parse_event_text
+        draft = await parse_event_text(text)
+        return JSONResponse(content=draft)
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"[CalendarParse] fallo: {e}")
+        return JSONResponse(content={"error": "parse_failed"}, status_code=502)
+
+
+@app.post("/api/calendar/events/{event_id}/brief")
+async def api_calendar_event_brief(event_id: str, request: Request):
+    """Genera (o regenera) un briefing de preparacion con IA para el evento y lo
+    cachea en event.brief."""
+    event = await ce_get_one(event_id)
+    if not event:
+        return JSONResponse(content={"error": "not_found"}, status_code=404)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    force = bool(body.get("force"))
+    if event.get("brief") and not force:
+        return JSONResponse(content={"brief": event["brief"], "cached": True})
+    try:
+        from features.calendar_nlp import generate_event_brief
+        brief = await generate_event_brief(event)
+        await ce_update(event_id, {"brief": brief})
+        return JSONResponse(content={"brief": brief, "cached": False})
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"[CalendarBrief] fallo: {e}")
+        return JSONResponse(content={"error": "brief_failed"}, status_code=502)
+
+
+@app.get("/api/calendar/events.ics")
+async def api_calendar_ics():
+    """Exporta los eventos como feed iCalendar (.ics) para suscribir/importar en
+    Google Calendar, Apple Calendar, etc. Generado a mano (sin dependencias)."""
+    from features.calendar_ics import events_to_ics
+    events = await ce_get_all(limit=1000)
+    ics = events_to_ics(events)
+    return Response(
+        content=ics,
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="paloma-calendario.ics"'},
+    )
 
 
 # ---- Crisis Prediction Endpoint ----
@@ -6732,7 +6840,7 @@ async def test_telegram(request: Request):
     """
     body = await request.json()
     chat_id = body.get("chat_id")
-    message = body.get("message", "Mensaje de prueba desde PalomaOS")
+    message = body.get("message", "Mensaje de prueba desde PipeOs")
     bot_id = body.get("bot_id", "")
     user_id = body.get("user_id", "")
     if not chat_id:

@@ -1,5 +1,5 @@
 """
-PalomaOS - YouTube API Key Rotation Manager.
+PipeOs - YouTube API Key Rotation Manager.
 
 Gestiona multiples YouTube Data API v3 keys con rotacion automatica ante
 quotaExceeded + circuit breaker hasta el reset UTC diario.

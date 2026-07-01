@@ -1,5 +1,5 @@
 """
-PalomaOS — Caché TTL en memoria para funciones async pesadas.
+PipeOs — Caché TTL en memoria para funciones async pesadas.
 
 Motivación: el dashboard (auto-refresh cada 60s + cambio entre pocos sujetos)
 re-ejecuta agregaciones de Mongo costosas una y otra vez, saturando el worker

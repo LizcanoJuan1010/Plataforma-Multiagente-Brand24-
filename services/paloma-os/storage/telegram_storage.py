@@ -1,5 +1,5 @@
 """
-PalomaOS - Telegram Subscribers Storage.
+PipeOs - Telegram Subscribers Storage.
 CRUD para suscriptores del bot de Telegram.
 MongoDB primary, JSON fallback.
 """

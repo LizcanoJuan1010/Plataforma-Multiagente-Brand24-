@@ -1,5 +1,5 @@
 """
-PalomaOS - Datos semilla del registro dinámico de sujetos monitoreados.
+PipeOs - Datos semilla del registro dinámico de sujetos monitoreados.
 
 Módulo PURO (sin `re.compile`, sin imports de handlers/storage) para evitar
 imports circulares: tanto `core/monitoring_subjects.py` (loader) como

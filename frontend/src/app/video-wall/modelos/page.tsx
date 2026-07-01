@@ -304,7 +304,7 @@ export default function ModelosPage() {
 
       <Section
         title="Inteligencia del sistema"
-        subtitle="IAs ya disponibles en PalomaOS que se conectan al módulo de cámaras."
+        subtitle="IAs ya disponibles en PipeOs que se conectan al módulo de cámaras."
         items={SYSTEM_AIS}
         gpu={gpu}
       />

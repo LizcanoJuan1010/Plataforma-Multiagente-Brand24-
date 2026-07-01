@@ -1,5 +1,5 @@
 /**
- * PalomaOS - Frontend Application
+ * PipeOs - Frontend Application
  * Alpine.js app logic + SSE streaming (rich events) + memory management
  */
 
@@ -78,7 +78,7 @@ document.addEventListener("alpine:init", () => {
         }
       } catch (e) {
         console.error("Error cargando agentes:", e);
-        this.loadError = "No se pudieron cargar los agentes. Verifica que el servidor PalomaOS este activo.";
+        this.loadError = "No se pudieron cargar los agentes. Verifica que el servidor PipeOs este activo.";
       }
     },
 

@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="es" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>Informe de Inteligencia Estrategica - PipeOs</title>
+<!--[if mso]>
+<style type="text/css">
+  table { border-collapse: collapse; }
+  td, div, span, p, a { font-family: Arial, sans-serif !important; }
+</style>
+<![endif]-->
+<style type="text/css">
+  /* Mejora progresiva: todo lo critico va INLINE. Esto es opcional. */
+  body { margin: 0; padding: 0; background: #f4f5f7; }
+  img { border: 0; outline: none; text-decoration: none; }
+  a { color: #0e7490; }
+  @media only screen and (max-width: 600px) {
+    .container { width: 100% !important; max-width: 100% !important; border-radius: 0 !important; }
+    .px { padding-left: 20px !important; padding-right: 20px !important; }
+    .stack { display: block !important; width: 100% !important; padding: 0 0 12px 0 !important; }
+    .score-cell { display: block !important; width: 100% !important; padding: 0 0 12px 0 !important; }
+  }
+</style>
+</head>
+<body style="margin:0; padding:0; background:#f4f5f7; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
+
+<!-- Preheader oculto (se muestra como preview en la bandeja) -->
+<div style="display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#f4f5f7;">
+  Informe de inteligencia estrategica &middot; {{ fecha_generacion }} &middot; Semaforo {{ (semaforo|default('verde'))|upper }}
+</div>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f5f7;">
+<tr>
+<td align="center" style="padding:24px 12px;">
+
+<table role="presentation" class="container" width="640" cellpadding="0" cellspacing="0" border="0" style="width:640px; max-width:640px; background:#ffffff; border-radius:14px; overflow:hidden; box-shadow:0 4px 24px rgba(15,23,42,0.08);">
+
+  <!-- ============ HEADER ============ -->
+  <tr>
+  <td class="px" style="background:#0f172a; background-image:linear-gradient(135deg,#0f172a 0%,#1e293b 55%,#0c4a6e 100%); padding:30px 36px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr>
+        <td valign="middle" style="font:700 22px/1 Arial,sans-serif; color:#ffffff; letter-spacing:-0.5px;">Pipe<span style="color:#06b6d4;">Os</span></td>
+        <td valign="middle" align="right">
+          <span style="display:inline-block; background:#0e3a4a; border:1px solid #0e7490; color:#67e8f9; font:600 13px/1 Arial,sans-serif; padding:6px 14px; border-radius:18px;">{{ dias_para_eleccion }} dias para la eleccion</span>
+        </td>
+      </tr>
+    </table>
+    <div style="font:400 13px/1.4 Arial,sans-serif; color:#94a3b8; padding-top:20px;">{{ fecha_generacion }}</div>
+    <div style="font:700 25px/1.2 Arial,sans-serif; color:#ffffff; letter-spacing:-0.5px; padding-top:4px;">Informe de Inteligencia Estrategica</div>
+    <div style="font:italic 400 13px/1.4 Arial,sans-serif; color:#94a3b8; padding-top:4px;">{{ sujeto_principal if sujeto_principal else 'Inteligencia electoral' }}</div>
+    <div style="padding-top:12px;"><span style="display:inline-block; background:#3b1416; border:1px solid #7f1d1d; color:#fca5a5; font:700 10px/1 Arial,sans-serif; letter-spacing:1px; text-transform:uppercase; padding:5px 10px; border-radius:4px;">Confidencial &mdash; Uso interno del equipo</span></div>
+  </td>
+  </tr>
+
+  <!-- ============ SEMAFORO ============ -->
+  {% set sem = semaforo|default('verde') %}
+  {% set sem_color = {'verde':'#22c55e','amarillo':'#eab308','rojo':'#ef4444'}.get(sem,'#22c55e') %}
+  {% set sem_label = {'verde':'#16a34a','amarillo':'#ca8a04','rojo':'#dc2626'}.get(sem,'#16a34a') %}
+  {% set fase_thr = (fase_actual.alert_threshold|default('normal')) if fase_actual else 'normal' %}
+  {% set fase_bg = {'normal':'#dcfce7','elevated':'#fef9c3','maximum':'#fed7aa','critical':'#fecaca'}.get(fase_thr,'#dcfce7') %}
+  {% set fase_fg = {'normal':'#166534','elevated':'#854d0e','maximum':'#9a3412','critical':'#991b1b'}.get(fase_thr,'#166534') %}
+  <tr>
+  <td class="px" style="padding:22px 36px; border-bottom:1px solid #e2e8f0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr>
+        <td width="54" valign="top" style="width:54px;">
+          <div style="width:42px; height:42px; background:{{ sem_color }}; border-radius:50%; font-size:0; line-height:0;">&nbsp;</div>
+        </td>
+        <td valign="middle">
+          <div style="font:700 13px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:{{ sem_label }};">Estado de la jornada: {{ sem|upper }}</div>
+          <div style="font:400 14px/1.5 Arial,sans-serif; color:#475569; padding-top:3px;">{{ resumen_semaforo|default('Sin alertas criticas activas.') }}</div>
+        </td>
+        {% if fase_actual %}
+        <td valign="middle" align="right" width="120" style="width:120px;">
+          <span style="display:inline-block; background:{{ fase_bg }}; color:{{ fase_fg }}; font:600 11px/1.2 Arial,sans-serif; padding:5px 12px; border-radius:12px;">{{ fase_actual.name|default('') }}</span>
+        </td>
+        {% endif %}
+      </tr>
+    </table>
+  </td>
+  </tr>
+
+  <!-- ============ FRASE DEL DIA ============ -->
+  {% if frase_del_dia %}
+  <tr>
+  <td class="px" style="background:#e0f2fe; background-image:linear-gradient(135deg,#f0f9ff 0%,#e0f2fe 100%); border-bottom:2px solid #0ea5e9; padding:20px 36px; text-align:center;">
+    <div style="font:700 10px/1 Arial,sans-serif; text-transform:uppercase; letter-spacing:1px; color:#0284c7; padding-bottom:8px;">Insight del dia</div>
+    <div style="font:italic 600 17px/1.5 Arial,sans-serif; color:#0c4a6e;">&ldquo;{{ frase_del_dia }}&rdquo;</div>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ PULSO DEL DIA ============ -->
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:12px;">&#127919;&nbsp; Pulso Estrategico del Dia</div>
+    <div style="font:400 15px/1.75 Arial,sans-serif; color:#334155;">{{ pulso_del_dia|default(resumen_ejecutivo)|default('No hay analisis disponible.') }}</div>
+  </td>
+  </tr>
+
+  <!-- ============ SCORE COMPARATIVO ============ -->
+  {% if score_del_dia %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#128202;&nbsp; Score Comparativo del Dia</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+    {% for nombre, scores in score_del_dia.items() %}
+    {% if scores is mapping and scores.total is defined %}
+    {% set is_subject = 'sujeto' in nombre|lower or (sujeto_principal and sujeto_principal|lower in nombre|lower) %}
+      <td class="score-cell" valign="top" style="padding:0 6px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{{ '#dbeafe' if is_subject else '#f8fafc' }}; border:1px solid {{ '#3b82f6' if is_subject else '#e2e8f0' }}; border-radius:12px;">
+          <tr><td align="center" style="padding:14px 8px;">
+            <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b;">{{ nombre }}</div>
+            <div style="font:800 32px/1 Arial,sans-serif; color:{{ '#2563eb' if is_subject else '#1e293b' }}; padding:6px 0;">{{ scores.total }}<span style="font:700 15px/1 Arial,sans-serif; color:#94a3b8;">/10</span></div>
+            <div style="font:400 11px/1.6 Arial,sans-serif; color:#94a3b8;">Presencia {{ scores.presencia|default(0) }} &middot; Sentim. {{ scores.sentimiento|default(0) }}<br>Engage {{ scores.engagement|default(0) }} &middot; Narr. {{ scores.narrativa|default(0) }}</div>
+          </td></tr>
+        </table>
+      </td>
+    {% endif %}
+    {% endfor %}
+    </tr>
+    </table>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ ANALISIS DEL SUJETO ============ -->
+  {% if analisis_sujeto and (analisis_sujeto.estado_actual or analisis_sujeto.fortalezas_detectadas or analisis_sujeto.debilidades_detectadas or analisis_sujeto.oportunidades_inmediatas) %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0; background:#eff6ff;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#128330;&nbsp; Analisis del Sujeto Principal</div>
+    {% if analisis_sujeto.estado_actual %}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px;"><tr><td style="padding:14px; font:400 14px/1.7 Arial,sans-serif; color:#334155;">{{ analisis_sujeto.estado_actual }}</td></tr></table>
+    <div style="height:14px; line-height:14px; font-size:0;">&nbsp;</div>
+    {% endif %}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr>
+        {% if analisis_sujeto.fortalezas_detectadas %}
+        <td class="stack" valign="top" width="50%" style="padding-right:8px;">
+          <div style="font:700 11px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#16a34a; border-bottom:2px solid #22c55e; padding-bottom:4px;">Fortalezas</div>
+          {% for f in analisis_sujeto.fortalezas_detectadas %}
+          <div style="font:400 13px/1.5 Arial,sans-serif; color:#334155; padding:4px 0;">&#9989; {{ f }}</div>
+          {% endfor %}
+        </td>
+        {% endif %}
+        {% if analisis_sujeto.debilidades_detectadas %}
+        <td class="stack" valign="top" width="50%" style="padding-left:8px;">
+          <div style="font:700 11px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#dc2626; border-bottom:2px solid #ef4444; padding-bottom:4px;">Debilidades</div>
+          {% for d in analisis_sujeto.debilidades_detectadas %}
+          <div style="font:400 13px/1.5 Arial,sans-serif; color:#334155; padding:4px 0;">&#9888;&#65039; {{ d }}</div>
+          {% endfor %}
+        </td>
+        {% endif %}
+      </tr>
+    </table>
+    {% if analisis_sujeto.oportunidades_inmediatas %}
+    <div style="padding-top:14px;">
+      <div style="font:700 11px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#2563eb; border-bottom:2px solid #3b82f6; padding-bottom:4px;">Oportunidades Inmediatas</div>
+      {% for o in analisis_sujeto.oportunidades_inmediatas %}
+      <div style="font:400 13px/1.5 Arial,sans-serif; color:#334155; padding:4px 0;">&#128161; {{ o }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ RANKING CANDIDATOS ============ -->
+  {% if ranking_candidatos %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:6px;">&#127942;&nbsp; Ranking de Candidatos &mdash; Movimiento del Dia</div>
+    {% for i, cand in enumerate(ranking_candidatos, 1) %}
+    {% set is_subject = sujeto_principal and sujeto_principal|lower in (cand.candidato|default(''))|lower %}
+    {% set trend = cand.tendencia_vs_ayer|default('estable') %}
+    {% set trend_bg = {'subiendo':'#dcfce7','estable':'#f1f5f9','bajando':'#fef2f2'}.get(trend,'#f1f5f9') %}
+    {% set trend_fg = {'subiendo':'#166534','estable':'#64748b','bajando':'#991b1b'}.get(trend,'#64748b') %}
+    {% set amenaza = cand.nivel_amenaza_para_sujeto|default(cand.nivel_amenaza_para_paloma|default('nulo')) %}
+    {% set am_bg = {'alto':'#fef2f2','medio':'#fffbeb','bajo':'#f0fdf4'}.get(amenaza,'#f1f5f9') %}
+    {% set am_fg = {'alto':'#dc2626','medio':'#ca8a04','bajo':'#16a34a'}.get(amenaza,'#94a3b8') %}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="{% if is_subject %}background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px;{% endif %} border-bottom:1px solid #f1f5f9;">
+      <tr>
+        <td width="36" valign="top" style="width:36px; padding:12px 0 12px 8px;">
+          <div style="width:24px; height:24px; background:{{ '#3b82f6' if is_subject else '#e2e8f0' }}; color:{{ '#ffffff' if is_subject else '#64748b' }}; border-radius:50%; font:700 11px/24px Arial,sans-serif; text-align:center;">{{ i }}</div>
+        </td>
+        <td valign="top" style="padding:12px 10px;">
+          <div style="font:600 14px/1.3 Arial,sans-serif; color:#1e293b;">{{ cand.candidato|default('') }}</div>
+          <div style="font:400 11px/1.3 Arial,sans-serif; color:#94a3b8;">{{ cand.partido|default('') }}</div>
+          <div style="font:400 12px/1.45 Arial,sans-serif; color:#475569; padding-top:3px;">{{ cand.movimiento_del_dia|default('Sin movimiento registrado') }}</div>
+        </td>
+        <td valign="top" align="right" width="100" style="width:100px; padding:12px 10px 12px 0;">
+          <span style="display:inline-block; background:{{ trend_bg }}; color:{{ trend_fg }}; font:700 10px/1 Arial,sans-serif; padding:3px 8px; border-radius:10px;">{{ trend|upper }}</span>
+          {% if amenaza != 'nulo' %}
+          <br><span style="display:inline-block; background:{{ am_bg }}; color:{{ am_fg }}; font:700 10px/1 Arial,sans-serif; padding:3px 8px; border-radius:10px; margin-top:5px;">{{ amenaza|upper }}</span>
+          {% endif %}
+        </td>
+      </tr>
+    </table>
+    {% endfor %}
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ ANALISIS DE RIVALES ============ -->
+  {% if analisis_rivales %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#9876;&#65039;&nbsp; Analisis de Rivales Clave</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {% for rival in analisis_rivales %}
+      <tr><td style="padding-bottom:12px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px;"><tr><td style="padding:14px 16px;">
+          <div style="font:700 14px/1.3 Arial,sans-serif; color:#1e293b;">{{ rival.candidato|default('') }}</div>
+          <div style="font:italic 400 13px/1.5 Arial,sans-serif; color:#64748b; padding:4px 0 8px;">&ldquo;{{ rival.estrategia_detectada|default('Sin datos') }}&rdquo;</div>
+          {% if rival.fortalezas %}<div style="font:400 12px/1.5 Arial,sans-serif; color:#475569; padding-bottom:2px;"><b>Fortalezas:</b> {{ rival.fortalezas|join(', ') }}</div>{% endif %}
+          {% if rival.debilidades %}<div style="font:400 12px/1.5 Arial,sans-serif; color:#475569; padding-bottom:2px;"><b>Flancos expuestos:</b> {{ rival.debilidades|join(', ') }}</div>{% endif %}
+          {% if rival.como_contrarrestar %}
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;"><tr><td style="background:#eff6ff; border-radius:6px; padding:8px 12px; font:600 13px/1.5 Arial,sans-serif; color:#1d4ed8;">&rarr; {{ rival.como_contrarrestar }}</td></tr></table>
+          {% endif %}
+        </td></tr></table>
+      </td></tr>
+    {% endfor %}
+    </table>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ BATALLA DE NARRATIVAS ============ -->
+  {% if batalla_de_narrativas %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#128226;&nbsp; Batalla de Narrativas</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#fef9c3; border:1px solid #fde68a; border-radius:10px;"><tr><td style="padding:16px 18px;">
+      <div style="font:700 16px/1.4 Arial,sans-serif; color:#92400e;">{{ batalla_de_narrativas.narrativa_dominante_hoy|default('N/A') }}</div>
+      <div style="font:400 13px/1.6 Arial,sans-serif; color:#78350f; padding-top:6px;"><b>Controlada por:</b> {{ batalla_de_narrativas.quien_la_controla|default('N/A') }}</div>
+      <div style="font:400 13px/1.6 Arial,sans-serif; color:#78350f;"><b>Posicion del sujeto:</b> {{ batalla_de_narrativas.posicion_del_sujeto|default(batalla_de_narrativas.posicion_de_paloma|default('N/A')) }}</div>
+      {% if batalla_de_narrativas.recomendacion_narrativa %}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px;"><tr><td style="background:#ffffff; border-radius:6px; padding:10px 12px; font:600 13px/1.5 Arial,sans-serif; color:#1e40af;">&#128172; {{ batalla_de_narrativas.recomendacion_narrativa }}</td></tr></table>
+      {% endif %}
+    </td></tr></table>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ MAPA DE REDES ============ -->
+  {% if mapa_de_redes %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#128241;&nbsp; Mapa de Redes Sociales</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr><td style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px;">
+        <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b;">Mayor traccion hoy</div>
+        <div style="font:400 14px/1.5 Arial,sans-serif; color:#1e293b; padding-top:2px;">{{ mapa_de_redes.candidato_con_mas_traccion|default('N/A') }}</div>
+      </td></tr>
+      <tr><td style="height:10px; line-height:10px; font-size:0;">&nbsp;</td></tr>
+      <tr><td style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 14px;">
+        <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b;">Contenido viral del dia</div>
+        <div style="font:400 14px/1.5 Arial,sans-serif; color:#1e293b; padding-top:2px;">{{ mapa_de_redes.contenido_viral_del_dia|default('N/A') }}</div>
+      </td></tr>
+    </table>
+    {% if mapa_de_redes.oportunidades_de_contenido %}
+    <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b; padding:14px 0 8px;">Ideas de contenido</div>
+    {% for idea in mapa_de_redes.oportunidades_de_contenido %}
+    <span style="display:inline-block; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font:500 12px/1.3 Arial,sans-serif; padding:5px 12px; border-radius:14px; margin:0 5px 6px 0;">&#128161; {{ idea }}</span>
+    {% endfor %}
+    {% endif %}
+    {% if mapa_de_redes.alertas_de_desinformacion %}
+    <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b; padding:14px 0 8px;">Alertas de desinformacion</div>
+    {% for alerta in mapa_de_redes.alertas_de_desinformacion %}
+    <span style="display:inline-block; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font:500 12px/1.3 Arial,sans-serif; padding:5px 12px; border-radius:14px; margin:0 5px 6px 0;">&#128680; {{ alerta }}</span>
+    {% endfor %}
+    {% endif %}
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ TOP NOTICIAS ============ -->
+  {% if top_noticias %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:8px;">&#128240;&nbsp; Top Noticias</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {% for noticia in top_noticias %}
+    {% set sent = noticia.sentimiento|default('neutro') %}
+    {% set sent_color = {'positivo':'#22c55e','neutro':'#94a3b8','negativo':'#ef4444'}.get(sent,'#94a3b8') %}
+    {% set imp = noticia.impacto_para_sujeto|default('neutro') %}
+    {% set imp_bg = {'positivo':'#dcfce7','negativo':'#fef2f2','oportunidad':'#dbeafe','neutro':'#f1f5f9'}.get(imp,'#f1f5f9') %}
+    {% set imp_fg = {'positivo':'#166534','negativo':'#991b1b','oportunidad':'#1e40af','neutro':'#64748b'}.get(imp,'#64748b') %}
+      <tr><td style="padding:11px 0; border-bottom:1px solid #f1f5f9;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+          <td width="18" valign="top" style="width:18px; padding-top:5px;"><div style="width:9px; height:9px; background:{{ sent_color }}; border-radius:50%; font-size:0; line-height:0;">&nbsp;</div></td>
+          <td valign="top">
+            <div style="font:600 14px/1.4 Arial,sans-serif; color:#1e293b;">{{ noticia.titulo }}{% if imp != 'neutro' %} <span style="display:inline-block; background:{{ imp_bg }}; color:{{ imp_fg }}; font:600 10px/1.4 Arial,sans-serif; padding:2px 6px; border-radius:6px;">{{ imp|upper }}</span>{% endif %}</div>
+            <div style="font:400 12px/1.4 Arial,sans-serif; color:#94a3b8; padding-top:2px;">{{ noticia.fuente|default('') }} &middot; Relevancia: {{ noticia.relevancia|default('media') }}</div>
+            {% if noticia.analisis %}<div style="font:italic 400 12px/1.5 Arial,sans-serif; color:#475569; padding-top:4px;">&rarr; {{ noticia.analisis }}</div>{% endif %}
+          </td>
+        </tr></table>
+      </td></tr>
+    {% endfor %}
+    </table>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ ALERTAS ACTIVAS ============ -->
+  {% if alertas_activas %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#128276;&nbsp; Alertas Activas</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {% for alerta in alertas_activas %}
+    {% set sev = alerta.severidad|default('info') %}
+    {% set al_bg = {'critical':'#fef2f2','warning':'#fffbeb','info':'#f0f9ff'}.get(sev,'#f0f9ff') %}
+    {% set al_bd = {'critical':'#ef4444','warning':'#eab308','info':'#3b82f6'}.get(sev,'#3b82f6') %}
+    {% set al_fg = {'critical':'#991b1b','warning':'#92400e','info':'#1e40af'}.get(sev,'#1e40af') %}
+      <tr><td style="padding-bottom:8px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="background:{{ al_bg }}; border-left:3px solid {{ al_bd }}; border-radius:6px; padding:10px 14px; font:400 14px/1.4 Arial,sans-serif; color:{{ al_fg }};"><b style="font:700 11px/1 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px;">{{ sev|upper }}</b> &mdash; {{ alerta.titulo }}</td></tr></table>
+      </td></tr>
+    {% endfor %}
+    </table>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ ACCIONES ESTRATEGICAS ============ -->
+  {% if acciones_estrategicas %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#9889;&nbsp; Acciones Estrategicas</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {% for accion in acciones_estrategicas %}
+    {% set is_map = accion is mapping %}
+    {% set urg = (accion.urgencia|default('hoy')) if is_map else 'hoy' %}
+    {% set urg_bd = {'inmediata':'#ef4444','hoy':'#f97316','esta_semana':'#3b82f6'}.get(urg,'#06b6d4') %}
+    {% set urg_bg = {'inmediata':'#fef2f2','hoy':'#fff7ed','esta_semana':'#eff6ff'}.get(urg,'#ecfeff') %}
+    {% set urg_fg = {'inmediata':'#dc2626','hoy':'#ea580c','esta_semana':'#2563eb'}.get(urg,'#0e7490') %}
+      <tr><td style="padding-bottom:10px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f8fafc; border-left:4px solid {{ urg_bd }}; border-radius:8px;"><tr><td style="padding:12px 16px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td valign="top" style="font:600 14px/1.45 Arial,sans-serif; color:#1e293b;">{{ accion.accion if is_map else accion }}</td>
+            {% if is_map %}
+            <td valign="top" align="right" width="150" style="width:150px;">
+              <span style="display:inline-block; background:#e0f2fe; color:#0369a1; font:700 10px/1 Arial,sans-serif; text-transform:uppercase; padding:3px 8px; border-radius:10px; margin:0 0 4px 4px;">{{ accion.responsable|default('equipo') }}</span>
+              <span style="display:inline-block; background:{{ urg_bg }}; color:{{ urg_fg }}; font:700 10px/1 Arial,sans-serif; text-transform:uppercase; padding:3px 8px; border-radius:10px; margin:0 0 4px 4px;">{{ urg|replace('_',' ') }}</span>
+            </td>
+            {% endif %}
+          </tr></table>
+          {% if is_map and accion.impacto_esperado %}<div style="font:400 12px/1.45 Arial,sans-serif; color:#64748b; padding-top:6px;">Impacto: {{ accion.impacto_esperado }}</div>{% endif %}
+          {% if is_map and accion.contexto %}<div style="font:italic 400 11px/1.4 Arial,sans-serif; color:#94a3b8; padding-top:2px;">{{ accion.contexto }}</div>{% endif %}
+        </td></tr></table>
+      </td></tr>
+    {% endfor %}
+    </table>
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ PREDICCION DE CRISIS ============ -->
+  {% if prediccion_crisis %}
+  {% set pc = prediccion_crisis %}
+  {% set nv = pc.nivel_alerta|default('verde') %}
+  {% set nv_color = {'verde':'#22c55e','amarillo':'#eab308','naranja':'#f97316','rojo':'#ef4444'}.get(nv,'#22c55e') %}
+  {% set nv_label = {'verde':'#16a34a','amarillo':'#ca8a04','naranja':'#ea580c','rojo':'#dc2626'}.get(nv,'#16a34a') %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:14px;">&#128302;&nbsp; Prediccion de Crisis &mdash; Alerta Temprana</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td width="48" valign="top" style="width:48px;"><div style="width:34px; height:34px; background:{{ nv_color }}; border-radius:50%; font-size:0; line-height:0;">&nbsp;</div></td>
+      <td valign="middle">
+        <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:{{ nv_label }};">Nivel predictivo: {{ nv|upper }}</div>
+        <div style="font:400 14px/1.5 Arial,sans-serif; color:#475569; padding-top:2px;">{{ pc.resumen_nivel|default('Sin senales anomalas.') }}</div>
+      </td>
+    </tr></table>
+
+    {% if pc.top_riesgos %}
+    <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b; padding:18px 0 8px;">Riesgos identificados</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    {% for riesgo in pc.top_riesgos %}
+    {% set prob = riesgo.probabilidad|default('media') %}
+    {% set r_bd = {'alta':'#ef4444','media':'#eab308','baja':'#22c55e'}.get(prob,'#94a3b8') %}
+    {% set r_bg = {'alta':'#fef2f2','media':'#fffbeb','baja':'#f0fdf4'}.get(prob,'#f1f5f9') %}
+    {% set r_fg = {'alta':'#dc2626','media':'#ca8a04','baja':'#16a34a'}.get(prob,'#64748b') %}
+      <tr><td style="padding-bottom:8px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f8fafc; border-left:3px solid {{ r_bd }}; border-radius:6px;"><tr><td style="padding:10px 14px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+            <td valign="top" style="font:600 13px/1.4 Arial,sans-serif; color:#1e293b;">{{ riesgo.riesgo }}</td>
+            <td valign="top" align="right" width="64" style="width:64px;"><span style="display:inline-block; background:{{ r_bg }}; color:{{ r_fg }}; font:700 10px/1 Arial,sans-serif; text-transform:uppercase; padding:2px 8px; border-radius:10px;">{{ prob }}</span></td>
+          </tr></table>
+          <div style="font:400 11px/1.4 Arial,sans-serif; color:#94a3b8; padding-top:3px;">Fuente: {{ riesgo.fuente|default('N/A') }} &middot; Ventana: {{ riesgo.ventana_accion|default('N/A') }}</div>
+          {% if riesgo.plan_de_contencion %}<div style="font:italic 400 12px/1.4 Arial,sans-serif; color:#475569; padding-top:3px;">Plan: {{ riesgo.plan_de_contencion }}</div>{% endif %}
+        </td></tr></table>
+      </td></tr>
+    {% endfor %}
+    </table>
+    {% endif %}
+
+    {% if pc.senales_debiles %}
+    <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b; padding:16px 0 8px;">Senales debiles detectadas</div>
+    {% for senal in pc.senales_debiles %}
+    <span style="display:inline-block; background:#fef3c7; border:1px solid #fde68a; color:#92400e; font:500 12px/1.3 Arial,sans-serif; padding:5px 12px; border-radius:14px; margin:0 5px 6px 0;">&#9889; {{ senal }}</span>
+    {% endfor %}
+    {% endif %}
+
+    {% if pc.fechas_sensibles %}
+    <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b; padding:16px 0 8px;">Fechas sensibles proximas</div>
+    {% for fecha in pc.fechas_sensibles %}
+    <div style="font:400 13px/1.5 Arial,sans-serif; color:#475569; padding:3px 0;">&#128197; {{ fecha }}</div>
+    {% endfor %}
+    {% endif %}
+
+    {% if pc.escenario_principal %}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f1f5f9; border:1px solid #e2e8f0; border-radius:10px; margin-top:12px;"><tr><td style="padding:14px 18px;">
+      <div style="font:700 11px/1.2 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.5px; color:#64748b;">Escenario mas probable: {{ pc.escenario_principal.tipo|default('moderado')|upper }}</div>
+      <div style="font:400 14px/1.5 Arial,sans-serif; color:#334155; padding-top:4px;">{{ pc.escenario_principal.descripcion|default('') }}</div>
+      <div style="font:600 12px/1.3 Arial,sans-serif; color:#0891b2; padding-top:4px;">Probabilidad estimada: {{ pc.escenario_principal.probabilidad|default('N/A') }}</div>
+    </td></tr></table>
+    {% endif %}
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ TENDENCIAS ============ -->
+  {% if tendencias %}
+  <tr>
+  <td class="px" style="padding:26px 36px; border-bottom:1px solid #e2e8f0;">
+    <div style="font:700 12px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:0.8px; color:#64748b; padding-bottom:12px;">&#128200;&nbsp; Tendencias Detectadas</div>
+    {% for trend in tendencias %}
+    <span style="display:inline-block; background:#f1f5f9; color:#475569; font:500 13px/1.3 Arial,sans-serif; padding:6px 14px; border-radius:16px; margin:0 6px 8px 0;">{{ trend }}</span>
+    {% endfor %}
+  </td>
+  </tr>
+  {% endif %}
+
+  <!-- ============ FOOTER ============ -->
+  <tr>
+  <td class="px" style="background:#0f172a; border-top:2px solid #06b6d4; padding:22px 36px; text-align:center;">
+    <div style="font:700 10px/1.3 Arial,sans-serif; text-transform:uppercase; letter-spacing:1px; color:#f87171; padding-bottom:8px;">Documento confidencial &mdash; Solo para uso del equipo de campana</div>
+    <div style="font:400 12px/1.6 Arial,sans-serif; color:#94a3b8;">Generado por PipeOs el {{ fecha_generacion }}<br>Informe automatico de inteligencia estrategica &middot; Eleccion presidencial Colombia 2026</div>
+  </td>
+  </tr>
+
+</table>
+
+</td>
+</tr>
+</table>
+
+</body>
+</html>

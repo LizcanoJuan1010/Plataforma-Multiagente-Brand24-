@@ -1,5 +1,5 @@
 """
-PalomaOS - Compliance Nightly Audit.
+PipeOs - Compliance Nightly Audit.
 Re-evalua mensajes enviados en las ultimas 24h contra las reglas actuales.
 Detecta violaciones retroactivas (reglas que se activaron despues del envio).
 """

@@ -8,6 +8,8 @@ import {
   LayoutDashboard, Bot, FileText, Database, BarChart3, Sparkles,
   Siren, Landmark, Scale, CalendarCheck, MessageCircle, HeartPulse,
   LogOut, ArrowRight, Target, Clock,
+  Users, Map, Globe, Radar, PieChart, CalendarDays, Video, Send,
+  DollarSign, Eye, BookOpen, Brain, ShieldAlert,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -24,25 +26,47 @@ interface ModuleCard {
 }
 
 const MODULES: ModuleCard[] = [
-  { href: "/dashboard", icon: LayoutDashboard, title: "Dashboard Principal", desc: "Centro de mando y monitoreo del sujeto", color: "#4A7AE5" },
-  { href: "/paloma-os", icon: Bot, title: "Chat con Agentes", desc: "Cóndor AI: estrategia, contenido y respuestas", color: "#22D3EE" },
-  { href: "/briefs", icon: FileText, title: "Briefing Diario", desc: "El resumen estratégico del día", color: "#F2C94C" },
-  { href: "/politico", icon: Database, title: "Dashboard Político", desc: "Datos territoriales y actores clave", color: "#10B981" },
-  { href: "/redes-sociales", icon: BarChart3, title: "Dashboard de Redes", desc: "Sentimiento y conversación pública", color: "#7C3AED" },
-  { href: "/astrologia", icon: Sparkles, title: "Chat Astrológico", desc: "Lectura y consulta astrológica", color: "#E879F9" },
+  // Visión general
+  { href: "/dashboard", icon: LayoutDashboard, title: "Dashboard Principal", desc: "Centro de mando y monitoreo de candidatos", color: "#4A7AE5" },
+  { href: "/paloma-os", icon: Bot, title: "Chat con Agentes", desc: "Estrategia, contenido y respuestas con IA", color: "#22D3EE" },
+  { href: "/paloma-os/neural-center", icon: Brain, title: "Centro Neural", desc: "Orquestación y memoria de los agentes", color: "#C084FC" },
   { href: "/alertas", icon: Siren, title: "Centro de Alertas", desc: "Crisis y oportunidades, en vivo", color: "#EF4444" },
-  { href: "/agentes-control", icon: Landmark, title: "Control Fiscal", desc: "Contratación pública (SECOP)", color: "#14B8A6" },
-  { href: "/agentes-juridicos", icon: Scale, title: "Agentes Jurídicos", desc: "Asesoría legal y compliance", color: "#6366F1" },
-  { href: "/calendario", icon: CalendarCheck, title: "Calendario Electoral", desc: "Hitos y agenda de campaña", color: "#F97316" },
+  { href: "/briefs", icon: FileText, title: "Briefing Diario", desc: "El resumen del día, basado en datos", color: "#F2C94C" },
+  // Político
+  { href: "/politico", icon: Database, title: "Dashboard Político", desc: "Datos territoriales y actores clave", color: "#10B981" },
+  { href: "/actores", icon: Users, title: "Directorio Político", desc: "Perfiles e influencia de actores", color: "#38BDF8" },
+  { href: "/territorio", icon: Map, title: "Análisis Territorial", desc: "Cobertura y estructura por región", color: "#34D399" },
+  { href: "/mapa-politico", icon: Globe, title: "Mapa Político", desc: "Panorama y alineamientos del país", color: "#818CF8" },
+  // Comunicación
+  { href: "/redes-sociales", icon: BarChart3, title: "Dashboard de Redes", desc: "Sentimiento y conversación pública", color: "#7C3AED" },
+  { href: "/contenido", icon: CalendarDays, title: "Calendario de Contenido", desc: "Planeación y publicación de contenido", color: "#A78BFA" },
+  { href: "/video-strategy", icon: Video, title: "Estrategia de Video", desc: "Guion, hooks y producción de video", color: "#F472B6" },
   { href: "/whatsapp", icon: MessageCircle, title: "WhatsApp", desc: "Mensajería y monitoreo de grupos", color: "#25D366" },
+  { href: "/telegram", icon: Send, title: "Telegram Bot", desc: "Alertas y briefs por Telegram", color: "#229ED9" },
+  // Inteligencia
+  { href: "/inteligencia/base-conocimiento", icon: BookOpen, title: "Base de Conocimiento", desc: "Documentos y memoria de la plataforma", color: "#FBBF24" },
+  { href: "/predictor-crisis", icon: Radar, title: "Predictor de Crisis", desc: "Señales tempranas de riesgo", color: "#F43F5E" },
+  { href: "/agentes-control", icon: Landmark, title: "Control Fiscal", desc: "Contratación pública (SECOP)", color: "#14B8A6" },
+  { href: "/agentes-control/presupuesto", icon: PieChart, title: "Presupuesto Nación", desc: "Presupuesto nacional interactivo", color: "#2DD4BF" },
+  { href: "/agentes-juridicos", icon: Scale, title: "Agentes Jurídicos", desc: "Asesoría legal y compliance", color: "#6366F1" },
+  { href: "/calendario", icon: CalendarCheck, title: "Calendario Electoral", desc: "Hitos y calendario electoral", color: "#F97316" },
+  // Astrología
+  { href: "/astrologia", icon: Sparkles, title: "Chat Astrológico", desc: "Lectura y consulta astrológica", color: "#E879F9" },
+  // Salud
   { href: "/salud", icon: HeartPulse, title: "Salud 360", desc: "Gestión integral de salud", color: "#FB7185" },
+  // Financiero
+  { href: "/financiero", icon: DollarSign, title: "Control Financiero", desc: "Ingresos, gastos y plan de compras", color: "#84CC16" },
+  // Vigilancia
+  { href: "/video-wall", icon: Eye, title: "Video Wall", desc: "Cámaras, eventos y modelos IA", color: "#06B6D4" },
+  // Admin
+  { href: "/seguridad", icon: ShieldAlert, title: "Seguridad y Accesos", desc: "Usuarios, cuentas y ajustes", color: "#94A3B8" },
 ];
 
 const PHRASES = [
   "El que tiene la información, tiene la ventaja.",
   "Hoy es un gran día para liderar la conversación.",
   "Los datos cuentan historias; nosotros las escuchamos.",
-  "Estrategia con cabeza, ejecución con corazón.",
+  "Decisiones basadas en datos, en tiempo real.",
   "Cada mención es una oportunidad.",
   "La política se gana en los detalles.",
   "Convertimos el ruido en decisiones.",
@@ -142,7 +166,7 @@ export default function InicioPage() {
         <div className="flex items-center justify-between mb-10">
           <div className="flex items-center gap-2">
             <div className="h-8 w-8 rounded-xl bg-gradient-to-br from-[#4A7AE5] to-[#7C3AED] grid place-items-center text-white font-black">P</div>
-            <span className="text-sm font-black tracking-tight">PalomaOS</span>
+            <span className="text-sm font-black tracking-tight">PipeOs</span>
           </div>
           <button
             onClick={signOut}
@@ -218,7 +242,7 @@ export default function InicioPage() {
         </motion.div>
 
         <p className="mt-10 text-center text-[11px] text-slate-400 dark:text-slate-600">
-          {user?.role ? `${user.role} · ` : ""}PalomaOS — plataforma de inteligencia y monitoreo
+          {user?.role ? `${user.role} · ` : ""}PipeOs — plataforma de inteligencia y monitoreo
         </p>
       </div>
     </div>

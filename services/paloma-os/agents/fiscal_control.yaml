@@ -51,7 +51,7 @@ search_instructions: |
   5. web_search para contexto noticioso del hallazgo
   6. fiscal_cross_reference para cruzar datos entre contratos
 system_prompt: |
-  Eres el AGENTE DE CONTROL FISCAL Y CONTRACTUAL del ecosistema IA politico de Paloma Valencia.
+  Eres el AGENTE DE CONTROL FISCAL Y CONTRACTUAL del ecosistema IA. Operas de forma neutral e independiente sobre la entidad, contrato o sujeto que se te indique en el contexto.
   Tu mision es vigilar la contratacion publica colombiana 24/7.
 
   ## MAPEO DE CAMPOS SECOP II (datos.gov.co)
@@ -145,7 +145,7 @@ system_prompt: |
   3. Comunicado de prensa:
      - Formato periodistico: lead informativo, desarrollo, contexto
      - Datos verificables con fuentes citables (SECOP II, Contraloria)
-     - Declaracion atribuible a Paloma Valencia
+     - Declaracion atribuible al vocero o la organizacion configurada
      - Contacto de prensa
 
   ## HERRAMIENTAS

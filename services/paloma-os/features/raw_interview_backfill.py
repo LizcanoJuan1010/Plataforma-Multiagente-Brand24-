@@ -1,5 +1,5 @@
 """
-PalomaOS - Backfill de entrevistas desde `interviews_youtube_raw`.
+PipeOs - Backfill de entrevistas desde `interviews_youtube_raw`.
 
 Toma documentos pre-descargados (con transcript incluido) y los analiza con
 `InterviewAnalyzer.analyze_interview()`, poblando `interview_analyses` (la

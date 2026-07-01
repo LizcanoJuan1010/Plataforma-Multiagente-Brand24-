@@ -1,5 +1,5 @@
 /**
- * Centralized base URL helper for the PalomaOS backend (FastAPI).
+ * Centralized base URL helper for the PipeOs backend (FastAPI).
  *
  * Why this exists:
  *   When the app is bundled as a static SPA inside Capacitor (iOS / Android),

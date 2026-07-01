@@ -1,5 +1,5 @@
 """
-PalomaOS - CRUD para chat_jobs (resumable chat del orquestador).
+PipeOs - CRUD para chat_jobs (resumable chat del orquestador).
 
 Cada job representa una ejecución del orquestador multi-agente que corre
 independiente de la conexión del cliente. El cliente arranca el job vía

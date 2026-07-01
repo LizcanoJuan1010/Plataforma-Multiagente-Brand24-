@@ -1,5 +1,5 @@
 """
-PalomaOS - Analytics Storage.
+PipeOs - Analytics Storage.
 Almacenamiento de metricas time-series para reportes.
 """
 import json

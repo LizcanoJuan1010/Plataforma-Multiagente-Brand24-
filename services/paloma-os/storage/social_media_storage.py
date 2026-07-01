@@ -1,5 +1,5 @@
 """
-PalomaOS - Storage para datos de redes sociales.
+PipeOs - Storage para datos de redes sociales.
 MongoDB primary, JSON fallback si no hay conexion.
 Almacena comentarios, sentimiento, respuestas pendientes/aprobadas/rechazadas y settings.
 """

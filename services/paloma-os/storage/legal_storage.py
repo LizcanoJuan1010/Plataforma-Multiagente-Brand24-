@@ -1,5 +1,5 @@
 """
-PalomaOS - Legal Storage.
+PipeOs - Legal Storage.
 MongoDB primary, JSON fallback si no hay conexion.
 """
 import hashlib

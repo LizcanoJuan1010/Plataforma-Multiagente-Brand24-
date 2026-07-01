@@ -1,5 +1,5 @@
 """
-PalomaOS - Telegram Bot Service (Production-Grade, multi-tenant).
+PipeOs - Telegram Bot Service (Production-Grade, multi-tenant).
 Cliente HTTP async para la API de Telegram Bot.
 
 Multi-bot: BOT_REGISTRY mantiene el contexto de cada bot conectado

@@ -1,5 +1,5 @@
 """
-PalomaOS - Alert Dispatcher (Cola centralizada).
+PipeOs - Alert Dispatcher (Cola centralizada).
 
 Problema: funciones sync (monitor._save_alert, legal_storage.save_alert, etc.)
 no pueden llamar asyncio.create_task(dispatch_alert()) porque no tienen contexto async.

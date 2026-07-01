@@ -41,7 +41,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
   const ticking = useRef(false);
 
   const userName = user?.name || "Cargando...";
-  const userRole = user?.role === "Jefe_Campana" ? "Jefe de Campana" : "Administrativo";
+  const userRole = user?.role === "Jefe_Campana" ? "Administrador" : "Administrativo";
   const userEmail = user?.email || "";
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -276,7 +276,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
       {/* ============ MOBILE HEADER ============ */}
       <div className="lg:hidden flex items-center justify-between px-4 py-2.5 bg-white/95 dark:bg-[#0a1228]/95 backdrop-blur-xl border-b border-slate-200 dark:border-[#1e3054] text-slate-900 dark:text-white">
         <h2 className="font-black text-xs tracking-tighter uppercase truncate text-campaign-primary dark:text-white">
-          Condor AI <span className="text-campaign-red dark:text-campaign-yellow">PV</span>
+          Condor AI
         </h2>
 
         <div className="flex items-center gap-1.5">
@@ -388,7 +388,7 @@ export function Topbar({ onMenuToggle, sidebarCollapsed, onSidebarToggle }: Topb
             </button>
           )}
           <h2 className="text-xl font-black tracking-tighter text-campaign-text dark:text-foreground bg-clip-text text-transparent bg-gradient-to-r from-campaign-primary to-campaign-dark dark:from-[#4A7AE5] dark:to-[#F2C94C]">
-            Panel de Control Estrategico
+            Panel de Control
           </h2>
         </div>
 

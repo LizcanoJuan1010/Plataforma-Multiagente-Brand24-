@@ -1,5 +1,5 @@
 """
-PalomaOS - Event Bus de Telemetría.
+PipeOs - Event Bus de Telemetría.
 Bus fire-and-forget para observabilidad del orquestador de agentes.
 Emite eventos SSE a clientes del Centro Neural sin impactar rendimiento.
 

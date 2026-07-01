@@ -1,4 +1,4 @@
-# Firecrawl Self-Hosted - Web scraping avanzado para PalomaOS
+# Firecrawl Self-Hosted - Web scraping avanzado para PipeOs
 # Desplegar con: docker compose -f docker-compose.firecrawl.yml up -d
 # API disponible en: http://localhost:3002/v1
 # Docs: https://github.com/mendableai/firecrawl

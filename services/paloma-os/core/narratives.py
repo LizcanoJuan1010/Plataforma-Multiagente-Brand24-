@@ -1,5 +1,5 @@
 """
-PalomaOS - Tracking de narrativas politicas.
+PipeOs - Tracking de narrativas politicas.
 Usa BERTopic para clustering de narrativas con evolucion temporal.
 Fallback a TF-IDF + KMeans si BERTopic no esta instalado.
 """

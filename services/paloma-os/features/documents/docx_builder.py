@@ -109,7 +109,7 @@ def _add_watermark(section, text: str) -> None:
             '<w:pict>'
             '<v:shape xmlns:v="urn:schemas-microsoft-com:vml" '
             'xmlns:o="urn:schemas-microsoft-com:office:office" '
-            'id="PalomaWatermark" o:spid="_x0000_s2049" type="#_x0000_t136" '
+            'id="DocWatermark" o:spid="_x0000_s2049" type="#_x0000_t136" '
             'style="position:absolute;margin-left:0;margin-top:0;width:520pt;'
             'height:110pt;rotation:-45;z-index:-251653120;mso-position-horizontal:center;'
             'mso-position-horizontal-relative:margin;mso-position-vertical:center;'
@@ -214,7 +214,7 @@ def _build_footer(doc: Document, agente: str, fecha: str) -> None:
     # Tab derecho al ancho útil de la página
     usable = section.page_width - section.left_margin - section.right_margin
     p.paragraph_format.tab_stops.add_tab_stop(usable, WD_TAB_ALIGNMENT.RIGHT)
-    left = p.add_run(f"Generado por {agente} · PalomaOS · {fecha}")
+    left = p.add_run(f"Generado por {agente} · PipeOs · {fecha}")
     left.font.size = Pt(8)
     left.font.color.rgb = RGBColor.from_string(MUTED)
     p.add_run("\t")
@@ -224,7 +224,7 @@ def _build_footer(doc: Document, agente: str, fecha: str) -> None:
     _page_number_field(p)
 
 
-def _build_header(doc: Document, wordmark: str = "PalomaOS") -> None:
+def _build_header(doc: Document, wordmark: str = "PipeOs") -> None:
     section = doc.sections[0]
     header = section.header
     p = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
@@ -386,7 +386,7 @@ def _finalize(doc: Document) -> bytes:
 
 # ── API pública ────────────────────────────────────────────────────────────
 
-def build_docx(spec: dict, *, agente: str = "PalomaOS", fecha: datetime | None = None) -> bytes:
+def build_docx(spec: dict, *, agente: str = "PipeOs", fecha: datetime | None = None) -> bytes:
     """Construye un .docx universal a partir de una estructura de secciones."""
     fecha = fecha or datetime.now()
     fecha_str = _fecha_larga(fecha)
@@ -407,7 +407,7 @@ def build_docx(spec: dict, *, agente: str = "PalomaOS", fecha: datetime | None =
     return _finalize(doc)
 
 
-def build_tutela(payload: dict, *, agente: str = "PalomaOS",
+def build_tutela(payload: dict, *, agente: str = "PipeOs",
                  fecha: datetime | None = None) -> bytes:
     """Construye una Acción de Tutela (Decreto 2591/1991, art. 14) como BORRADOR.
 
@@ -432,7 +432,7 @@ def build_tutela(payload: dict, *, agente: str = "PalomaOS",
     fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
     dr = fp.add_run(
         "BORRADOR — REQUIERE VALIDACIÓN Y FIRMA DE ABOGADO TITULADO · "
-        "Generado por PalomaOS — no constituye asesoría jurídica definitiva"
+        "Generado por PipeOs — no constituye asesoría jurídica definitiva"
     )
     dr.font.size = Pt(7.5)
     dr.font.bold = True

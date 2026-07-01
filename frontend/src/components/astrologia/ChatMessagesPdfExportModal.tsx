@@ -481,7 +481,7 @@ export function ChatMessagesPdfExportModal({
 
                 {/* Pie */}
                 <p className="mt-6 pt-3 border-t border-slate-200 text-[10px] text-slate-500 text-center">
-                  Generado por PalomaOS · {todayStr}
+                  Generado por PipeOs · {todayStr}
                 </p>
               </div>
             )}

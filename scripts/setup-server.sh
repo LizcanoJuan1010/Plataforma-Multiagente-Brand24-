@@ -1,13 +1,13 @@
 #!/bin/bash
 # =============================================================================
-# PalomaOS - Setup completo para DigitalOcean (Ubuntu 22.04+)
+# PipeOs - Setup completo para DigitalOcean (Ubuntu 22.04+)
 # Ejecutar como root o con sudo: sudo bash scripts/setup-server.sh
 # =============================================================================
 set -Eeuo pipefail
 trap 'echo "[setup-server.sh] ERROR en linea $LINENO: \"$BASH_COMMAND\"" >&2' ERR
 
 echo "============================================="
-echo "  PalomaOS - Setup del servidor"
+echo "  PipeOs - Setup del servidor"
 echo "============================================="
 
 # ---- 1. Actualizar sistema ----

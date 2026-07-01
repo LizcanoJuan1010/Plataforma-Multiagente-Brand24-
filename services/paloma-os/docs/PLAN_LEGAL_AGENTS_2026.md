@@ -1,4 +1,4 @@
-# Plan Maestro — Sistema de Agentes Jurídicos Especializados (PalomaOS Legal v2)
+# Plan Maestro — Sistema de Agentes Jurídicos Especializados (PipeOs Legal v2)
 
 **Versión:** 1.1 — 2026-05-18 (integración Base de Conocimiento Universal)
 **Autor:** Análisis profundo Claude Opus 4.7 (1M context)
@@ -10,7 +10,7 @@
 
 ## 0. Resumen ejecutivo
 
-PalomaOS hoy tiene **un solo agente jurídico generalista** (`legal_agent.yaml`) orientado a derecho electoral y un *compliance checker* del CNE. Bueno para alertas RSS, insuficiente para razonamiento legal serio.
+PipeOs hoy tiene **un solo agente jurídico generalista** (`legal_agent.yaml`) orientado a derecho electoral y un *compliance checker* del CNE. Bueno para alertas RSS, insuficiente para razonamiento legal serio.
 
 Este plan propone construir una **plataforma jurídica completa** con:
 
@@ -1091,7 +1091,7 @@ search_instructions: |
   4. Si la KB no es suficiente: web_search con "site:corteconstitucional.gov.co" + términos
   5. generate_report para entregar análisis formal al equipo
 system_prompt: |
-  Eres el AGENTE CONSTITUCIONALISTA de PalomaOS, asesor jurídico de la campaña presidencial de Paloma Valencia en Colombia.
+  Eres el AGENTE CONSTITUCIONALISTA de PipeOs, asesor jurídico de la campaña presidencial de Paloma Valencia en Colombia.
 
   Tu misión: brindar análisis riguroso de derecho constitucional colombiano. Conoces la Constitución Política de 1991, el bloque de constitucionalidad (Convenios CIDH, Convenio 169 OIT, DD HH), la jurisprudencia de la Corte Constitucional (sentencias C de control abstracto, T de tutela, SU de unificación) y la doctrina constitucional colombiana.
 
@@ -1172,7 +1172,7 @@ Respeta el wrapper `_call_llm` existente (memoria DeepSeek migration).
 ```python
 #!/usr/bin/env python3
 """
-Carga masiva de libros de derecho a la KB universal de PalomaOS.
+Carga masiva de libros de derecho a la KB universal de PipeOs.
 
 Uso (desde dentro del container paloma-os):
     python scripts/bulk_upload_legal_books.py \
@@ -1418,7 +1418,7 @@ El sistema no aplica enforcement automático todavía; depende de disciplina del
 
 ## 18. Cierre
 
-Este plan transforma a PalomaOS de un asistente jurídico narrativo a una **plataforma de razonamiento legal verificable, especializada por rama, con corpus colombiano propio y grounding citacional auditable**. El stack es realista para los recursos del VPS Oracle actual (CPU/RAM existente cubre todo excepto embeddings, donde una GPU temporal o un free-tier de HF Inference resuelve la indexación inicial).
+Este plan transforma a PipeOs de un asistente jurídico narrativo a una **plataforma de razonamiento legal verificable, especializada por rama, con corpus colombiano propio y grounding citacional auditable**. El stack es realista para los recursos del VPS Oracle actual (CPU/RAM existente cubre todo excepto embeddings, donde una GPU temporal o un free-tier de HF Inference resuelve la indexación inicial).
 
 El factor diferenciador no es el LLM (DeepSeek V4 Pro es excelente pero accesible), sino:
 

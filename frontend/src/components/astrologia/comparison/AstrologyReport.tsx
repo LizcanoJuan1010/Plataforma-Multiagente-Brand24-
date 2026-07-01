@@ -565,7 +565,7 @@ export function AstrologyReport({
               {/* ─── ANÁLISIS DEL AGENTE ─── */}
               <Section
                 title="Análisis del oráculo"
-                subtitle="Interpretación generada por Eros (PalomaOS · DeepSeek V4)"
+                subtitle="Interpretación generada por Eros (PipeOs · DeepSeek V4)"
                 icon={<Sparkles size={14} />}
               >
                 {/* Wrapper con clases específicas para que las tablas/headers/
@@ -732,7 +732,7 @@ function Cover({
 
   const defaultSubtitle = singleMode
     ? "Carta natal completa con interpretación profesional del oráculo"
-    : `Análisis de ${n} ${n === 1 ? "persona" : "personas"} usando sinastría clásica, score Discepolo oficial y dinámica de grupo. Generado por Hermes & Eros — PalomaOS v5.`;
+    : `Análisis de ${n} ${n === 1 ? "persona" : "personas"} usando sinastría clásica, score Discepolo oficial y dinámica de grupo. Generado por Hermes & Eros — PipeOs v5.`;
   const subtitle = subtitleOverride || defaultSubtitle;
 
   return (
@@ -1111,7 +1111,7 @@ function ReportFooter({ date }: { date: string }) {
           <p className="font-bold uppercase tracking-wider text-purple-700 accent-purple mb-1">
             Generado por
           </p>
-          <p>PalomaOS — Sistema multiagente astrológico v5</p>
+          <p>PipeOs — Sistema multiagente astrológico v5</p>
           <p>Motor: Kerykeion 5.12 + Swiss Ephemeris (precisión sub-arco-segundo)</p>
           <p>Score: Método Ciro Discepolo (oficial)</p>
         </div>

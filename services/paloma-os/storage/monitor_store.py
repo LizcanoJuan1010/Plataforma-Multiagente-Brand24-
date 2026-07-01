@@ -1,5 +1,5 @@
 """
-PalomaOS - Persistencia del Monitor Proactivo.
+PipeOs - Persistencia del Monitor Proactivo.
 MongoDB primary, JSON fallback. Deduplicacion por hash de contenido.
 """
 import json

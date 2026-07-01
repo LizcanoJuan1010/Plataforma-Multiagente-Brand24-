@@ -1,5 +1,5 @@
 """
-PalomaOS — Worker de correlación candidato↔fiscal.
+PipeOs — Worker de correlación candidato↔fiscal.
 
 Construye el grafo "menciones conjuntas" entre cada candidato y:
   - entidades públicas (lista canónica KNOWN_ENTITIES)

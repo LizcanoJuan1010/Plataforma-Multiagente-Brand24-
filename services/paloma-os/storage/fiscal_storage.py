@@ -1,5 +1,5 @@
 """
-PalomaOS - Storage para datos fiscales y de contratacion.
+PipeOs - Storage para datos fiscales y de contratacion.
 MongoDB primary, JSON fallback si no hay conexion.
 Almacena contratos de SECOP, alertas fiscales, perfiles de contratistas,
 analisis diarios y reportes de denuncia.

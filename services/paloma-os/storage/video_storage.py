@@ -1,5 +1,5 @@
 """
-PalomaOS - Video Storage.
+PipeOs - Video Storage.
 MongoDB primary, JSON fallback si no hay conexion.
 Libretos de video, planes semanales y tareas de generacion.
 """
@@ -839,7 +839,7 @@ def get_trending_hooks() -> str:
     "Acabo de ver lo que dijo [politico] sobre [tema] y necesito responder..."
 
 12. STITCH / DUET
-    Empezar con clip del oponente, cortar a Paloma con expresion y respuesta
+    Empezar con clip del oponente, cortar al vocero del sujeto con expresion y respuesta
 
 --- ESTRUCTURA RECOMENDADA ---
 

@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente HTTP async para TwitterAPI.io.
+PipeOs - Cliente HTTP async para TwitterAPI.io.
 Alternativa confiable a twscrape para lectura de tweets.
 API docs: https://twitterapi.io/docs
 

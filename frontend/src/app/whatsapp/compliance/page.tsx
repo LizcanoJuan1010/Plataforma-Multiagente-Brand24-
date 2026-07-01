@@ -165,7 +165,7 @@ export default function CompliancePage() {
         />
         <LeyCard
           title="Topes de Gasto"
-          description="Toda comunicacion cuenta para topes de campana del CNE. Registro automatico en audit log."
+          description="Toda comunicación cuenta para los topes electorales del CNE. Registro automatico en audit log."
           article="Art. 109 CP"
         />
       </div>

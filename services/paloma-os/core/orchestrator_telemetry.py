@@ -1,5 +1,5 @@
 """
-PalomaOS - Orchestrator Telemetry.
+PipeOs - Orchestrator Telemetry.
 SSE broadcasting de eventos de telemetria en tiempo real para el Centro Neural.
 Emite: agent_start/end, tool_start/end, activity_update, scheduler_task, alert_created.
 """

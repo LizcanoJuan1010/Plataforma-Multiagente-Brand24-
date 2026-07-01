@@ -70,7 +70,7 @@ export function UserManagementClient() {
                  value={email}
                  onChange={(e) => setEmail(e.target.value)}
                  className="w-full bg-gray-50 dark:bg-[#0f1729] border border-gray-100 dark:border-[#1e3054] rounded-2xl px-12 py-3.5 text-sm font-bold text-campaign-dark dark:text-foreground focus:bg-white dark:focus:bg-[#162036] focus:ring-2 focus:ring-campaign-primary/20 dark:focus:ring-[#4A7AE5]/20 focus:border-campaign-primary/30 dark:focus:border-[#4A7AE5]/30 transition-all outline-none"
-                 placeholder="ejemplo@palomavalencia.com"
+                 placeholder="ejemplo@ejemplo.com"
                  required
                />
              </div>
@@ -109,7 +109,7 @@ export function UserManagementClient() {
                  className="w-full bg-gray-50 dark:bg-[#0f1729] border border-gray-100 dark:border-[#1e3054] rounded-2xl px-12 py-3.5 text-sm font-black text-campaign-dark dark:text-foreground focus:bg-white dark:focus:bg-[#162036] focus:ring-2 focus:ring-campaign-primary/20 dark:focus:ring-[#4A7AE5]/20 outline-none cursor-pointer appearance-none"
                >
                  <option value="Admin">Administrador General</option>
-                 <option value="Jefe_Campana">Jefe de Campana (Full Access)</option>
+                 <option value="Jefe_Campana">Administrador (Full Access)</option>
                </select>
              </div>
            </div>

@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente Higgsfield AI para generacion de video.
+PipeOs - Cliente Higgsfield AI para generacion de video.
 Genera videos, imagenes con consistencia de personaje (Soul ID),
 voz sintetica y lip-sync via la API de Higgsfield.
 """

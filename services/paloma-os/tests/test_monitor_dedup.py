@@ -3,7 +3,7 @@ Tests for monitor.py deduplication, response validation, date parsing,
 and re-analysis protection.
 
 These tests import the pure functions directly without needing
-the full PalomaOS stack (no MongoDB, no LLM, no Telegram).
+the full PipeOs stack (no MongoDB, no LLM, no Telegram).
 """
 import json
 import hashlib

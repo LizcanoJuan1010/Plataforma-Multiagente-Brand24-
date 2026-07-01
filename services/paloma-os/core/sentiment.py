@@ -1,5 +1,5 @@
 """
-PalomaOS - Analisis de sentimiento, emociones, hate speech e ironia.
+PipeOs - Analisis de sentimiento, emociones, hate speech e ironia.
 Usa pysentimiento (RoBERTuito) para clasificacion local sin API.
 Fallback a analisis simple si pysentimiento no esta instalado.
 """

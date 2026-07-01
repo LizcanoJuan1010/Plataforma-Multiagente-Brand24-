@@ -1,5 +1,5 @@
 """
-PalomaOS - Schemas Pydantic para analisis politico estructurado.
+PipeOs - Schemas Pydantic para analisis politico estructurado.
 Usados con instructor para extraccion estructurada via LLMs.
 """
 from __future__ import annotations

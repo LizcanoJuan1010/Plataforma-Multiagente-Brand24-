@@ -415,7 +415,7 @@ export function RecordModal({ record }: RecordModalProps) {
 
               {activeTab === 'notes' && (
                 <motion.div key="notes" initial={{ opacity: 0, x: -10 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 10 }} transition={{ duration: 0.2 }}>
-                  <InteractionList interactions={notes} loading={loading} emptyText="No hay apuntes privados registrados." submitting={submitting} inputText={inputText} onInputChange={setInputText} onSave={handleSaveInteraction} placeholder="Escribe un apunte de inteligencia electoral..." isPrivate={true} warning="Esta seccion guarda informacion CIFRADA. Solo el Jefe de Campana puede leer estos apuntes." />
+                  <InteractionList interactions={notes} loading={loading} emptyText="No hay apuntes privados registrados." submitting={submitting} inputText={inputText} onInputChange={setInputText} onSave={handleSaveInteraction} placeholder="Escribe un apunte de inteligencia electoral..." isPrivate={true} warning="Esta seccion guarda informacion CIFRADA. Solo el Administrador puede leer estos apuntes." />
                 </motion.div>
               )}
             </AnimatePresence>

@@ -49,7 +49,7 @@ const PROFILES: ProfileDef[] = [
     emoji: "🏛️",
     color: "#8B5CF6",
     module: "Intel / Politico / Redes",
-    description: "Inteligencia politica, estrategia de campana, contenido, monitoreo social, crisis y comunicacion para Paloma Valencia 2026",
+    description: "Inteligencia politica, estrategia de campana, contenido, monitoreo social, crisis y comunicación para campañas y candidatos",
     capabilities: [
       "Investigacion de tendencias y opinion publica",
       "Creacion de contenido para redes sociales",
@@ -234,7 +234,7 @@ const KB_FILES = [
   { id: "faq_ciudadano.txt", name: "FAQ Ciudadano", emoji: "❓", description: "Preguntas frecuentes y respuestas", size: "15 KB" },
   { id: "objeciones_y_defensas.txt", name: "Objeciones y Defensas", emoji: "🛡️", description: "Manejo de criticas y posiciones", size: "9.4 KB" },
   { id: "info_practica.txt", name: "Info Practica", emoji: "📌", description: "Redes sociales, voluntariado, eventos", size: "2.7 KB" },
-  { id: "guia_plataforma.txt", name: "Guia de Plataforma", emoji: "📖", description: "Manual de uso de PalomaOS", size: "22 KB" },
+  { id: "guia_plataforma.txt", name: "Guia de Plataforma", emoji: "📖", description: "Manual de uso de PipeOs", size: "22 KB" },
 ];
 
 const TOOL_LABELS: Record<string, { label: string; icon: string }> = {

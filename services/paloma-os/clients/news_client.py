@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente para monitoreo de noticias.
+PipeOs - Cliente para monitoreo de noticias.
 Integra NewsAPI.ai (pago, 150K+ fuentes) y GDELT (gratis, global).
 """
 import httpx

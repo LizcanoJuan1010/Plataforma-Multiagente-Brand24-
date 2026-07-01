@@ -1,5 +1,5 @@
 """
-PalomaOS - Generador de reportes PDF de inteligencia politica.
+PipeOs - Generador de reportes PDF de inteligencia politica.
 Genera reportes diarios, semanales, y de crisis con graficas embebidas.
 Usa Jinja2 para templates HTML y WeasyPrint para conversion a PDF.
 Fallback a HTML si WeasyPrint no esta instalado.
@@ -196,7 +196,7 @@ _REPORT_HTML_TEMPLATE = """<!DOCTYPE html>
 {% endif %}
 
 <div class="footer">
-    PalomaOS - Plataforma de Inteligencia Politica | Reporte generado automaticamente | Confidencial
+    PipeOs - Plataforma de Inteligencia Politica | Reporte generado automaticamente | Confidencial
 </div>
 </body>
 </html>"""
@@ -294,7 +294,7 @@ async def generate_daily_report(
     # Render
     template_data = {
         "title": "Reporte de Inteligencia Politica",
-        "subtitle": "PalomaOS - Monitoreo Electoral Colombia 2026",
+        "subtitle": "PipeOs - Monitoreo Electoral Colombia 2026",
         "generated_at": now.strftime("%Y-%m-%d %H:%M UTC"),
         "period": period,
         "executive_summary": executive_summary,

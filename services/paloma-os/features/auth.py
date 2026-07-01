@@ -1,5 +1,5 @@
 """
-PalomaOS — JWT authentication module.
+PipeOs — JWT authentication module.
 
 Validates credentials against the Google Sheets "Usuarios" tab (same source
 NextAuth used) and issues short-lived access tokens + longer-lived refresh

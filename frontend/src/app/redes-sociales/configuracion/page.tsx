@@ -123,7 +123,7 @@ export default function ConfiguracionPage() {
           value={keywordsText}
           onChange={(e) => setKeywordsText(e.target.value)}
           rows={3}
-          placeholder="Candidato, CondorAI, keywords de campana"
+          placeholder="Candidato, CondorAI, keywords de seguimiento"
           className="w-full text-sm px-4 py-3 rounded-xl bg-gray-50 dark:bg-[#0d1829] border border-gray-200 dark:border-[#1e3054] text-campaign-text dark:text-slate-300 resize-none"
         />
         <p className="text-[10px] text-campaign-text-sec dark:text-slate-500 mt-1">

@@ -1,5 +1,5 @@
 """
-PalomaOS — Loader hot-reload del registro dinámico de sujetos monitoreados.
+PipeOs — Loader hot-reload del registro dinámico de sujetos monitoreados.
 
 Diseño (espejo de `core/fiscal_rules.py`, pero la fuente es un JSON local que
 la capa de storage mantiene sincronizado con MongoDB):

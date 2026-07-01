@@ -1004,7 +1004,7 @@ class RAGService:
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             try:
                 resp = await client.get(url, headers={
-                    "User-Agent": "PalomaOS-RAG/1.0 (Salud360 Knowledge Base)"
+                    "User-Agent": "PipeOs-RAG/1.0 (Salud360 Knowledge Base)"
                 })
                 resp.raise_for_status()
             except httpx.HTTPStatusError as e:

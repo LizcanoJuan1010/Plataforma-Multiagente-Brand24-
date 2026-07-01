@@ -1,5 +1,5 @@
 """
-PalomaOS - Router Multi-LLM.
+PipeOs - Router Multi-LLM.
 
 ESTADO 2026-05-09: Single-provider DeepSeek V4 Flash en producción.
 ANTHROPIC_API_KEY y GOOGLE_AI_KEY no están seteadas → todas las llamadas

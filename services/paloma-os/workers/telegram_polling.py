@@ -1,5 +1,5 @@
 """
-PalomaOS - Telegram Multi-Bot Long Polling Worker.
+PipeOs - Telegram Multi-Bot Long Polling Worker.
 
 Arquitectura multi-tenant: una asyncio.Task por bot registrado en
 BOT_REGISTRY. Cada task corre su propio `getUpdates` con el token de su bot

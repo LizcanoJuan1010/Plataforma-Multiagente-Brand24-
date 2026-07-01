@@ -200,6 +200,19 @@ function AstrologiaContent() {
   };
 
   const handleConfirmCompare = (ids: string[], analysisType: RelationshipAnalysisType) => {
+    // Si queda 1 (o 0) persona seleccionada NO es comparación: salimos del modo
+    // comparación y mostramos el perfil único de esa persona, al instante.
+    if (ids.length < 2) {
+      setCompareSubjectIds(null);
+      if (ids.length === 1) setActiveSubjectId(ids[0]);
+      try { window.localStorage.removeItem(COMPARE_KEY(userId)); } catch { /* ignore */ }
+      setShowCompareSelector(false);
+      if (ids.length === 1) {
+        const name = subjects.find((s) => s.subject_id === ids[0])?.name;
+        toast.success(name ? `Perfil de ${name}` : "Perfil único");
+      }
+      return;
+    }
     setCompareSubjectIds(ids);
     setCompareAnalysisType(analysisType);
     try {

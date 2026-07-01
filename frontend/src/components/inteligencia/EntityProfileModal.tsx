@@ -10,6 +10,7 @@ interface MonthAgg { month: string; count: number; value: number; flagged: numbe
 interface TopContractor { nit: string; name: string; contracts: number; total_value: number }
 interface ContractRow {
   id?: string;
+  nombre_entidad?: string;
   fecha_de_firma?: string;
   valor_del_contrato?: number;
   modalidad_de_contratacion?: string;
@@ -22,6 +23,8 @@ interface ContractRow {
 interface Profile {
   available: boolean;
   name: string;
+  matched_by?: "exact" | "keyword" | "none";
+  matched_keyword?: string | null;
   total_contracts?: number;
   total_value?: number;
   flagged_count?: number;
@@ -81,6 +84,31 @@ export function EntityProfileModal({ name, onClose, onSelectNit }: { name: strin
                 <Stat label="Valor total" value={fmtCOP(data.total_value || 0)} color="text-amber-300" />
                 <Stat label="Sospechosos" value={String(data.flagged_count || 0)} color="text-red-300" />
               </div>
+
+              {/* Nota: match por nombre cuando la entidad presupuestal no calza literal con SECOP */}
+              {data.matched_by === "keyword" && data.matched_keyword && (
+                <div className="mb-5 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-3 py-2.5">
+                  <p className="text-[11px] text-cyan-200/90 leading-relaxed">
+                    <span className="font-bold">Coincidencia por nombre:</span>{" "}
+                    «{data.matched_keyword}». La entidad presupuestal agrupa varias unidades que en
+                    SECOP tienen registros propios (cada base/comando/dirección). Se muestran los
+                    contratos cuyo nombre contiene ese término.
+                  </p>
+                </div>
+              )}
+
+              {/* Estado vacío explicativo */}
+              {(data.total_contracts || 0) === 0 && (
+                <div className="mb-5 rounded-xl border border-slate-700/50 bg-[#162036] px-4 py-5 text-center">
+                  <p className="text-sm font-bold text-slate-300">Sin contratos asociados</p>
+                  <p className="text-[11px] text-slate-500 mt-1.5 max-w-md mx-auto leading-relaxed">
+                    No se encontraron contratos de SECOP para esta entidad presupuestal en los
+                    últimos 365 días. Esto suele pasar cuando el nombre del presupuesto (PGN) no
+                    coincide con el de SECOP, o cuando la entidad ejecuta vía unidades con razón
+                    social distinta.
+                  </p>
+                </div>
+              )}
 
               {data.monthly && data.monthly.length > 0 && (
                 <div className="mb-5">
@@ -170,7 +198,7 @@ export function EntityProfileModal({ name, onClose, onSelectNit }: { name: strin
                             type="button"
                             onClick={() => setOpenContract({
                               id: row.id,
-                              nombre_entidad: name,
+                              nombre_entidad: row.nombre_entidad || name,
                               documento_proveedor: row.documento_proveedor || "",
                               proveedor_adjudicado: row.proveedor_adjudicado,
                               valor_del_contrato: val,
@@ -187,6 +215,11 @@ export function EntityProfileModal({ name, onClose, onSelectNit }: { name: strin
                                 <p className="text-xs text-slate-200 font-medium truncate">
                                   {row.proveedor_adjudicado || row.documento_proveedor || "(sin proveedor)"}
                                 </p>
+                                {data.matched_by === "keyword" && row.nombre_entidad && row.nombre_entidad !== name && (
+                                  <p className="text-[9px] text-cyan-300/70 truncate mt-0.5">
+                                    {row.nombre_entidad}
+                                  </p>
+                                )}
                                 <p className="text-[10px] text-slate-500 truncate mt-0.5">
                                   {(row.objeto_del_contrato || "").slice(0, 120) || "(sin objeto)"}
                                 </p>

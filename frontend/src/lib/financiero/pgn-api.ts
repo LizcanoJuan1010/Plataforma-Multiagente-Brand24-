@@ -104,10 +104,10 @@ export async function fetchPgnEntities(q: string, limit = 20): Promise<PgnEntiti
 // Formato compacto $ COP
 export function fmtCOP(v: number | null | undefined): string {
   const n = Number(v || 0);
-  if (n >= 1e12) return `$${(n / 1e12).toFixed(2)}T`;
-  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)}B`;
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(0)}M`;
-  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
+  if (n >= 1e12) return `$${(n / 1e12).toFixed(2)} B`;      // billones (10^12)
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(1)} mil M`;    // mil millones (10^9)
+  if (n >= 1e6) return `$${(n / 1e6).toFixed(0)} M`;        // millones (10^6)
+  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)} mil`;      // miles
   return `$${n.toFixed(0)}`;
 }
 

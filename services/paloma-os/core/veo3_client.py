@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente Gemini Veo3 para generación de video.
+PipeOs - Cliente Gemini Veo3 para generación de video.
 Genera videos a partir de prompts de texto usando la API de Google Gemini.
 """
 import asyncio

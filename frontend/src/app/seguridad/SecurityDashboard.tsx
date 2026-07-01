@@ -36,7 +36,7 @@ interface Props {
 }
 
 const ROLE_COLORS: Record<string, { bg: string; text: string; label: string }> = {
-  Jefe_Campana: { bg: "bg-rose-500/15", text: "text-rose-400", label: "Jefe de Campana" },
+  Jefe_Campana: { bg: "bg-rose-500/15", text: "text-rose-400", label: "Administrador" },
   Admin: { bg: "bg-blue-500/15", text: "text-blue-400", label: "Administrador" },
 };
 
@@ -197,7 +197,7 @@ export function SecurityDashboard({ initialUsers }: Props) {
                 className="w-full bg-slate-950 border border-slate-700 rounded-lg pl-9 pr-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-blue-500 appearance-none"
               >
                 <option value="Admin">Administrador</option>
-                <option value="Jefe_Campana">Jefe de Campana</option>
+                <option value="Jefe_Campana">Administrador</option>
               </select>
               <ChevronDown size={12} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
             </div>
@@ -345,7 +345,7 @@ export function SecurityDashboard({ initialUsers }: Props) {
             <div className="space-y-2">
               {[
                 { value: "Admin", label: "Administrador" },
-                { value: "Jefe_Campana", label: "Jefe de Campana" },
+                { value: "Jefe_Campana", label: "Administrador" },
               ].map((opt) => (
                 <button
                   key={opt.value}

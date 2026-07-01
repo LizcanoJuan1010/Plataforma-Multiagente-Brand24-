@@ -9,7 +9,7 @@ import type {
   ProbeResult,
 } from "@/types/camera";
 
-// El backend de PalomaOS corre en un VPS con presión de memoria: los endpoints
+// El backend de PipeOs corre en un VPS con presión de memoria: los endpoints
 // que tocan Mongo pueden tardar varios segundos cuando el event-loop está
 // saturado por los workers de fondo. Sin un timeout, fetch() se cuelga
 // indefinidamente y la UI se queda "Cargando…" para siempre. Estos límites

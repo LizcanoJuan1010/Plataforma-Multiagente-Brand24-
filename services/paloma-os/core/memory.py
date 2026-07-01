@@ -1,5 +1,5 @@
 """
-PalomaOS - Sistema de memoria persistente — particionado por USER + agente.
+PipeOs - Sistema de memoria persistente — particionado por USER + agente.
 
 ANTES (versión sin user_id): TODOS los usuarios compartían las memorias del
 agente. Si Juan le decía a Urania "mi pareja es Escorpio", María al consultar

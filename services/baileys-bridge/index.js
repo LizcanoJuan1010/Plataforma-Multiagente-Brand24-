@@ -445,7 +445,7 @@ app.post("/group/acceptInviteCode/:instanceName", async (req, res) => {
 
 app.post("/chat/findMessages/:instanceName", async (req, res) => {
   // Baileys doesn't have a built-in message store for history queries
-  // Return empty array - messages are tracked by PalomaOS storage
+  // Return empty array - messages are tracked by PipeOs storage
   res.json([]);
 });
 

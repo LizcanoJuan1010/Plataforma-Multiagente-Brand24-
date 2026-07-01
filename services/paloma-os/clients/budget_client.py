@@ -1,5 +1,5 @@
 """
-PalomaOS — Cliente para datos abiertos del Presupuesto General de la Nación (PGN).
+PipeOs — Cliente para datos abiertos del Presupuesto General de la Nación (PGN).
 
 Consume datasets Socrata (datos.gov.co) sin saturar el cliente SECOP existente:
   - xjxk-qhsc  → Ejecución PGN (snapshot del PGN vigente, 11 columnas, ~554 filas)

@@ -1,5 +1,5 @@
 """
-PalomaOS - Telegram Bot Handler (Production-Grade).
+PipeOs - Telegram Bot Handler (Production-Grade).
 Procesa updates (webhook/polling) del bot de Telegram.
 Comandos: /start, /stop, /status, /brief, /alertas, /config, /reset, /help
 Texto libre: rutea al orquestador multi-agente con timeout y concurrency control.
@@ -763,7 +763,7 @@ async def _cmd_start(chat_id: int, args: str, from_user: dict, chat: dict) -> No
 
     await send_message(
         chat_id,
-        f"<b>Bienvenido a PalomaOS</b> {first_name}\n\n"
+        f"<b>Bienvenido a PipeOs</b> {first_name}\n\n"
         "Plataforma de inteligencia estrategica para la campana presidencial.\n\n"
         "<b>Recibiras:</b>\n"
         "- Alertas criticas en tiempo real\n"
@@ -817,7 +817,7 @@ async def _cmd_status(chat_id: int, args: str, from_user: dict, chat: dict) -> N
 
     await send_message(
         chat_id,
-        f"<b>Estado PalomaOS</b>\n\n"
+        f"<b>Estado PipeOs</b>\n\n"
         f"{semaforo_emoji} <b>Semaforo:</b> {semaforo.upper()}\n"
         f"📅 <b>Dias para eleccion:</b> {days_left}\n"
         f"📊 <b>Fase:</b> {phase_name}\n\n"
@@ -966,7 +966,7 @@ async def _cmd_help(chat_id: int, args: str, from_user: dict, chat: dict) -> Non
     """Muestra ayuda."""
     await send_message(
         chat_id,
-        "<b>PalomaOS Bot — Comandos</b>\n\n"
+        "<b>PipeOs Bot — Comandos</b>\n\n"
         "/start — Activar notificaciones\n"
         "/stop — Desactivar notificaciones\n"
         "/status — Estado del sistema y semaforo\n"
@@ -980,5 +980,5 @@ async def _cmd_help(chat_id: int, args: str, from_user: dict, chat: dict) -> Non
         "de IA respondera con acceso a toda la inteligencia del sistema.\n\n"
         "<b>Tipos de alerta:</b>\n"
         "🚨 Crisis | ⚠️ Legal/Fiscal | ℹ️ Monitor\n\n"
-        "<i>PalomaOS — Inteligencia Estrategica 2026</i>",
+        "<i>PipeOs — Inteligencia Estrategica 2026</i>",
     )

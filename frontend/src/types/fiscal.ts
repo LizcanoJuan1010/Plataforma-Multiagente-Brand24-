@@ -33,6 +33,8 @@ export interface FiscalContract {
   /** Si el backend no encontró urlproceso, derivó esta URL canónica. */
   urlproceso_derived?: string;
   id_del_portafolio?: string;
+  /** SECOP I: nº de constancia del proceso (arma la URL oficial en contratos.gov.co). */
+  numero_de_constancia?: string;
   referencia_del_contrato?: string;
   numero_del_proceso?: string;
   numero_de_contrato?: string;

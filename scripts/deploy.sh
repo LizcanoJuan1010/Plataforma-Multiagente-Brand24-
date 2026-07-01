@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# PalomaOS - Deploy / Redeploy
+# PipeOs - Deploy / Redeploy
 # Uso: bash scripts/deploy.sh
 # =============================================================================
 set -Eeuo pipefail
@@ -12,7 +12,7 @@ NGINX_CONF="nginx/nginx.conf"
 NGINX_INITIAL="nginx/nginx-initial.conf"
 
 echo "============================================="
-echo "  PalomaOS - Deploy"
+echo "  PipeOs - Deploy"
 echo "============================================="
 
 # ---- Verificar .env.production ----

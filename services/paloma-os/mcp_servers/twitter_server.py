@@ -155,7 +155,7 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "username": {
                         "type": "string",
-                        "description": "Nombre de usuario sin @ (ej: PalomaVal)",
+                        "description": "Nombre de usuario sin @ (ej: nombre_de_usuario)",
                     },
                     "limit": {
                         "type": "integer",

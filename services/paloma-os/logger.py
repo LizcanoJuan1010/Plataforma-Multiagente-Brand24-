@@ -1,5 +1,5 @@
 """
-PalomaOS - Logging estructurado.
+PipeOs - Logging estructurado.
 Reemplaza print() con logging apropiado para produccion.
 """
 import logging

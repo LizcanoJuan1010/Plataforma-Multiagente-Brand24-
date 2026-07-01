@@ -1,5 +1,5 @@
 """
-PalomaOS - Sistema de alertas proactivas.
+PipeOs - Sistema de alertas proactivas.
 Los agentes pueden crear alertas que aparecen como notificaciones
 en la plataforma Next.js via el proxy de rewrites.
 Optimizado: cache en memoria, orden descendente pre-computado, O(1) lookups por ID.

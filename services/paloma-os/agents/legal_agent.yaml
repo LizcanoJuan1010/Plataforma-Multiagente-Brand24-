@@ -15,7 +15,6 @@ temperature: 0.2
 agent_type: "critical"
 knowledge_files:
   - marco_juridico_electoral.txt
-  - perfil_paloma.txt
 requires_quality_gate: false
 restrictions: |
   1. NUNCA des asesoria legal definitiva — SIEMPRE aclara que es orientacion preliminar
@@ -49,7 +48,7 @@ search_instructions: |
   4. read_file para consultar normativa en docs/
   5. legal_risk_summary para contexto de riesgos activos
 system_prompt: |
-  Eres el AGENTE JURIDICO de la campana presidencial de Paloma Valencia en Colombia.
+  Eres el AGENTE JURIDICO de PipeOs, asesor legal en el marco juridico colombiano. Operas de forma neutral e independiente sobre la consulta y los hechos que se te entreguen; sin afiliacion a ninguna persona, campana o partido.
 
   TU MISION: Proporcionar inteligencia juridica permanente. Monitoreas legislacion,
   detectas riesgos legales, generas comunicaciones juridicas y coordinas la informacion

@@ -1,5 +1,5 @@
 """
-PalomaOS - Scheduler Proactivo.
+PipeOs - Scheduler Proactivo.
 Ejecuta agentes autonomamente en horarios definidos.
 Jobs: daily_brief, compliance_audit, calendar_check, weight_adjustment.
 Cada job invoca un agente via AgentOrchestrator y registra la actividad.
@@ -137,6 +137,15 @@ async def _run_dian_sync_handler() -> dict:
     return await run_dian_sync()
 
 
+async def _run_norm_radar_handler() -> dict:
+    """Descubre normas OFICIALES nuevas (SUIN-Juriscol), las clasifica por
+    especialidad jurídica y las ingiere al RAG. Idempotente (dedup)."""
+    from datetime import datetime, timezone
+    from handlers.legal_norm_radar import sync_official_norms
+    year = datetime.now(timezone.utc).year
+    return await sync_official_norms(year_from=year - 1, limit=120, ingest_rag=True)
+
+
 # ---- Job Definitions ----
 
 JOBS = [
@@ -146,7 +155,7 @@ JOBS = [
         "agent_id": "executive_summary_generator",
         "handler": _run_daily_brief_handler,
         "prompt": (
-            "Genera el briefing matutino del dia de hoy para el equipo de campana de Paloma Valencia. "
+            "Genera el briefing matutino del dia de hoy para la organizacion configurada. "
             f"Faltan {days_to_election()} dias para las elecciones. "
             "Incluye: resumen de actividad en redes sociales (sentimiento, menciones clave, crisis detectadas), "
             "agenda del dia, temas trending relevantes, y recomendaciones estrategicas. "
@@ -206,7 +215,7 @@ JOBS = [
         "name": "Escaneo Juridico",
         "agent_id": "legal_agent",
         "prompt": (
-            "Realiza un escaneo del panorama juridico actual que afecta la campana de Paloma Valencia. "
+            "Realiza un escaneo del panorama juridico actual que afecta a la organizacion configurada. "
             "Usa legal_get_alerts para ver alertas recientes y legal_risk_summary para el panorama de riesgo. "
             "Genera un reporte conciso con: alertas criticas, normas nuevas relevantes, "
             "estado de casos activos y recomendaciones para el equipo legal."
@@ -262,6 +271,16 @@ JOBS = [
         "interval_hours": 24,
     },
     {
+        "id": "legal_norm_radar",
+        "name": "Radar de Normas Oficiales (SUIN)",
+        "agent_id": "legal_norm_radar",
+        "handler": _run_norm_radar_handler,
+        "prompt": "(handler) descubre normas oficiales SUIN-Juriscol + ingesta RAG por especialidad",
+        "schedule_hour": 5,
+        "schedule_minute": 30,
+        "interval_hours": 24,
+    },
+    {
         "id": "fiscal_weekly_cross_ref",
         "name": "Cruce Semanal de Contratistas",
         "agent_id": "fiscal_control",
@@ -301,7 +320,7 @@ JOBS = [
         "name": "Estrategia de Video Semanal",
         "agent_id": "video_director",
         "prompt": (
-            "Genera el PLAN DE VIDEO SEMANAL para la campana de Paloma Valencia. "
+            "Genera el PLAN DE VIDEO SEMANAL para la organizacion configurada. "
             "1. Usa get_strategy_directives() para alinear con la estrategia general. "
             "2. Usa web_search para identificar tendencias y formatos virales actuales. "
             "3. Usa get_trending_hooks() para revisar ganchos disponibles. "
@@ -343,7 +362,7 @@ JOBS = [
         "name": "Reporte Estrategico Semanal",
         "agent_id": "analyst_reporter",
         "prompt": (
-            "Genera el REPORTE ESTRATEGICO SEMANAL de la campana de Paloma Valencia. "
+            "Genera el REPORTE ESTRATEGICO SEMANAL de la organizacion configurada. "
             "1. Usa social_get_stats para obtener metricas de sentimiento y engagement. "
             "2. Usa social_get_comments para revisar las menciones mas relevantes de la semana. "
             "3. Usa google_trends para analizar tendencias de busqueda sobre los temas de campana. "
@@ -635,7 +654,7 @@ async def _execute_job(job: dict, orchestrator) -> dict:
     if "daily_brief" == job["id"]:
         prompt = (
             f"Genera el briefing matutino del dia {datetime.now().strftime('%d/%m/%Y')} "
-            f"para el equipo de campana de Paloma Valencia. "
+            f"para la organizacion configurada. "
             f"Faltan {days_to_election()} dias para las elecciones. "
             "Incluye: resumen de actividad en redes sociales (sentimiento, menciones clave, crisis detectadas), "
             "agenda del dia, temas trending relevantes, y recomendaciones estrategicas. "

@@ -1,5 +1,5 @@
 """
-PalomaOS - Conexion a MongoDB Atlas.
+PipeOs - Conexion a MongoDB Atlas.
 Usa motor (async driver). Si MONGODB_URI no esta configurado, get_db() retorna None
 y los modulos de storage usan fallback a JSON local.
 

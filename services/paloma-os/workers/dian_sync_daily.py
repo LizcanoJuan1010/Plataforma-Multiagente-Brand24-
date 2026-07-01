@@ -1,5 +1,5 @@
 """
-PalomaOS — Worker dian_sync_daily.
+PipeOs — Worker dian_sync_daily.
 
 Sincronización diaria de fuentes oficiales de control fiscal:
   1. Catálogo PSE (Proveedores Tecnológicos DIAN)
@@ -258,7 +258,7 @@ async def _fetch(url: str) -> str | None:
         async with httpx.AsyncClient(
             timeout=DIAN_HTTP_TIMEOUT,
             headers={
-                "User-Agent": "PalomaOS/1.0 (Control Fiscal)",
+                "User-Agent": "PipeOs/1.0 (Control Fiscal)",
                 "Accept": "text/html,*/*",
             },
             follow_redirects=True,

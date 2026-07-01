@@ -1,5 +1,5 @@
 """
-PalomaOS - Herramientas de Astrologia.
+PipeOs - Herramientas de Astrologia.
 Calculo de cartas natales, transitos, sinastria y cartas horarias
 usando la libreria kerykeion (Swiss Ephemeris).
 """

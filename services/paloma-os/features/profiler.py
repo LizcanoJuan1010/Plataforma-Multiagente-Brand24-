@@ -1,5 +1,5 @@
 """
-PalomaOS - Servicio de perfilamiento politico con IA.
+PipeOs - Servicio de perfilamiento politico con IA.
 Pipeline: OSINT (web search + noticias RSS + Wikipedia) → Analisis LLM (DeepSeek) → Cache (MongoDB/JSON).
 """
 import asyncio
@@ -132,7 +132,7 @@ class PoliticalProfiler:
             return ""
         try:
             wiki = wikipediaapi.Wikipedia(
-                user_agent="PalomaOS/1.0 (political-profiler)",
+                user_agent="PipeOs/1.0 (political-profiler)",
                 language="es",
             )
             page = wiki.page(name)

@@ -1,5 +1,5 @@
 """
-PalomaOS - Fast boot for cloud deployment.
+PipeOs - Fast boot for cloud deployment.
 Opens port instantly with health check, loads real app in background,
 then swaps ASGI handler once ready (including lifespan trigger).
 """
@@ -39,7 +39,7 @@ async def boot_lifespan(app):
         await asyncio.sleep(1)  # give real app time to cleanup
 
 
-boot_app = FastAPI(title="PalomaOS-Boot", lifespan=boot_lifespan)
+boot_app = FastAPI(title="PipeOs-Boot", lifespan=boot_lifespan)
 boot_app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -69,7 +69,7 @@ async def boot_health():
 async def catch_all(path: str):
     elapsed = round(time.time() - _boot_start, 1)
     return JSONResponse(
-        {"status": "loading", "message": f"PalomaOS cargando ({elapsed}s)..."},
+        {"status": "loading", "message": f"PipeOs cargando ({elapsed}s)..."},
         status_code=503,
     )
 

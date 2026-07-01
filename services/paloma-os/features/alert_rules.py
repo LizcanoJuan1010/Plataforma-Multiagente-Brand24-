@@ -1,5 +1,5 @@
 """
-PalomaOS — Reglas dinámicas de despacho de alertas.
+PipeOs — Reglas dinámicas de despacho de alertas.
 
 Capa de filtrado que decide si una alerta basada en SUJETOS (monitor proactivo,
 crisis social, war room) debe despacharse a los canales externos (Telegram),
@@ -87,6 +87,12 @@ def should_dispatch(alert: dict) -> bool:
     sin sujetos/temas/keywords aplica solo por severidad. Si ninguna regla
     activa matchea → no despacha. Sin reglas activas → fail-open.
     """
+    # Los recordatorios del calendario inteligente NO son alertas basadas en
+    # sujetos del monitor: son eventos creados/aprobados por el usuario. No deben
+    # quedar sujetos a las reglas de sujeto/keyword — siempre se despachan.
+    if (alert.get("category") or "").lower() in {"agenda", "hito", "recordatorio"}:
+        return True
+
     try:
         rules = [r for r in get_alert_rules() if r.get("is_active", True)]
     except Exception:

@@ -1,4 +1,4 @@
-"""PalomaOS — core/astrology (motor v5).
+"""PipeOs — core/astrology (motor v5).
 
 Paquete nuevo que reemplaza astrology_tools.py legacy. Usa:
   - Kerykeion v5.12+ (factories: AstrologicalSubjectFactory, ChartDataFactory,

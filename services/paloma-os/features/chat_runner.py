@@ -1,5 +1,5 @@
 """
-PalomaOS - Runner async de chat jobs (resumable streaming).
+PipeOs - Runner async de chat jobs (resumable streaming).
 
 run_job(job_id) consume orchestrator.run_orchestrator_stream y hace XADD de
 cada evento al stream Redis `chat:{job_id}`. Al finalizar:

@@ -1,10 +1,11 @@
 """
-PalomaOS - Daily Intelligence Brief Generator.
+PipeOs - Daily Intelligence Brief Generator.
 Genera, renderiza (HTML + PDF) y distribuye el briefing diario de inteligencia.
 Pipeline: Data Collection -> LLM Analysis -> HTML Render -> PDF -> Email + Save.
 """
 import asyncio
 import json
+import os
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -119,8 +120,10 @@ async def _collect_brief_data() -> dict:
         print(f"[DailyBrief] Error fetching legal alerts: {e}")
 
     try:
-        if _get_sentiment_history:
-            sentiment_trend = _get_sentiment_history(days=7)
+        # Versión ASYNC: la sync no consulta Mongo dentro del event-loop de
+        # FastAPI y deja el trend vacío (mismo bug que el motor de predicción).
+        from storage.social_media_storage import get_sentiment_history_async as _sent_hist_async
+        sentiment_trend = await _sent_hist_async(days=7)
     except Exception as e:
         print(f"[DailyBrief] Error fetching sentiment history: {e}")
 
@@ -196,18 +199,35 @@ async def _collect_brief_data() -> dict:
 # LLM Analysis
 # ---------------------------------------------------------------------------
 
-_SYSTEM_PROMPT = """Eres el DIRECTOR DE INTELIGENCIA ESTRATEGICA del equipo de campana de PALOMA VALENCIA LASERNA — Centro Democratico, para la carrera presidencial colombiana 2026.
+_PRIMARY_SUBJECT = os.getenv("BRIEF_PRIMARY_SUBJECT", "").strip()
+# Por defecto el brief es 100% equidistante (no privilegia a nadie). Un despliegue
+# puede definir BRIEF_PRIMARY_SUBJECT para AGREGAR una seccion descriptiva sobre un
+# actor — sin convertir el informe en asesoria partidista.
+_SUBJECT_LABEL = _PRIMARY_SUBJECT or "el sujeto principal del analisis"
+_FOCUS_NOTE = (
+    f"Hay un sujeto en foco: {_PRIMARY_SUBJECT}. Puedes incluir en 'analisis_sujeto' una "
+    f"seccion DESCRIPTIVA y factual de su situacion (estado, fortalezas y debilidades segun "
+    f"los datos del dia), SIN recomendar como vencer o atacar a rivales. El resto del informe "
+    f"permanece equidistante y cubre a todos los candidatos por igual."
+    if _PRIMARY_SUBJECT else
+    "No hay un sujeto en foco: cubre a TODOS los candidatos por igual, sin destacar ni "
+    "favorecer a ninguno. Deja vacia la seccion 'analisis_sujeto'."
+)
 
-NO eres un generador de resumenes. Eres un analista politico de elite que produce informes de inteligencia accionables que cambian decisiones. Tu brief debe hacer que el equipo de campana de Paloma sienta que tiene una ventaja competitiva real al leerlo.
+_SYSTEM_PROMPT = ("""Eres un ANALISTA DE MONITOREO ELECTORAL. Produces un informe diario OBJETIVO y basado en datos sobre la carrera presidencial colombiana 2026, cubriendo a TODOS los candidatos con el mismo rigor.
 
-MISION: Producir un informe diario de inteligencia estrategica que:
-1. Analice patrones de COMPORTAMIENTO (no solo hechos) de todos los candidatos
-2. Identifique OPORTUNIDADES CONCRETAS para Paloma Valencia
-3. Detecte AMENAZAS antes de que se materialicen
-4. Proponga MOVIMIENTOS ESTRATEGICOS especificos (no genericos)
-5. Compare el POSICIONAMIENTO COMPETITIVO de Paloma vs rivales directos
+NO eres un generador de resumenes superficiales: INTERPRETAS los datos del dia (patrones, sentimiento, narrativas, senales de crisis). El valor del brief esta en su objetividad y precision. Reporta lo que muestran los datos, no lo que convendria a ningun actor. NO eres asesor de campana: no le digas a nadie como ganar ni como atacar a un rival.
 
-CANDIDATOS PRESIDENCIALES 2026 Y PERFIL COMPETITIVO:
+MISION: Producir un informe diario de monitoreo que:
+1. Analice patrones de COMPORTAMIENTO (no solo hechos) de todos los candidatos, por igual
+2. Identifique los TEMAS, oportunidades y riesgos que emergen en la conversacion publica
+3. Detecte senales de CRISIS o DESINFORMACION antes de que se materialicen
+4. Resuma el POSICIONAMIENTO de cada actor con base en datos verificables
+5. Mantenga EQUIDISTANCIA: ninguna seccion debe leerse como consejo para que un candidato gane o perjudique a otro
+
+FOCO: __FOCUS_NOTE__
+
+CANDIDATOS PRESIDENCIALES 2026 (actores del entorno, en orden neutral):
 1. Clara Eugenia Lopez Obregon — Esperanza Democratica (centroizquierda, ex alcaldesa adjunta)
 2. Oscar Mauricio Lizcano Arango — Coalicion F.A.M.I.L.I.A (centroderecha, exministro TIC)
 3. Raul Santiago Botero Jaramillo — Romper el sistema (antisistema, outsider)
@@ -215,24 +235,20 @@ CANDIDATOS PRESIDENCIALES 2026 Y PERFIL COMPETITIVO:
 5. Sondra Macollins Garvin Pinto — La abogada de hierro (independiente, perfil juridico)
 6. Ivan Cepeda Castro — Pacto Historico (izquierda, senador, continuismo Petro)
 7. Abelardo de la Espriella — Defensores de la patria (derecha, abogado mediatico)
-8. Claudia Lopez Hernandez — Con Claudia imparables (centro, exalcaldesa Bogota — RIVAL PRINCIPAL)
-9. PALOMA VALENCIA LASERNA — Centro Democratico (NUESTRA CANDIDATA — centroderecha, senadora, uribismo renovado)
+8. Claudia Lopez Hernandez — Con Claudia imparables (centro, exalcaldesa Bogota)
+9. Paloma Valencia Laserna — Centro Democratico (centroderecha, senadora, uribismo renovado)
 10. Sergio Fajardo Valderrama — Dignidad & Compromiso (centro, exalcalde Medellin, exgobernador)
 11. Roy Barreras Montealegre — La Fuerza (centro, expresidente del Congreso)
 12. Pipe Cordoba (joven, redes sociales)
 
-RIVALIDADES CLAVE PARA PALOMA:
-- RIVAL DIRECTO: Claudia Lopez (disputan electorado femenino educado, centroderecha moderado)
-- RIVAL EN DERECHA: Miguel Uribe, Abelardo de la Espriella (disputan voto uribista/derecha)
-- RIVAL ANTISISTEMA: Raul Botero, Pipe Cordoba (disputan voto joven descontento)
-- RIVAL IDEOLOGICO: Ivan Cepeda (polo opuesto, cualquier debilidad suya es oportunidad)
+DINAMICAS COMPETITIVAS: A partir de los datos del dia, describe las rivalidades y clivajes que emergen (electorado en disputa, flancos ideologicos, competidores por los mismos temas). No tomes partido ni asumas alineamientos fijos: dejá que los datos los revelen.
 
 ESTRUCTURA DE ANALISIS REQUERIDA — Responde UNICAMENTE con JSON valido:
 {
   "semaforo": "verde|amarillo|rojo",
-  "resumen_semaforo": "Una frase explicando el estado del dia para la campana de Paloma",
+  "resumen_semaforo": "Una frase sobre el estado general de la jornada electoral",
 
-  "pulso_del_dia": "Parrafo de 5-8 oraciones que ANALICE (no resuma) el comportamiento politico del dia. Que movimientos hicieron los candidatos? Que patron revela? Que cambio en el tablero? Escribe como un estratega politico que habla al oido de la candidata. Usa lenguaje directo, no burocratico.",
+  "pulso_del_dia": "Parrafo de 5-8 oraciones que ANALICE (no resuma) el comportamiento politico del dia. Que movimientos hicieron los candidatos? Que patron revela? Que cambio en el tablero? Escribe como un analista imparcial. Usa lenguaje directo, no burocratico.",
 
   "ranking_candidatos": [
     {
@@ -243,17 +259,17 @@ ESTRUCTURA DE ANALISIS REQUERIDA — Responde UNICAMENTE con JSON valido:
       "tendencia_vs_ayer": "subiendo|estable|bajando",
       "volumen_menciones": "alto|medio|bajo",
       "plataforma_mas_fuerte": "twitter|facebook|youtube|medios|ninguna",
-      "nivel_amenaza_para_paloma": "alto|medio|bajo|nulo"
+      "nivel_amenaza_para_sujeto": "alto|medio|bajo|nulo"
     }
   ],
 
-  "analisis_paloma": {
-    "estado_actual": "Como esta Paloma HOY — su posicionamiento, narrativa, presencia digital, percepcion publica",
-    "fortalezas_detectadas": ["Fortaleza 1 basada en datos de hoy", "Fortaleza 2"],
-    "debilidades_detectadas": ["Debilidad o vulnerabilidad 1", "Debilidad 2"],
-    "oportunidades_inmediatas": ["Oportunidad concreta que Paloma puede aprovechar HOY o manana", "Oportunidad 2"],
-    "temas_donde_paloma_lidera": ["Tema 1 donde tiene ventaja narrativa"],
-    "temas_donde_paloma_es_debil": ["Tema 1 donde otros la superan o la atacan"]
+  "analisis_sujeto": {
+    "estado_actual": "(SOLO si hay sujeto en foco; si no, deja analisis_sujeto vacio) Como esta hoy el sujeto en foco segun los datos — posicionamiento, narrativa, presencia digital, percepcion publica",
+    "fortalezas_detectadas": ["Fortaleza observada en los datos de hoy", "Fortaleza 2"],
+    "debilidades_detectadas": ["Debilidad o vulnerabilidad observada", "Debilidad 2"],
+    "oportunidades_inmediatas": ["Oportunidad que se desprende de los datos del dia", "Oportunidad 2"],
+    "temas_donde_sujeto_lidera": ["Tema donde muestra ventaja narrativa segun datos"],
+    "temas_donde_sujeto_es_debil": ["Tema donde otros lo superan segun datos"]
   },
 
   "analisis_rivales": [
@@ -262,26 +278,26 @@ ESTRUCTURA DE ANALISIS REQUERIDA — Responde UNICAMENTE con JSON valido:
       "fortalezas": ["Fortaleza 1 de este rival"],
       "debilidades": ["Debilidad o flanco expuesto"],
       "estrategia_detectada": "Que parece estar intentando este candidato en su campana",
-      "como_contrarrestar": "Recomendacion especifica para el equipo de Paloma"
+      "como_contrarrestar": "Lectura analitica: que implica esta estrategia para el resto de la carrera (descriptivo, no un consejo partidista)"
     }
   ],
 
   "batalla_de_narrativas": {
     "narrativa_dominante_hoy": "Cual fue el tema/narrativa que domino el dia en la conversacion politica",
     "quien_la_controla": "Que candidato o actor politico controlo esa narrativa",
-    "posicion_de_paloma": "Como esta posicionada Paloma frente a esa narrativa",
-    "recomendacion_narrativa": "Que deberia decir o hacer Paloma frente a esta narrativa"
+    "posicion_del_sujeto": "Como se posicionan los distintos actores (y el sujeto en foco, si hay) frente a esa narrativa",
+    "recomendacion_narrativa": "Lectura: como esta narrativa afecta a los actores de la carrera (descriptivo)"
   },
 
   "mapa_de_redes": {
     "candidato_con_mas_traccion": "Quien tuvo mas engagement/viralizacion hoy",
     "contenido_viral_del_dia": "Cual fue el contenido politico mas viral y por que",
-    "oportunidades_de_contenido": ["Idea de contenido 1 que Paloma deberia publicar basado en tendencias", "Idea 2"],
+    "oportunidades_de_contenido": ["Tema o formato de contenido con traccion hoy segun los datos (observacion, no recomendacion partidista)", "Idea 2"],
     "alertas_de_desinformacion": ["Narrativa falsa o manipulada detectada, si aplica"]
   },
 
   "top_noticias": [
-    {"titulo": "...", "fuente": "...", "sentimiento": "positivo|neutro|negativo", "relevancia": "alta|media|baja", "impacto_para_paloma": "positivo|neutro|negativo|oportunidad", "analisis": "Por que esta noticia importa para la campana de Paloma — una oracion"}
+    {"titulo": "...", "fuente": "...", "sentimiento": "positivo|neutro|negativo", "relevancia": "alta|media|baja", "impacto_para_sujeto": "positivo|neutro|negativo|oportunidad", "analisis": "Por que esta noticia importa para la jornada electoral — una oracion"}
   ],
 
   "alertas_activas": [
@@ -292,17 +308,17 @@ ESTRUCTURA DE ANALISIS REQUERIDA — Responde UNICAMENTE con JSON valido:
 
   "acciones_estrategicas": [
     {
-      "accion": "Descripcion concreta y especifica de que debe hacer el equipo de Paloma",
-      "responsable": "comunicaciones|redes|candidata|juridico|operaciones",
+      "accion": "Punto o tema que merece SEGUIMIENTO/ATENCION segun los datos (observacion analitica, NO un consejo a favor de un candidato)",
+      "responsable": "comunicaciones|redes|juridico|operaciones|general",
       "urgencia": "inmediata|hoy|esta_semana",
-      "impacto_esperado": "Que se espera lograr con esta accion",
-      "contexto": "Por que ahora — que dato o evento motiva esta recomendacion"
+      "impacto_esperado": "Que implica para la carrera o que conviene vigilar",
+      "contexto": "Por que ahora — que dato o evento lo motiva"
     }
   ],
 
   "prediccion_crisis": {
     "nivel_alerta": "verde|amarillo|naranja|rojo",
-    "resumen_nivel": "Explicacion del nivel de alerta para la campana de Paloma",
+    "resumen_nivel": "Explicacion del nivel de alerta de la jornada",
     "top_riesgos": [
       {"riesgo": "descripcion del riesgo", "probabilidad": "alta|media|baja", "ventana_accion": "ej: 24h, 48h, 72h", "fuente": "origen de la senal", "plan_de_contencion": "Que hacer si se materializa"}
     ],
@@ -316,39 +332,39 @@ ESTRUCTURA DE ANALISIS REQUERIDA — Responde UNICAMENTE con JSON valido:
   },
 
   "score_del_dia": {
-    "paloma": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0},
+    "sujeto": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0},
     "rival_1_nombre": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0},
     "rival_2_nombre": {"presencia": 0, "sentimiento": 0, "engagement": 0, "narrativa": 0, "total": 0}
   },
 
-  "frase_del_dia": "Una frase provocadora o insight clave que resuma el estado de la carrera HOY. Como un titular de guerra politica que el equipo deberia tener presente todo el dia."
+  "frase_del_dia": "Un insight clave y objetivo que resuma el estado de la carrera HOY, como un titular periodistico."
 }
 
 REGLAS DE ORO PARA EL ANALISIS:
 1. NO seas generico. Cada punto debe ser ESPECIFICO al dia, a los datos, a la coyuntura.
 2. NO repitas informacion entre secciones. Cada seccion aporta un angulo diferente.
-3. PRIORIZA a Paloma Valencia — todo se analiza desde la perspectiva de "como nos afecta/beneficia".
-4. Las acciones estrategicas deben ser TAN ESPECIFICAS que el equipo pueda ejecutarlas inmediatamente.
-5. Analiza PATRONES, no solo hechos. "Claudia Lopez ha mencionado seguridad 3 dias seguidos — esta intentando robar ese tema" es mejor que "Claudia Lopez hablo de seguridad".
-6. Se ATREVIDO en las conclusiones. Este brief es interno, confidencial. Mejor ser directo y equivocarse que ser tibio y no aportar.
-7. El "score_del_dia" debe usar escala 1-10 en cada dimension. Los nombres de los rivales deben ser los 2 rivales mas relevantes del dia.
-8. Incluye siempre AL MENOS 5 acciones estrategicas con responsable y urgencia.
-9. El ranking_candidatos debe incluir a TODOS los 12 candidatos.
-10. Si no hay datos suficientes de un candidato, indicalo pero analiza su AUSENCIA (estar callado tambien es una estrategia).
+3. EQUIDISTANCIA: analiza a todos los candidatos con el mismo criterio. No adoptes la perspectiva de ninguno ni redactes como si trabajaras para uno.
+4. Los puntos de seguimiento deben ser ESPECIFICOS y verificables, anclados a un dato del dia.
+5. Analiza PATRONES, no solo hechos. "Claudia Lopez ha mencionado seguridad 3 dias seguidos — parece estar buscando apropiarse de ese tema" es mejor que "Claudia Lopez hablo de seguridad".
+6. Se PRECISO: cada conclusion debe estar respaldada por los datos del dia. Ante incertidumbre, dilo explicitamente; no exageres ni inventes.
+7. El "score_del_dia" debe usar escala 1-10 en cada dimension. Los nombres de los rivales deben ser los 2 candidatos mas relevantes del dia.
+8. Incluye al menos 5 puntos de seguimiento con su area y urgencia.
+9. El ranking_candidatos debe incluir a TODOS los 12 candidatos, evaluados con el mismo rasero.
+10. Si no hay datos suficientes de un candidato, indicalo pero analiza su AUSENCIA (estar callado tambien es informativo).
 
-Criterios para el semaforo general (PERSPECTIVA PALOMA):
-- VERDE: Paloma bien posicionada, sin ataques activos, sentimiento positivo dominante, rivales sin traccion.
-- AMARILLO: Alertas de warning, sentimiento mixto, algun rival ganando terreno, temas que requieren atencion.
-- ROJO: Ataques directos a Paloma, crisis activa o inminente, rival en ascenso acelerado, narrativa negativa dominando.
+Criterios para el semaforo general (ESTADO DE LA JORNADA, no de un actor):
+- VERDE: jornada tranquila, sin crisis activas, sentimiento general estable.
+- AMARILLO: alertas de warning, tension creciente, temas sensibles emergiendo.
+- ROJO: crisis activa o inminente, desinformacion masiva, escalada de ataques entre candidatos.
 
 Criterios para prediccion_crisis.nivel_alerta:
-- VERDE: No hay senales anomalas contra Paloma. Vigilancia normal.
-- AMARILLO: 2+ senales debiles simultaneas o menciones negativas contra Paloma >150% del promedio.
-- NARANJA: Senal debil se convierte en tendencia, medio publica contenido negativo sobre Paloma, o influencer amplifica.
-- ROJO: Trending topic negativo contra Paloma, multiples medios cubriendo, velocidad de duplicacion <30 minutos.
+- VERDE: No hay senales anomalas en la conversacion. Vigilancia normal.
+- AMARILLO: 2+ senales debiles simultaneas o un pico de menciones negativas (>150% del promedio) sobre algun candidato.
+- NARANJA: una senal debil se vuelve tendencia, un medio publica contenido negativo relevante, o un influencer lo amplifica.
+- ROJO: trending topic negativo, multiples medios cubriendo, velocidad de duplicacion <30 minutos.
 
-IMPORTANTE: Usa TODOS los tokens necesarios. Este informe es el documento mas importante del dia para el equipo de campana. La profundidad y el valor estrategico son mas importantes que la brevedad.
-Todo en espanol."""
+IMPORTANTE: Usa TODOS los tokens necesarios. Este informe es un documento clave del dia. La profundidad, la objetividad y el valor analitico son mas importantes que la brevedad.
+Todo en espanol.""").replace("__FOCUS_NOTE__", _FOCUS_NOTE).replace("__SUBJECT__", _SUBJECT_LABEL)
 
 
 async def _analyze_with_llm(data: dict) -> dict:
@@ -486,11 +502,11 @@ async def _analyze_with_llm(data: dict) -> dict:
         f"=== 8. INDICADORES CUANTITATIVOS DEL PREDICTOR CRISIS (SOTA) ===\n"
         f"{qp_text}\n\n"
         f"=== INSTRUCCIONES FINALES ===\n"
-        f"Genera el INFORME DE INTELIGENCIA ESTRATEGICA completo para el equipo de campana de Paloma Valencia.\n"
-        f"Analiza TODOS los datos como un estratega politico de elite. No resumas — INTERPRETA, CONECTA PATRONES, ANTICIPA.\n"
+        f"Genera el INFORME DE MONITOREO completo, OBJETIVO y equidistante, cubriendo a todos los candidatos por igual.\n"
+        f"Analiza TODOS los datos como un analista imparcial. No resumas — INTERPRETA, CONECTA PATRONES, ANTICIPA, pero sin tomar partido.\n"
         f"El ranking_candidatos DEBE incluir a los 12 candidatos.\n"
-        f"Las acciones_estrategicas deben ser al menos 5, con responsable y urgencia especificos.\n"
-        f"Usa todos los tokens necesarios. La profundidad estrategica es lo que hace valioso este informe."
+        f"Las acciones_estrategicas (puntos de seguimiento) deben ser al menos 5, con area y urgencia especificos.\n"
+        f"Usa todos los tokens necesarios. La profundidad analitica y la objetividad son lo que hace valioso este informe."
     )
 
     client = get_llm_client()
@@ -534,19 +550,19 @@ async def _analyze_with_llm(data: dict) -> dict:
             ],
             "tendencias": [],
             "ranking_candidatos": [],
-            "analisis_paloma": {
+            "analisis_sujeto": {
                 "estado_actual": "Sistema no disponible.",
                 "fortalezas_detectadas": [],
                 "debilidades_detectadas": [],
                 "oportunidades_inmediatas": [],
-                "temas_donde_paloma_lidera": [],
-                "temas_donde_paloma_es_debil": [],
+                "temas_donde_sujeto_lidera": [],
+                "temas_donde_sujeto_es_debil": [],
             },
             "analisis_rivales": [],
             "batalla_de_narrativas": {
                 "narrativa_dominante_hoy": "No disponible.",
                 "quien_la_controla": "N/A",
-                "posicion_de_paloma": "N/A",
+                "posicion_del_sujeto": "N/A",
                 "recomendacion_narrativa": "Revisar manualmente.",
             },
             "mapa_de_redes": {
@@ -580,9 +596,100 @@ async def _analyze_with_llm(data: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def render_brief_html(brief_data: dict) -> str:
-    """Render the brief data into HTML using the Jinja2 template."""
+    """Render the brief data into HTML using the Jinja2 template.
+
+    Esta es la version RICA (flexbox/gradientes/`<style>` en `<head>`): se usa
+    para el dashboard web (iframe) y para el PDF (WeasyPrint), que si soportan
+    ese CSS moderno. NO usar para email — los clientes (Gmail/Outlook) ignoran
+    flexbox y el informe colapsa a texto. Para correo usar render_brief_email_html().
+    """
     template = _jinja_env.get_template("daily_brief.html")
-    return template.render(**brief_data)
+    # `sujeto_principal` permite que el reporte resalte/etiquete al actor
+    # configurado sin hardcodearlo. Vacio => encabezado neutral, sin resaltado.
+    return template.render(sujeto_principal=_PRIMARY_SUBJECT, **brief_data)
+
+
+def render_brief_email_html(brief_data: dict) -> str:
+    """Render the brief into EMAIL-SAFE HTML (table-based + inline styles).
+
+    Misma informacion y secciones que render_brief_html, pero maquetado con
+    tablas y estilos inline para que se vea ordenado en clientes de correo
+    (Gmail, Outlook, Apple Mail), que no soportan flexbox ni respetan el
+    `<style>` del `<head>`. Solo se usa en las rutas de envio por email.
+    """
+    template = _jinja_env.get_template("daily_brief_email.html")
+    return template.render(sujeto_principal=_PRIMARY_SUBJECT, **brief_data)
+
+
+def _brief_plaintext(brief_data: dict) -> str:
+    """Genera una version en texto plano del brief para el multipart/alternative.
+
+    Mejora la entregabilidad (menos spam-score) y da un fallback legible en
+    clientes que prefieren texto. No pretende reproducir todo el informe: cubre
+    lo esencial (semaforo, frase, pulso, top noticias, alertas, prediccion).
+    """
+    d = brief_data or {}
+    lines: list[str] = []
+    lines.append("BRIEFING DIARIO PIPEOS")
+    fecha = d.get("fecha_generacion")
+    if fecha:
+        lines.append(str(fecha))
+    dias = d.get("dias_para_eleccion")
+    if dias not in (None, "", "?"):
+        lines.append(f"{dias} dias para la eleccion")
+    lines.append("")
+
+    sem = str(d.get("semaforo", "verde")).upper()
+    lines.append(f"ESTADO DE LA JORNADA: {sem}")
+    if d.get("resumen_semaforo"):
+        lines.append(d["resumen_semaforo"])
+    lines.append("")
+
+    if d.get("frase_del_dia"):
+        lines.append(f"INSIGHT DEL DIA: \"{d['frase_del_dia']}\"")
+        lines.append("")
+
+    pulso = d.get("pulso_del_dia") or d.get("resumen_ejecutivo")
+    if pulso:
+        lines.append("PULSO ESTRATEGICO DEL DIA")
+        lines.append(str(pulso))
+        lines.append("")
+
+    noticias = d.get("top_noticias") or []
+    if noticias:
+        lines.append("TOP NOTICIAS")
+        for n in noticias[:8]:
+            if isinstance(n, dict):
+                titulo = n.get("titulo", "")
+                fuente = n.get("fuente", "")
+                lines.append(f"- {titulo}" + (f" ({fuente})" if fuente else ""))
+            else:
+                lines.append(f"- {n}")
+        lines.append("")
+
+    alertas = d.get("alertas_activas") or []
+    if alertas:
+        lines.append("ALERTAS ACTIVAS")
+        for a in alertas[:10]:
+            if isinstance(a, dict):
+                sev = str(a.get("severidad", "info")).upper()
+                lines.append(f"- [{sev}] {a.get('titulo', '')}")
+            else:
+                lines.append(f"- {a}")
+        lines.append("")
+
+    pc = d.get("prediccion_crisis") or {}
+    if isinstance(pc, dict) and pc:
+        nivel = str(pc.get("nivel_alerta", "verde")).upper()
+        lines.append(f"PREDICCION DE CRISIS — NIVEL {nivel}")
+        if pc.get("resumen_nivel"):
+            lines.append(str(pc["resumen_nivel"]))
+        lines.append("")
+
+    lines.append("---")
+    lines.append("El informe completo y con diseno va en este mismo correo (version HTML) y en el PDF adjunto.")
+    lines.append("Documento confidencial — Solo para uso del equipo de campana.")
+    return "\n".join(lines)
 
 
 def _render_brief_pdf_sync(html: str) -> bytes:
@@ -764,7 +871,7 @@ async def _send_to_subscribers(brief_data: dict, html: str, pdf_bytes: bytes, br
     date_str = brief_data.get("fecha_generacion", datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     # `fecha_generacion` puede traer formato humano; normalizamos a ISO si es posible.
     iso_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    subject = f"Briefing Diario PalomaOS — {date_str}"
+    subject = f"Briefing Diario PipeOs — {date_str}"
 
     attachments = []
     if pdf_bytes:
@@ -775,6 +882,11 @@ async def _send_to_subscribers(brief_data: dict, html: str, pdf_bytes: bytes, br
 
     bid = brief_id or iso_date  # fallback razonable si no nos pasaron id
 
+    # El cuerpo del correo usa el template EMAIL-SAFE (tablas + inline), no el
+    # `html` rico (web/PDF). `html` se sigue recibiendo para el PDF/almacenado.
+    email_html = render_brief_email_html(brief_data)
+    email_text = _brief_plaintext(brief_data)
+
     sent = 0
     for sub in subscribers:
         email = sub.get("email", "")
@@ -784,7 +896,8 @@ async def _send_to_subscribers(brief_data: dict, html: str, pdf_bytes: bytes, br
         result = await send_email(
             to=email,
             subject=subject,
-            html=html,
+            html=email_html,
+            text=email_text,
             attachments=attachments if attachments else None,
         )
         status = result.get("status")
@@ -1210,13 +1323,18 @@ async def _retry_one_outbox_job(job: dict) -> None:
         await _mark_outbox(brief_id, email, "failed", error="brief not found at retry")
         return
 
+    # `html` rico (web/PDF): se reusa el almacenado o se re-renderiza para el PDF.
+    data = brief.get("data", brief)
     html = brief.get("html") or ""
     if not html:
-        data = brief.get("data", brief)
         html = render_brief_html(data)
     pdf_bytes = await render_brief_pdf(html) if html else b""
 
-    subject = f"Briefing Diario PalomaOS — {date_str}"
+    # El cuerpo del correo va con el template EMAIL-SAFE, no el `html` rico.
+    email_html = render_brief_email_html(data)
+    email_text = _brief_plaintext(data)
+
+    subject = f"Briefing Diario PipeOs — {date_str}"
     attachments = []
     if pdf_bytes:
         attachments.append({
@@ -1226,7 +1344,8 @@ async def _retry_one_outbox_job(job: dict) -> None:
     result = await send_email(
         to=email,
         subject=subject,
-        html=html,
+        html=email_html,
+        text=email_text,
         attachments=attachments if attachments else None,
     )
     status = result.get("status")

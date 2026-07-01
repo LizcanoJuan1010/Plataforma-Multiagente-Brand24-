@@ -1,5 +1,5 @@
 """
-PalomaOS — Parser de facturas electrónicas DIAN (UBL 2.1).
+PipeOs — Parser de facturas electrónicas DIAN (UBL 2.1).
 
 Extrae datos estructurados de archivos XML que cumplen el Anexo Técnico
 de Factura Electrónica DIAN (UBL 2.1 + extensiones DIAN: SoftwareSecurityCode,

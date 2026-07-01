@@ -1,5 +1,5 @@
 """
-PalomaOS - Mapeo de redes de influencia politica.
+PipeOs - Mapeo de redes de influencia politica.
 Construye grafos de interacciones entre actores politicos,
 calcula metricas de centralidad e identifica comunidades/echo chambers.
 """

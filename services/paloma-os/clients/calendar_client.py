@@ -1,5 +1,5 @@
 """
-PalomaOS - Calendar Client.
+PipeOs - Calendar Client.
 Gestion de agenda politica. Almacenamiento local con opcion de sincronizar con Google Calendar.
 """
 import json

@@ -1,5 +1,5 @@
 """
-PalomaOS — Storage del registro dinámico de sujetos monitoreados.
+PipeOs — Storage del registro dinámico de sujetos monitoreados.
 
 JSON local (caché que lee el loader `core/monitoring_subjects.py`) como store de
 trabajo + MongoDB best-effort para durabilidad/multi-instancia. Espejo del

@@ -1,5 +1,5 @@
 """
-PalomaOS - Modulo de Analisis Territorial
+PipeOs - Modulo de Analisis Territorial
 Consume datos de puestos de votacion desde Google Sheets API v4.
 Usa service account de Google para autenticacion.
 """

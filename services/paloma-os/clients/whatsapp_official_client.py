@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente para WhatsApp Business API oficial (Cloud API).
+PipeOs - Cliente para WhatsApp Business API oficial (Cloud API).
 Alternativa segura a Evolution API. Sin riesgo de ban.
 Proveedor recomendado: 360dialog.com como BSP.
 Docs: https://developers.facebook.com/docs/whatsapp/cloud-api

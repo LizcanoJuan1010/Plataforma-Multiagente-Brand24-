@@ -1,5 +1,5 @@
 """
-PalomaOS — Loader hot-reload de fiscal_rules.yaml.
+PipeOs — Loader hot-reload de fiscal_rules.yaml.
 
 Carga las reglas/umbrales desde `<BASE_DIR>/fiscal_rules.yaml`. El worker
 fiscal llama a `get_rules()` en cada ciclo: si el mtime del YAML cambió,

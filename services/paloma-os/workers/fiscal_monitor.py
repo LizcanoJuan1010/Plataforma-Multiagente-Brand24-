@@ -1,5 +1,5 @@
 """
-PalomaOS — Monitor Fiscal Proactivo.
+PipeOs — Monitor Fiscal Proactivo.
 
 Pipeline: Recolección SECOP/SIIF/SPI/CHIP/PACO → pre-filtro anomalías (reglas
 config-driven en `fiscal_rules.yaml`) → análisis LLM → alertas.
@@ -133,6 +133,21 @@ def _normalize_secop1(raw: dict) -> dict:
         or f"{raw.get('nombre_entidad','')}-{raw.get('numero_de_contrato','')}-{raw.get('fecha_de_firma_del_contrato','')}"
     )
     secop1_id = f"secop1:{secop1_base}" if secop1_base.strip("-") else f"secop1:{uuid.uuid4().hex[:12]}"
+
+    # URL oficial real del proceso. SECOP I la expone en `ruta_proceso_en_secop_i`
+    # como objeto Socrata {"url": "https://www.contratos.gov.co/...numConstancia=..."}.
+    # La guardamos como string plano (el frontend acepta ambas formas).
+    ruta = raw.get("ruta_proceso_en_secop_i")
+    url_secop1 = ""
+    if isinstance(ruta, dict):
+        url_secop1 = (ruta.get("url") or "").strip()
+    elif isinstance(ruta, str):
+        url_secop1 = ruta.strip()
+    constancia = raw.get("numero_de_constancia", "")
+    # Fallback: derivar la URL del numero_de_constancia si la fuente no trae ruta.
+    if not url_secop1 and constancia:
+        url_secop1 = f"https://www.contratos.gov.co/consultas/detalleProceso.do?numConstancia={constancia}"
+
     return {
         "source": "secop",
         "id": secop1_id,
@@ -146,6 +161,9 @@ def _normalize_secop1(raw: dict) -> dict:
         "objeto_del_contrato": raw.get("detalle_del_objeto_a_contratar", raw.get("objeto_del_contrato_a_la", "")),
         "duraci_n_del_contrato": raw.get("plazo_de_ejec_del_contrato", ""),
         "proceso_de_compra": raw.get("numero_de_proceso", ""),
+        "numero_de_constancia": constancia,
+        "uid": raw.get("uid", ""),
+        "urlproceso": url_secop1,
         "_raw_source": "secop1",
     }
 

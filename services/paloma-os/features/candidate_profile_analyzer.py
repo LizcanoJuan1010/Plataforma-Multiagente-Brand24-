@@ -1,5 +1,5 @@
 """
-PalomaOS — Análisis agregado por candidato (cross-entrevistas).
+PipeOs — Análisis agregado por candidato (cross-entrevistas).
 
 Toma todas las interview_analyses de un candidato + sus candidate_positions y
 sintetiza un perfil con: fortalezas, debilidades, origen/influencia, y momentos

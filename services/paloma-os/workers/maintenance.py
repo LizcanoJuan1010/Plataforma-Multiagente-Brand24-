@@ -1,5 +1,5 @@
 """
-PalomaOS - Worker de mantenimiento periódico.
+PipeOs - Worker de mantenimiento periódico.
 Corre cada 24h y purga datos viejos de colecciones volátiles para evitar
 crecimiento ilimitado a lo largo de meses.
 

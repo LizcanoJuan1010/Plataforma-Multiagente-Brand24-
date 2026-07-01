@@ -44,9 +44,9 @@ def resolve_timezone(lat: float | None, lng: float | None) -> str:
       - Si timezonefinder no está instalado → fallback Colombia.
       - Si el punto cae en océano/sin tz definido → fallback Colombia.
 
-    El fallback Colombia es intencional: el producto es Paloma (presidencial
-    Colombia) — si no podemos resolver, es mejor asumir CO que dejar el dato
-    vacío (que rompe Kerykeion).
+    El fallback Colombia es intencional: el despliegue por defecto opera en
+    Colombia — si no podemos resolver la zona, es mejor asumir CO que dejar el
+    dato vacío (que rompe Kerykeion). Configurable según el despliegue.
     """
     if lat is None or lng is None:
         return _FALLBACK_TZ

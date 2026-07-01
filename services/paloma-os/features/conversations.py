@@ -1,5 +1,5 @@
 """
-PalomaOS - Historial de conversaciones persistente.
+PipeOs - Historial de conversaciones persistente.
 Guarda conversaciones para que los usuarios puedan retomar analisis previos.
 Optimizado: archivo indice por agente evita leer N archivos completos para listar.
 MongoDB primary, JSON fallback si no hay conexion.

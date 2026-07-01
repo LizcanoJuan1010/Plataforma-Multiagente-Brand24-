@@ -1,5 +1,5 @@
 """
-PalomaOS - Monitoreo de noticias via RSS.
+PipeOs - Monitoreo de noticias via RSS.
 Busca noticias de medios colombianos principales sin costo de API.
 Cache en memoria para evitar requests repetidas.
 """

@@ -1,5 +1,5 @@
 """
-PalomaOS - Telegram Chat History Storage.
+PipeOs - Telegram Chat History Storage.
 Persiste historial de conversacion por chat_id para el orquestador.
 MongoDB primary, JSON fallback.
 """

@@ -72,7 +72,7 @@ const guideSteps: GuideStep[] = [
     color: "from-blue-500 to-blue-600",
     steps: [
       "Accede desde el menu lateral en 'Dashboard Principal' o desde la pestana 'Inicio' en movil",
-      "Visualiza metricas clave de la campana en tiempo real: sentimiento, menciones y tendencias",
+      "Visualiza métricas clave en tiempo real: sentimiento, menciones y tendencias",
       "Revisa graficos comparativos y KPIs de rendimiento general",
       "Desde aqui tambien puedes acceder al Centro de Alertas y al Briefing Diario",
     ],
@@ -148,7 +148,7 @@ const guideSteps: GuideStep[] = [
     title: "Administracion",
     color: "from-red-500 to-red-600",
     steps: [
-      "Solo visible para usuarios con rol Jefe de Campana",
+      "Solo visible para usuarios con rol Administrador",
       "Administra usuarios, roles y permisos desde Seguridad y Accesos",
       "Conecta cuentas externas (redes sociales, APIs) desde Conexion de Cuentas",
       "Revisa Tickets de Soporte enviados por los usuarios y gestiona Ajustes de Plataforma",

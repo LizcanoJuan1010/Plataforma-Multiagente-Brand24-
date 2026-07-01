@@ -1,5 +1,5 @@
 """
-PalomaOS - Content Storage.
+PipeOs - Content Storage.
 MongoDB primary, JSON fallback si no hay conexion.
 Calendario de contenido, borradores, aprobados y publicados.
 """

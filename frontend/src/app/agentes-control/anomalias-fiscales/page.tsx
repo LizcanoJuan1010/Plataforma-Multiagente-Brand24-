@@ -54,13 +54,25 @@ function ScoreBadge({ score, severity }: { score: number; severity: string }) {
   );
 }
 
-function FlagChip({ flag }: { flag: string }) {
+function FlagChip({
+  flag, active = false, onClick,
+}: {
+  flag: string;
+  active?: boolean;
+  onClick?: (key: string) => void;
+}) {
   const key = flag.split(":")[0];
   const info = FLAG_LABELS[key] || { label: key, color: "bg-slate-500", desc: "" };
+  const ring = active ? "ring-2 ring-white/80 ring-offset-1 ring-offset-[#0f1729]" : "";
+  const dim = onClick && !active ? "opacity-90 hover:opacity-100" : "";
   return (
     <span
-      title={`${info.desc}\n\n${flag}`}
-      className={`${info.color} text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full cursor-help`}
+      role={onClick ? "button" : undefined}
+      title={onClick ? `Filtrar por: ${info.label}\n${info.desc}` : `${info.desc}\n\n${flag}`}
+      onClick={onClick ? (e) => { e.stopPropagation(); onClick(key); } : undefined}
+      className={`${info.color} text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full transition-all ${ring} ${dim} ${
+        onClick ? "cursor-pointer" : "cursor-help"
+      }`}
     >
       {info.label}
     </span>
@@ -84,8 +96,28 @@ function anomalyToFiscal(ac: AnomalyContract, entityName: string): FiscalContrac
   };
 }
 
-function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyEntity; defaultOpen: boolean; onContractClick: (c: FiscalContract) => void }) {
+/** ¿el contrato tiene el flag indicado? (los flags pueden venir con sufijo `:detalle`) */
+function contractHasFlag(c: AnomalyContract, key: string | null): boolean {
+  if (!key) return true;
+  return c.flags.some((f) => f.split(":")[0] === key);
+}
+
+function EntityCard({
+  entity, defaultOpen, onContractClick, flagFilter, onFlagClick,
+}: {
+  entity: AnomalyEntity;
+  defaultOpen: boolean;
+  onContractClick: (c: FiscalContract) => void;
+  flagFilter: string | null;
+  onFlagClick: (key: string) => void;
+}) {
   const [open, setOpen] = useState(defaultOpen);
+  // Al filtrar por una bandera, la tarjeta se abre y muestra solo los contratos
+  // que tienen esa señal.
+  const expanded = flagFilter ? true : open;
+  const visibleContracts = flagFilter
+    ? entity.contracts.filter((c) => contractHasFlag(c, flagFilter))
+    : entity.contracts;
 
   return (
     <div className={`bg-white dark:bg-[#0f1729] border rounded-2xl transition-colors ${
@@ -104,7 +136,7 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
             : "bg-yellow-500/10 border border-yellow-500/20"
         }`}>
           <span className="text-sm font-black text-campaign-text dark:text-white">
-            {entity.flagged_count}
+            {flagFilter ? visibleContracts.length : entity.flagged_count}
           </span>
         </div>
         <div className="flex-1 min-w-0">
@@ -119,7 +151,9 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
               <strong className="text-campaign-text dark:text-slate-300">{formatCOP(entity.total_value)}</strong> COP
             </span>
             <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
-              {entity.flagged_count} contratos flaggeados
+              {flagFilter
+                ? `${visibleContracts.length} con esta señal · ${entity.flagged_count} en total`
+                : `${entity.flagged_count} contratos flaggeados`}
             </span>
             {entity.critical_count > 0 && (
               <span className="text-[10px] text-red-400 font-bold">
@@ -128,27 +162,18 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
             )}
           </div>
           <div className="flex flex-wrap gap-1 mt-2">
-            {entity.flag_types.map((f) => {
-              const info = FLAG_LABELS[f] || { label: f, color: "bg-slate-500", desc: "" };
-              return (
-                <span
-                  key={f}
-                  title={info.desc}
-                  className={`${info.color} text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full cursor-help`}
-                >
-                  {info.label}
-                </span>
-              );
-            })}
+            {entity.flag_types.map((f) => (
+              <FlagChip key={f} flag={f} active={flagFilter === f} onClick={onFlagClick} />
+            ))}
           </div>
         </div>
         <div className="shrink-0 text-slate-400 mt-1">
-          {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </div>
       </button>
 
       {/* Expanded detail */}
-      {open && (
+      {expanded && (
         <div className="px-5 pb-5 border-t border-gray-100 dark:border-[#1e3054] pt-4 space-y-4">
           {/* Proveedores involucrados */}
           {entity.contractors.length > 0 && (
@@ -167,7 +192,10 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
 
           {/* Tabla de contratos */}
           <div>
-            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Contratos detectados</p>
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">
+              Contratos detectados
+              {flagFilter && <span className="text-campaign-primary"> · {visibleContracts.length} con esta señal</span>}
+            </p>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
@@ -181,7 +209,7 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
                   </tr>
                 </thead>
                 <tbody>
-                  {entity.contracts.map((c, i) => (
+                  {visibleContracts.map((c, i) => (
                     <tr
                       key={i}
                       onClick={() => onContractClick(anomalyToFiscal(c, entity.entity_name))}
@@ -206,7 +234,12 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
                       <td className="py-2 px-2">
                         <div className="flex flex-wrap gap-0.5">
                           {c.flags.map((f, fi) => (
-                            <FlagChip key={fi} flag={f} />
+                            <FlagChip
+                              key={fi}
+                              flag={f}
+                              active={flagFilter === f.split(":")[0]}
+                              onClick={onFlagClick}
+                            />
                           ))}
                         </div>
                       </td>
@@ -217,12 +250,12 @@ function EntityCard({ entity, defaultOpen, onContractClick }: { entity: AnomalyE
             </div>
           </div>
 
-          {/* Detalle del primer contrato */}
-          {entity.contracts[0]?.objeto && (
+          {/* Detalle del primer contrato (respeta el filtro de bandera) */}
+          {visibleContracts[0]?.objeto && (
             <div className="bg-gray-50 dark:bg-[#0a1228] rounded-xl p-3">
               <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Objeto contractual (ejemplo)</p>
               <p className="text-[11px] text-campaign-text dark:text-slate-400 leading-relaxed">
-                {entity.contracts[0].objeto}
+                {visibleContracts[0].objeto}
               </p>
             </div>
           )}
@@ -239,7 +272,13 @@ export default function AnomaliasFiscalesPage() {
   const [lastUpdate, setLastUpdate] = useState<string | null>(null);
   const [filterSeverity, setFilterSeverity] = useState<"all" | "critica" | "media">("all");
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedFlag, setSelectedFlag] = useState<string | null>(null);
   const [selectedContract, setSelectedContract] = useState<FiscalContract | null>(null);
+
+  // Toggle del filtro por bandera (clic en una bandera activa/desactiva el filtro).
+  const toggleFlag = useCallback((key: string) => {
+    setSelectedFlag((prev) => (prev === key ? null : key));
+  }, []);
 
   const fetchData = useCallback(async (showRefreshing = false) => {
     if (showRefreshing) setRefreshing(true);
@@ -265,6 +304,8 @@ export default function AnomaliasFiscalesPage() {
 
   const filtered = data?.entities.filter((e) => {
     if (filterSeverity !== "all" && e.severity !== filterSeverity) return false;
+    // Filtro por bandera: solo entidades que tienen al menos un contrato con ese flag.
+    if (selectedFlag && !e.flag_types.includes(selectedFlag)) return false;
     if (searchTerm) {
       const q = searchTerm.toLowerCase();
       const matchEntity = e.entity_name.toLowerCase().includes(q);
@@ -284,6 +325,22 @@ export default function AnomaliasFiscalesPage() {
     });
   });
   const sortedFlags = [...flagHeatmap.entries()].sort((a, b) => b[1] - a[1]);
+
+  // Resumen del filtro por bandera (para el banner explicativo): cuántos
+  // contratos y cuánto valor tienen esa señal en las entidades visibles.
+  const flagInfo = selectedFlag ? FLAG_LABELS[selectedFlag] : null;
+  let flagContractCount = 0;
+  let flagValue = 0;
+  if (selectedFlag) {
+    filtered.forEach((e) => {
+      e.contracts.forEach((c) => {
+        if (contractHasFlag(c, selectedFlag)) {
+          flagContractCount += 1;
+          flagValue += c.valor || 0;
+        }
+      });
+    });
+  }
 
   return (
     <div className="max-w-7xl mx-auto space-y-6">
@@ -362,36 +419,81 @@ export default function AnomaliasFiscalesPage() {
         </div>
       )}
 
-      {/* Heatmap de flags */}
+      {/* Heatmap de flags — cada bandera es un botón de filtro */}
       {sortedFlags.length > 0 && (
         <section>
-          <p className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Heatmap de Anomalias</p>
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+              Heatmap de Anomalias
+            </p>
+            <p className="text-[10px] text-campaign-text-sec dark:text-slate-500">
+              Clic en una bandera para filtrar los contratos
+            </p>
+          </div>
           <div className="flex flex-wrap gap-2">
             {sortedFlags.map(([flag, count]) => {
               const info = FLAG_LABELS[flag] || { label: flag, color: "bg-slate-500", desc: "" };
               const maxCount = sortedFlags[0][1];
               const opacity = 0.4 + (count / maxCount) * 0.6;
+              const isActive = selectedFlag === flag;
               return (
-                <div
+                <button
                   key={flag}
-                  title={info.desc}
-                  className="bg-white dark:bg-[#0f1729] border border-gray-100 dark:border-[#1e3054] rounded-xl px-3 py-2 cursor-help hover:border-campaign-primary/30 transition-colors"
+                  type="button"
+                  onClick={() => toggleFlag(flag)}
+                  title={`Filtrar por: ${info.label}\n${info.desc}`}
+                  className={`rounded-xl px-3 py-2 border transition-all ${
+                    isActive
+                      ? "bg-campaign-primary/15 border-campaign-primary/60 ring-1 ring-campaign-primary/40"
+                      : "bg-white dark:bg-[#0f1729] border-gray-100 dark:border-[#1e3054] hover:border-campaign-primary/40 hover:bg-campaign-primary/5"
+                  }`}
                 >
                   <div className="flex items-center gap-2">
                     <span
                       className={`${info.color} w-2.5 h-2.5 rounded-full`}
-                      style={{ opacity }}
+                      style={{ opacity: isActive ? 1 : opacity }}
                     />
-                    <span className="text-[11px] font-bold text-campaign-text dark:text-slate-300">
+                    <span className={`text-[11px] font-bold ${
+                      isActive ? "text-campaign-primary" : "text-campaign-text dark:text-slate-300"
+                    }`}>
                       {info.label}
                     </span>
                     <span className="text-[11px] font-black text-campaign-primary">
                       {count}
                     </span>
                   </div>
-                </div>
+                </button>
               );
             })}
+          </div>
+        </section>
+      )}
+
+      {/* Banner explicativo del filtro activo: qué es, qué sucede y cuánto pesa */}
+      {selectedFlag && flagInfo && (
+        <section className="bg-gradient-to-r from-campaign-primary/10 to-transparent border border-campaign-primary/30 rounded-2xl p-4">
+          <div className="flex items-start gap-3">
+            <span className={`${flagInfo.color} w-3 h-3 rounded-full mt-1.5 shrink-0`} />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-black text-campaign-text dark:text-white">
+                  Filtrando por: {flagInfo.label}
+                </h3>
+                <span className="text-[10px] font-bold text-campaign-primary bg-campaign-primary/10 px-2 py-0.5 rounded-full">
+                  {flagContractCount} contratos · {filtered.length} entidades · {formatCOP(flagValue)}
+                </span>
+              </div>
+              <p className="text-xs text-campaign-text-sec dark:text-slate-400 mt-1 leading-relaxed">
+                {flagInfo.desc}.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedFlag(null)}
+              className="shrink-0 text-[10px] font-bold text-campaign-text-sec dark:text-slate-400 hover:text-campaign-text dark:hover:text-white bg-gray-100 dark:bg-[#162036] hover:bg-gray-200 dark:hover:bg-[#1e3054] px-3 py-1.5 rounded-lg transition-colors"
+            >
+              Limpiar filtro
+            </button>
           </div>
         </section>
       )}
@@ -424,8 +526,17 @@ export default function AnomaliasFiscalesPage() {
           />
         </div>
         <span className="text-[10px] text-campaign-text-sec dark:text-slate-500">
-          {filtered.length} entidades
+          {filtered.length} entidades{selectedFlag ? ` · ${flagContractCount} contratos con esta señal` : ""}
         </span>
+        {selectedFlag && (
+          <button
+            type="button"
+            onClick={() => setSelectedFlag(null)}
+            className="text-[10px] font-bold text-campaign-primary hover:text-campaign-yellow bg-campaign-primary/5 hover:bg-campaign-primary/10 px-2.5 py-1 rounded-lg transition-colors"
+          >
+            ✕ {FLAG_LABELS[selectedFlag]?.label || selectedFlag}
+          </button>
+        )}
       </div>
 
       {/* Entity list */}
@@ -442,7 +553,14 @@ export default function AnomaliasFiscalesPage() {
       ) : filtered.length > 0 ? (
         <div className="space-y-3">
           {filtered.map((entity, i) => (
-            <EntityCard key={entity.entity_name} entity={entity} defaultOpen={i === 0} onContractClick={setSelectedContract} />
+            <EntityCard
+              key={entity.entity_name}
+              entity={entity}
+              defaultOpen={i === 0}
+              onContractClick={setSelectedContract}
+              flagFilter={selectedFlag}
+              onFlagClick={toggleFlag}
+            />
           ))}
         </div>
       ) : (

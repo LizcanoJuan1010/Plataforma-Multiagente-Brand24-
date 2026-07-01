@@ -1,5 +1,5 @@
 """
-PalomaOS - Strategy Storage.
+PipeOs - Strategy Storage.
 Almacenamiento basado en JSON para la estrategia diaria del Cerebro Central.
 Patron identico a legal_storage.py.
 """

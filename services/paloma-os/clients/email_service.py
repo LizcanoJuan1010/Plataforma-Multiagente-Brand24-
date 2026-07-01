@@ -1,5 +1,5 @@
 """
-PalomaOS - Email Service.
+PipeOs - Email Service.
 Metodo principal: SMTP (Gmail u otro proveedor).
 Fallback: Resend SDK si SMTP no esta configurado.
 """
@@ -11,6 +11,12 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.mime.base import MIMEBase
 from email import encoders
+
+# Texto plano por defecto cuando un caller solo manda HTML. Mantener corto.
+_DEFAULT_TEXT_FALLBACK = (
+    "Este correo contiene una version HTML. Si no la ves correctamente, "
+    "abre el adjunto o revisa el panel de PipeOs."
+)
 
 from config import (
     SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM_EMAIL,
@@ -50,6 +56,7 @@ async def send_email(
     subject: str,
     html: str,
     attachments: list[dict] | None = None,
+    text: str | None = None,
 ) -> dict:
     """
     Send an email via SMTP (primary) or Resend (fallback).
@@ -61,6 +68,9 @@ async def send_email(
         attachments: Optional list of dicts with keys:
             - filename: str
             - content: bytes (raw file content)
+        text: Optional plain-text body. Si se provee, el correo se arma como
+            multipart/alternative (text + html), mejor para entregabilidad y
+            como fallback. Si se omite, se usa un texto generico minimo.
 
     Returns:
         {"status": "sent"} on success,
@@ -69,11 +79,11 @@ async def send_email(
     """
     # Primary: SMTP
     if SMTP_USER and SMTP_PASSWORD:
-        return await _send_via_smtp(to, subject, html, attachments)
+        return await _send_via_smtp(to, subject, html, attachments, text)
 
     # Fallback: Resend
     if RESEND_API_KEY:
-        return await _send_via_resend(to, subject, html, attachments)
+        return await _send_via_resend(to, subject, html, attachments, text)
 
     print(f"[Email] Ningun metodo configurado — email a {to} no enviado. Configure SMTP_USER/SMTP_PASSWORD o RESEND_API_KEY.")
     return {"status": "skipped", "reason": "No email provider configured"}
@@ -84,18 +94,24 @@ async def _send_via_smtp(
     subject: str,
     html: str,
     attachments: list[dict] | None = None,
+    text: str | None = None,
 ) -> dict:
     """Send email via SMTP (Gmail, Outlook, etc.)."""
     recipients = to if isinstance(to, list) else [to]
     from_email = SMTP_FROM_EMAIL or SMTP_USER
 
     try:
-        msg = MIMEMultipart()
-        msg["From"] = f"PalomaOS <{from_email}>"
+        msg = MIMEMultipart("mixed")
+        msg["From"] = f"PipeOs <{from_email}>"
         msg["To"] = ", ".join(recipients)
         msg["Subject"] = subject
 
-        msg.attach(MIMEText(html, "html", "utf-8"))
+        # Cuerpo como multipart/alternative: el cliente elige text o html.
+        # El orden importa: text primero, html despues (mas rico = preferido).
+        body = MIMEMultipart("alternative")
+        body.attach(MIMEText(text or _DEFAULT_TEXT_FALLBACK, "plain", "utf-8"))
+        body.attach(MIMEText(html, "html", "utf-8"))
+        msg.attach(body)
 
         # Attachments
         if attachments:
@@ -148,6 +164,7 @@ async def _send_via_resend(
     subject: str,
     html: str,
     attachments: list[dict] | None = None,
+    text: str | None = None,
 ) -> dict:
     """Fallback: send via Resend SDK con circuit breaker y throttle."""
     global _resend_last_send_ts
@@ -177,11 +194,13 @@ async def _send_via_resend(
                 })
 
         params = {
-            "from": RESEND_FROM_EMAIL or "PalomaOS <onboarding@resend.dev>",
+            "from": RESEND_FROM_EMAIL or "PipeOs <onboarding@resend.dev>",
             "to": recipients,
             "subject": subject,
             "html": html,
         }
+        if text:
+            params["text"] = text
         if resend_attachments:
             params["attachments"] = resend_attachments
 

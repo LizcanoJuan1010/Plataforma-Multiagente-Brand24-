@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Carga masiva de libros de derecho a la KB universal de PalomaOS (Plan v1.1 - Fase 0).
+Carga masiva de libros de derecho a la KB universal de PipeOs (Plan v1.1 - Fase 0).
 
 Sube todo un directorio (recursivamente o no) al endpoint
 POST /api/salud/rag/documentos/upload, marcando cada documento con la

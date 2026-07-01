@@ -1,5 +1,5 @@
 """
-PalomaOS - Influencer Score Calculator.
+PipeOs - Influencer Score Calculator.
 Computes a 0-100 composite score per author×candidate pair based on
 engagement power, reach, mention frequency, follower authority,
 and platform diversity. Replaces simple follower_count ranking.

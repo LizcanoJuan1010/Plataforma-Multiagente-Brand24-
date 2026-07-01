@@ -1,5 +1,5 @@
 """
-PalomaOS - Deteccion de postura politica (Stance Detection).
+PipeOs - Deteccion de postura politica (Stance Detection).
 Zero-shot stance detection usando LLM para clasificar postura
 sobre temas clave de campana.
 """

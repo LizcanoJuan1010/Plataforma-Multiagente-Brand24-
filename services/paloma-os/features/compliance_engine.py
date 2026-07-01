@@ -1,5 +1,5 @@
 """
-PalomaOS - Compliance Engine.
+PipeOs - Compliance Engine.
 Motor de reglas fecha-dependientes para cumplimiento de Ley 996.
 Evalua mensajes contra reglas activas (0 tokens, instantaneo).
 Hot-reload del archivo compliance_rules.yaml.

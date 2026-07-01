@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Siren, ArrowRight } from "lucide-react";
 import { BlockShell } from "./shared/BlockShell";
 import { DetailModal } from "@/components/dashboard/DetailModal";
+import { MarkdownRenderer } from "@/components/paloma-os/MarkdownRenderer";
 import { alertsForSubject } from "./ExecutiveSummary";
 import type { Subject } from "./types";
 
@@ -30,8 +31,7 @@ export function AlertsBoard({ data, primary, loading }: { data: any; primary: Su
     const min = FILTERS.find((f) => f.id === filter)?.min ?? 0;
     return subjectAlerts
       .filter((a: any) => (a.severity || 1) >= min)
-      .sort((a: any, b: any) => (b.severity || 0) - (a.severity || 0) || String(b.timestamp || "").localeCompare(String(a.timestamp || "")))
-      .slice(0, 12);
+      .sort((a: any, b: any) => (b.severity || 0) - (a.severity || 0) || String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
   }, [data.allAlerts, primary, filter]);
 
   return (
@@ -92,7 +92,7 @@ export function AlertsBoard({ data, primary, loading }: { data: any; primary: Su
       >
         {selected && (
           <div className="space-y-3">
-            {selected.message && <p className="text-sm text-slate-600 dark:text-slate-300">{selected.message}</p>}
+            {selected.message && <div className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed"><MarkdownRenderer>{selected.message}</MarkdownRenderer></div>}
             {selected.entities?.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {selected.entities.map((e: string) => (

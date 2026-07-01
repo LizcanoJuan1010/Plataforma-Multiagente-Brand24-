@@ -1,5 +1,5 @@
 """
-PalomaOS — Storage para módulos de inteligencia avanzada (Fase 1-3).
+PipeOs — Storage para módulos de inteligencia avanzada (Fase 1-3).
 
 Contiene helpers async para:
   - user_watchlists       (NIT/entidad/keyword vigilados por el usuario)

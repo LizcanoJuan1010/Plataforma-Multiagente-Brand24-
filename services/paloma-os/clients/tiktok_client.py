@@ -1,5 +1,5 @@
 """
-PalomaOS - Cliente HTTP async para Apify TikTok Scrapers.
+PipeOs - Cliente HTTP async para Apify TikTok Scrapers.
 Permite buscar videos, comentarios y trending de TikTok.
 API docs: https://docs.apify.com/api/v2
 

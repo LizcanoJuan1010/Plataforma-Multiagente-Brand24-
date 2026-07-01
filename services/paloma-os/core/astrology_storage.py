@@ -1,4 +1,4 @@
-"""PalomaOS - Almacenamiento del módulo astrología (multi-sujeto).
+"""PipeOs - Almacenamiento del módulo astrología (multi-sujeto).
 
 Cada usuario puede tener N "sujetos" (yo, pareja, hija, etc.). Cada sujeto
 tiene su propio birth_profile y horóscopos diarios cacheados. Sigue el

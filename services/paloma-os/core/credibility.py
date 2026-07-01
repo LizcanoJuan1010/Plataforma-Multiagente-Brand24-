@@ -1,5 +1,5 @@
 """
-PalomaOS - Evaluacion de credibilidad de fuentes y claims.
+PipeOs - Evaluacion de credibilidad de fuentes y claims.
 Scoring de credibilidad por fuente de noticias y
 LLM-as-judge para evaluar afirmaciones factuales.
 """

@@ -4,8 +4,21 @@ import { useMemo, useState } from "react";
 import { ResponsiveContainer, Treemap, Tooltip } from "recharts";
 import { ChevronRight, Home } from "lucide-react";
 import { fmtCOP, fmtPct } from "@/lib/financiero/pgn-api";
-import { budgetColor, EXEC_LEGEND } from "@/lib/financiero/budgetColor";
+import { execState, type ExecState } from "@/lib/financiero/budgetColor";
 import type { PgnTreeSector, PgnTreeEntity, PgnEntity } from "@/lib/financiero/pgn-types";
+
+/* ----------------------------------------------------------------
+   Paleta del heatmap — tonos profundos semi-translúcidos con
+   gradiente vertical (claro arriba → profundo abajo) que se funden
+   con el fondo `#0b1222`. Las métricas usan un acento brillante del
+   mismo matiz. Mismas reglas de negocio que `execState`.
+   ---------------------------------------------------------------- */
+const CELL_PALETTE: Record<ExecState, { gid: string; from: string; to: string; metric: string; label: string }> = {
+  normal:    { gid: "tm-grad-normal",    from: "#34d399", to: "#047857", metric: "#6ee7b7", label: "Normal (5–85%)" },
+  acelerada: { gid: "tm-grad-acelerada", from: "#fb7185", to: "#9f1239", metric: "#fda4af", label: "Acelerada (>85%)" },
+  estancada: { gid: "tm-grad-estancada", from: "#38bdf8", to: "#075985", metric: "#7dd3fc", label: "Estancada (<5%)" },
+};
+const PALETTE_ORDER: ExecState[] = ["normal", "acelerada", "estancada"];
 
 interface Props {
   sectors: PgnTreeSector[];
@@ -26,6 +39,7 @@ interface TmNode {
 
 export function BudgetTreemap({ sectors, onSelectEntity, drill: drillProp, onDrillChange }: Props) {
   const [internalDrill, setInternalDrill] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const drill = drillProp !== undefined ? drillProp : internalDrill;
   const setDrill = (d: string | null) => {
     if (onDrillChange) onDrillChange(d);
@@ -97,30 +111,43 @@ export function BudgetTreemap({ sectors, onSelectEntity, drill: drillProp, onDri
         </span>
       </div>
 
-      <div className="h-[440px] rounded-xl overflow-hidden bg-[#0f172a] border border-[#1e3054]">
+      <div
+        className="relative h-[440px] rounded-2xl overflow-hidden border border-[#1e3054]/80 bg-gradient-to-br from-[#0b1222] to-[#0f1b34] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]"
+        onMouseLeave={() => setHovered(null)}
+      >
+        {/* Defs SVG globales (gradientes + sombra de texto), referenciados por id. */}
+        <svg width="0" height="0" aria-hidden className="absolute">
+          <TreemapDefs />
+        </svg>
         <ResponsiveContainer width="100%" height="100%">
           <Treemap
             data={current as never}
             dataKey="value"
             nameKey="name"
-            stroke="#0f172a"
+            stroke="none"
             isAnimationActive={false}
-            content={<TreemapCell metaByName={metaByName} />}
+            content={<TreemapCell metaByName={metaByName} hovered={hovered} onHover={setHovered} />}
             onClick={((node: { name?: string }) => pick(node?.name)) as never}
           >
-            <Tooltip content={<TreemapTooltip metaByName={metaByName} />} />
+            <Tooltip content={<TreemapTooltip metaByName={metaByName} />} cursor={false} />
           </Treemap>
         </ResponsiveContainer>
       </div>
 
       {/* Legend */}
-      <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-slate-500">
-        {EXEC_LEGEND.map((l) => (
-          <span key={l.state} className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded" style={{ background: l.color }} />
-            {l.label}
-          </span>
-        ))}
+      <div className="mt-2.5 flex flex-wrap gap-3 text-[10px] text-slate-400">
+        {PALETTE_ORDER.map((s) => {
+          const p = CELL_PALETTE[s];
+          return (
+            <span key={s} className="flex items-center gap-1.5">
+              <span
+                className="w-3 h-3 rounded-[4px]"
+                style={{ background: `linear-gradient(160deg, ${p.from}, ${p.to})` }}
+              />
+              {p.label}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -130,30 +157,95 @@ interface CellProps {
   x?: number; y?: number; width?: number; height?: number;
   name?: string; depth?: number;
   metaByName?: Record<string, TmNode>;
+  hovered?: string | null;
+  onHover?: (name: string | null) => void;
 }
 
-function TreemapCell({ x = 0, y = 0, width = 0, height = 0, name = "", metaByName = {} }: CellProps) {
-  const meta = metaByName[name];
-  const color = meta ? budgetColor(meta.ejecucion_pct) : "#1e3054";
-  const showText = width > 64 && height > 30;
-  const showPct = width > 90 && height > 48;
+/** Definiciones SVG (gradientes + sombra de texto). Se montan una sola vez
+ *  en un <svg> oculto del contenedor; las celdas las referencian por id. */
+function TreemapDefs() {
   return (
-    <g style={{ cursor: "pointer" }}>
-      <rect x={x} y={y} width={width} height={height} fill={color} fillOpacity={0.88} stroke="#0f172a" strokeWidth={2} rx={3} />
+    <defs>
+      {PALETTE_ORDER.map((s) => {
+        const p = CELL_PALETTE[s];
+        return (
+          <linearGradient key={p.gid} id={p.gid} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={p.from} stopOpacity={0.96} />
+            <stop offset="100%" stopColor={p.to} stopOpacity={0.96} />
+          </linearGradient>
+        );
+      })}
+      {/* Sombra suave para garantizar legibilidad del texto sobre cualquier relleno. */}
+      <filter id="tm-text-shadow" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="1" stdDeviation="0.9" floodColor="#000" floodOpacity={0.6} />
+      </filter>
+    </defs>
+  );
+}
+
+const GAP = 3; // separación real entre celdas (deja ver el fondo)
+
+function TreemapCell({
+  x = 0, y = 0, width = 0, height = 0, name = "",
+  metaByName = {}, hovered = null, onHover,
+}: CellProps) {
+  const meta = metaByName[name];
+  // El nodo raíz (y cualquier nodo sin metadata) no se dibuja: deja ver el fondo.
+  if (!meta) return null;
+
+  const state: ExecState = execState(meta.ejecucion_pct);
+  const pal = CELL_PALETTE[state];
+
+  // Celda con gap real (inset) + esquinas redondeadas.
+  const ix = x + GAP, iy = y + GAP;
+  const iw = Math.max(0, width - GAP * 2);
+  const ih = Math.max(0, height - GAP * 2);
+  const radius = Math.min(9, iw / 3, ih / 3);
+
+  const isHover = hovered != null && hovered === name;
+  const showText = iw > 60 && ih > 28;
+  const showValue = iw > 64 && ih > 42;
+  const showPct = iw > 92 && ih > 60;
+  const maxChars = Math.max(3, Math.floor(iw / 7.2));
+
+  return (
+    <g
+      style={{ cursor: "pointer" }}
+      onMouseEnter={() => onHover?.(name)}
+    >
+      <rect
+        x={ix}
+        y={iy}
+        width={iw}
+        height={ih}
+        rx={radius}
+        ry={radius}
+        fill={`url(#${pal.gid})`}
+        stroke={isHover ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.07)"}
+        strokeWidth={isHover ? 1.75 : 1}
+        style={{
+          transition: "filter .18s ease, stroke .18s ease",
+          filter: isHover
+            ? "brightness(1.14) saturate(1.05) drop-shadow(0 4px 10px rgba(0,0,0,0.45))"
+            : "none",
+        }}
+      />
       {showText && (
-        <>
-          <text x={x + 7} y={y + 17} fill="#fff" fontSize={11} fontWeight={700} className="pointer-events-none">
-            {name.length > Math.floor(width / 7) ? name.slice(0, Math.floor(width / 7)) + "…" : name}
+        <g className="pointer-events-none" filter="url(#tm-text-shadow)">
+          <text x={ix + 9} y={iy + 18} fill="#ffffff" fontSize={11.5} fontWeight={700}>
+            {name.length > maxChars ? name.slice(0, maxChars) + "…" : name}
           </text>
-          <text x={x + 7} y={y + 32} fill="#e2e8f0" fontSize={10} className="pointer-events-none">
-            {meta ? fmtCOP(meta.value) : ""}
-          </text>
+          {showValue && meta && (
+            <text x={ix + 9} y={iy + 34} fill="#eef2f7" fontSize={10.5} fontWeight={600}>
+              {fmtCOP(meta.value)}
+            </text>
+          )}
           {showPct && meta && (
-            <text x={x + 7} y={y + 46} fill="#cbd5e1" fontSize={9} className="pointer-events-none">
+            <text x={ix + 9} y={iy + 49} fill={pal.metric} fontSize={9.5} fontWeight={700}>
               {fmtPct(meta.ejecucion_pct, 1)} ejec.
             </text>
           )}
-        </>
+        </g>
       )}
     </g>
   );

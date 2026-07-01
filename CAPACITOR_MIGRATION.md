@@ -1,6 +1,6 @@
 # Migración a iOS con Capacitor — Guía de seguimiento
 
-Este documento describe **lo que ya se hizo** y **lo que falta** para publicar PalomaOS en el App Store de iOS usando Capacitor como envoltorio nativo.
+Este documento describe **lo que ya se hizo** y **lo que falta** para publicar PipeOs en el App Store de iOS usando Capacitor como envoltorio nativo.
 
 > **Plan completo:** ver `~/.claude/plans/generic-sprouting-mango.md`.
 
@@ -28,7 +28,7 @@ Este documento describe **lo que ya se hizo** y **lo que falta** para publicar P
    - `frontend/src/app/salud/asistente/page.tsx`
    - `frontend/src/app/salud/citas/page.tsx`
    - `frontend/src/app/salud/medicamentos/page.tsx`
-   - **No tocado:** `frontend/src/lib/evolutionClient.ts` apunta a `localhost:8080` (Baileys, no PalomaOS) y solo corre del lado servidor — se reemplazará cuando el flujo de WhatsApp se mueva 100% al backend.
+   - **No tocado:** `frontend/src/lib/evolutionClient.ts` apunta a `localhost:8080` (Baileys, no PipeOs) y solo corre del lado servidor — se reemplazará cuando el flujo de WhatsApp se mueva 100% al backend.
 
 5. **`frontend/capacitor.config.ts`** creado con `appId="com.tudominio.palomaos"` y `webDir="out"`. **El `appId` debe cambiarse** al dominio invertido real antes de publicar.
 
@@ -91,7 +91,7 @@ const res = await fetch(apiUrl("/api/agents"));
 
 Estas viven en `frontend/src/app/api/**` y NO son rewrites — son handlers reales. En `output: "export"` no se compilan. Hay dos caminos por archivo:
 
-- **Mover lógica al backend FastAPI** (PalomaOS) y borrar el handler.
+- **Mover lógica al backend FastAPI** (PipeOs) y borrar el handler.
 - **Convertirla a llamada client-side directa** al backend.
 
 Casos especiales:
@@ -108,7 +108,7 @@ Middleware no corre en `output: "export"`. Lo que haga (probablemente protecció
 
 ### 3. CORS en el backend FastAPI
 
-El WebView de Capacitor en iOS hace requests con origin `capacitor://localhost`. El backend PalomaOS debe permitir ese origen explícitamente:
+El WebView de Capacitor en iOS hace requests con origin `capacitor://localhost`. El backend PipeOs debe permitir ese origen explícitamente:
 
 ```python
 # en main.py de FastAPI

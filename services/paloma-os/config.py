@@ -1,5 +1,5 @@
 """
-PalomaOS - Configuracion central.
+PipeOs - Configuracion central.
 Carga variables de entorno y configura el cliente OpenAI apuntando a DeepSeek.
 """
 import os

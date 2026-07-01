@@ -1,5 +1,5 @@
 """
-PalomaOS - Sistema Unificado de Notificaciones.
+PipeOs - Sistema Unificado de Notificaciones.
 Desacopla la creacion de alertas/briefs de su entrega multicanal.
 Canales: Telegram, Email. Extensible a WhatsApp, push, etc.
 Fire-and-forget: nunca bloquea la operacion principal.
@@ -116,6 +116,12 @@ def _compute_relevance_score(alert: dict) -> float:
         return float("inf")  # fail-open: ante basura, deja pasar
 
 
+# Categorias del calendario inteligente: son eventos creados/aprobados por el
+# usuario (recordatorios de reuniones, hitos legales), no ruido del monitor.
+# Siempre pasan el gate — su utilidad no depende de un score de relevancia.
+_ALWAYS_SEND_CATEGORIES = {"agenda", "hito", "recordatorio"}
+
+
 def _should_send_to_telegram(alert: dict) -> tuple[bool, float, str]:
     """Devuelve (enviar, relevance_score, razon)."""
     severity = (alert.get("severity") or "info").lower()
@@ -124,6 +130,10 @@ def _should_send_to_telegram(alert: dict) -> tuple[bool, float, str]:
     # Override: crisis critica real, siempre enviar.
     if severity == "critical" and category == "crisis":
         return True, float("inf"), "override:crisis_critica"
+
+    # Override: recordatorios de calendario/agenda, siempre enviar.
+    if category in _ALWAYS_SEND_CATEGORIES:
+        return True, float("inf"), f"override:{category}"
 
     relevance = _compute_relevance_score(alert)
     threshold = _get_relevance_threshold()
@@ -134,6 +144,12 @@ def _should_send_to_telegram(alert: dict) -> tuple[bool, float, str]:
 
 
 # ---- Alert Dispatch ----
+
+
+# Email de ALERTAS on/off. False = las alertas van SOLO por Telegram (el brief
+# diario por correo NO se ve afectado). Cambiar a True para reactivar el email
+# de alertas critical/warning. (Desactivado 2026-06-30 a pedido del usuario.)
+ALERT_EMAIL_ENABLED = False
 
 
 async def dispatch_alert(alert: dict) -> dict:
@@ -152,8 +168,9 @@ async def dispatch_alert(alert: dict) -> dict:
         tg_sent = await _dispatch_alert_telegram(alert, severity, category)
         result["telegram_sent"] = tg_sent
 
-        # 2. Email: solo para alertas critical o warning
-        if severity in ("critical", "warning"):
+        # 2. Email de alertas (gated): por ahora SOLO el brief diario va por
+        # correo; las alertas se entregan únicamente por Telegram.
+        if ALERT_EMAIL_ENABLED and severity in ("critical", "warning"):
             email_sent = await _dispatch_alert_email(alert)
             result["email_sent"] = email_sent
 
@@ -288,7 +305,7 @@ async def _dispatch_alert_email(alert: dict) -> int:
         return 0
 
     severity = alert.get("severity", "info")
-    title = alert.get("title", "Alerta PalomaOS")
+    title = alert.get("title", "Alerta PipeOs")
     message = alert.get("message", "")
     category = alert.get("category", "general")
     timestamp = alert.get("timestamp", "")[:19]
@@ -299,7 +316,7 @@ async def _dispatch_alert_email(alert: dict) -> int:
     html = f"""
     <div style="font-family: -apple-system, sans-serif; max-width: 600px; margin: 0 auto;">
         <div style="background: {severity_colors.get(severity, '#3b82f6')}; color: white; padding: 16px; border-radius: 8px 8px 0 0;">
-            <h2 style="margin: 0;">⚡ Alerta {severity_labels.get(severity, 'INFO')} — PalomaOS</h2>
+            <h2 style="margin: 0;">⚡ Alerta {severity_labels.get(severity, 'INFO')} — PipeOs</h2>
         </div>
         <div style="padding: 20px; border: 1px solid #e5e7eb; border-top: 0; border-radius: 0 0 8px 8px;">
             <p style="color: #6b7280; margin: 0 0 8px;">Categoria: <b>{category.upper()}</b> | {timestamp}</p>
@@ -309,7 +326,7 @@ async def _dispatch_alert_email(alert: dict) -> int:
     </div>
     """
 
-    subject = f"[{severity_labels.get(severity, 'ALERTA')}] {title[:80]} — PalomaOS"
+    subject = f"[{severity_labels.get(severity, 'ALERTA')}] {title[:80]} — PipeOs"
 
     sent = 0
     for sub in subscribers:
@@ -534,7 +551,7 @@ def _strip_markdown(text: str) -> str:
     return out
 
 
-# Encabezados Markdown del análisis del monitor: "## 2. Implicaciones para Paloma".
+# Encabezados Markdown del análisis del monitor: "## 2. Impacto por candidato".
 # Detectamos sólo headings que empiecen con "#" (cualquier nivel) para distinguir
 # secciones reales de listas numeradas "1. Texto" dentro de un Resumen Ejecutivo.
 _MD_HEADING_RX = re.compile(r"^(#{1,6})\s+(.*?)\s*$", re.MULTILINE)
@@ -630,7 +647,7 @@ def _clean_alert_title(title: str, message: str) -> str:
                     break
 
     cleaned = cleaned.rstrip(" .:-—")
-    return cleaned[:140] if cleaned else "Alerta PalomaOS"
+    return cleaned[:140] if cleaned else "Alerta PipeOs"
 
 
 def _extract_executive_summary(message: str, max_chars: int = 1400) -> str:
@@ -671,16 +688,16 @@ def _extract_executive_summary(message: str, max_chars: int = 1400) -> str:
 # recomendaciones concretas), luego implicaciones/oportunidades como fallback.
 _ACTION_HEADING_PRIORITY: tuple[tuple[str, ...], ...] = (
     ("cómo actuar", "como actuar", "qué hacer", "que hacer",
-     "acciones para paloma", "acciones recomendadas", "acciones estrat",
+     "acciones para el sujeto", "acciones recomendadas", "acciones estrat",
      "recomendaciones", "recomendación", "recomendacion",
-     "paloma debe", "paloma debería", "paloma deberia", "paloma puede"),
-    ("implicaciones para paloma", "oportunidades para paloma", "paloma hoy"),
+     "el sujeto debe", "el sujeto debería", "el sujeto deberia", "el sujeto puede"),
+    ("implicaciones para el sujeto", "oportunidades para el sujeto", "el sujeto hoy"),
 )
 
 
-def _extract_paloma_actions(message: str, max_chars: int = 600) -> str:
+def _extract_subject_actions(message: str, max_chars: int = 600) -> str:
     """Si el análisis incluye sección de recomendaciones / acciones para
-    Paloma, la devuelve como viñetas limpias. Si no, retorna "".
+    el sujeto, la devuelve como viñetas limpias. Si no, retorna "".
     """
     if not message:
         return ""
@@ -757,7 +774,7 @@ def _format_alert_telegram(alert: dict) -> str:
 
     title = _clean_alert_title(alert.get("title", ""), alert.get("message", ""))
     summary = _extract_executive_summary(alert.get("message", ""))
-    actions = _extract_paloma_actions(alert.get("message", ""))
+    actions = _extract_subject_actions(alert.get("message", ""))
     bogota_ts = _format_bogota_time(alert.get("timestamp", ""))
 
     source_bits: list[str] = [category_label]
@@ -802,8 +819,9 @@ def _format_brief_telegram(brief_data: dict) -> str:
     # Truncate for Telegram but keep enough to be useful
     pulso_truncated = pulso[:800] if pulso else ""
 
-    # Paloma analysis highlights
-    analisis = brief_data.get("analisis_paloma", {})
+    # Subject analysis highlights
+    # Compat: briefs nuevos usan "analisis_sujeto"; los historicos, "analisis_paloma".
+    analisis = brief_data.get("analisis_sujeto", brief_data.get("analisis_paloma", {}))
     paloma_text = ""
     if analisis:
         fortalezas = analisis.get("fortalezas_detectadas", [])[:2]
@@ -811,7 +829,7 @@ def _format_brief_telegram(brief_data: dict) -> str:
         oportunidades = analisis.get("oportunidades_inmediatas", [])[:2]
 
         if fortalezas or debilidades or oportunidades:
-            paloma_text = "\n🕊️ <b>PALOMA HOY:</b>\n"
+            paloma_text = "\n🕊️ <b>EL SUJETO HOY:</b>\n"
             for f in fortalezas:
                 paloma_text += f"  ✅ {f[:100]}\n"
             for d in debilidades:

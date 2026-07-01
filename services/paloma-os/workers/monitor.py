@@ -1,5 +1,5 @@
 """
-PalomaOS - Monitor Proactivo.
+PipeOs - Monitor Proactivo.
 Pipeline: Recoleccion (RSS/Trends/Search) -> Preprocesamiento (NLP) -> Analisis (LLM) -> Alertas.
 Corre como background task, alimenta el panel MonitorPipeline del Centro Neural.
 """
